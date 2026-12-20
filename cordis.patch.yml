@@ -1,0 +1,26 @@
+- insert:
+    - id: codex-review
+      name: 'dsh-plugin-codex-review'
+      config:
+        enabled: true
+        exposeChatControls: false
+        engine: auto
+        targetBranch: main
+        autoFix: false
+        maxRounds: 3
+        prAutoFix: false
+        prComment: true
+        prTestCommand: ''
+        blockingSeverities:
+          - blocker
+          - high
+        testCommand: ''
+        codexPath: ''
+        model: ''
+        reviewModelSelection:
+          provider: ''
+          model: ''
+          reasoningEffort: ''
+        allowReviewBypass: false
+        allowFixBypass: false
+        maxLogLines: 80

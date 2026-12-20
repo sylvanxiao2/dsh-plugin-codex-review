@@ -1,0 +1,311 @@
+# 代码审查插件测试用例集
+
+> 对应需求：[PRD v3.2](./PRD.md) ｜ 被测版本：`dsh-plugin-codex-review` 1.0.0（当前实现：PR 详情页内嵌双 Tab 面板、检查失败自动修复、默认只读）  
+> 环境：Windows 11 / Node.js v24.22.1 / Git 2.56.0 / DSH Electron GUI  
+> 用例编号规则：`TC-<模块>-<序号>`；优先级 P0（发布阻断）、P1（核心回归）、P2（增强/边界）。
+
+## 1. 测试策略
+
+| 层级 | 目标 | 工具/方式 | 覆盖重点 |
+| --- | --- | --- | --- |
+| L1 单元/组件 | 纯函数、解析、引擎选择、编辑安全、命令路由 | `node --test` + 模拟 LLM/ctx | 分支、异常、边界、确定性 |
+| L2 服务集成 | 真实 Git 临时仓库 + 模拟 Codex/DSH | `ReviewService`、`GitService`、fake Codex 可执行脚本、bare origin | 状态机、提交/推送/合并、取消、并发、持久化 |
+| L3 原型交互 | 自包含原型的交互与视觉 | Chrome headless + CDP（Node 内置 WebSocket） | 面板、状态切换、确认合并、Esc/遮罩、窄屏、可访问性 |
+| L4 插件集成 | 同源 Host API、默认隐藏聊天控件、客户端 locale 包装 | mock Cordis ctx、真实本地 HTTP 服务、加载 `client.js` 模块工厂 | 参数映射、模型选择、文案替换、认证与输入边界 |
+| L5 实机验收 | 真实 DSH GUI、真实 Codex CLI、真实 DSH 模型 | GUI 截图/点击、真实引擎运行 | 真实环境可用性、实际模型回退 |
+
+**通用前置条件**：每个自动化用例使用独立临时目录、临时 Git 仓库与独立 `stateRoot`；Git 用户配置为 `Codex Review Test <test@example.com>`；不访问真实远端；结束后清理子进程与临时目录（保留失败现场供定位）。真实引擎用例使用专用临时仓库，不触碰业务仓库。
+
+**通过判定**：实际结果与期望完全一致；无未处理异常、超时或残留进程；日志/状态无敏感信息；失败用例须有缺陷记录与回归结果。
+
+## 2. 引擎选择与 DSH 模型调用（ENG）
+
+| 编号 | 优先级 | 标题 | 前置条件 / 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-ENG-01 | P0 | auto 优先选择 Codex | 配置 `engine=auto`，模拟 `resolveCodexExecutable` 返回 `codex.exe`，提供 DSH 模型 | 返回 `engine=codex`，`engineLabel=Codex CLI（codex.exe）`，不调用 `llm.stream` | `test/review-service.test.mjs` |
+| TC-ENG-02 | P0 | auto 无 Codex 回退 DSH | `engine=auto`，模拟探测失败，llm 可用且有 `{provider,model}` | 返回 `engine=dsh`，label 含 `DSH 模型（provider/model）` | fallback / review-service |
+| TC-ENG-03 | P0 | 显式 dsh 不探测 Codex | `engine=dsh`，`resolveCodexExecutable` 抛错或计数 | 成功返回 dsh；探测函数调用次数为 0 | fallback / review-service |
+| TC-ENG-04 | P0 | 显式 codex 缺失报错 | `engine=codex`，探测抛“未找到” | 启动失败，错误含未找到 Codex；不静默切 DSH | review-service |
+| TC-ENG-05 | P0 | auto 无模型服务报错 | 无 Codex、`llm=null` | 错误提示“未找到 Codex CLI，且 DSH 模型服务不可用” | review-service |
+| TC-ENG-06 | P0 | auto 无会话模型报错 | 无 Codex、llm 可用、`modelSelection` 缺 provider/model | 错误提示当前会话没有已选择的 DSH 模型 | review-service |
+| TC-ENG-07 | P1 | 非法 engine 配置 | `resolveEngine('bogus')` | 报未知引擎配置，列出 auto/codex/dsh | review-service |
+| TC-ENG-08 | P1 | 模型选择规范化与透传 | `{provider:' p ',model:' m ',reasoningEffort:'high'}`；空值/缺字段 | 合法值 trim 后透传到 stream 请求；空值返回 null；缺字段视为无效 | review-service |
+| TC-ENG-09 | P0 | DSH 流式文本拼接 | fake llm 依次 yield 两个 `text-delta`、`block-end`、`finish:stop` | 返回完整文本；请求含 system/messages/maxTokens/signal；不因 block 重复拼接 | fallback / review-service |
+| TC-ENG-10 | P1 | 仅有 block-end 文本 | 流不发送 text-delta，只发送多个 text block 与 finish | 按 index 顺序拼接 block 文本 | review-service |
+| TC-ENG-11 | P1 | finish=error | 流 yield `finish`，`reason={kind:'error',failure:{message:'quota'}}` | 抛 `DSH 模型调用失败：quota`，任务最终 `blocked` | review-service |
+| TC-ENG-12 | P1 | 空文本/最大输出截断 | 流无文本；或只有空白并 finish=max-tokens | 无文本报错；max-tokens 且无文本时提示达到上限 | review-service |
+| TC-ENG-13 | P1 | max-tokens 有文本 | 返回完整 JSON 后 finish=max-tokens | 返回文本并记录“输出达到上限，结果可能被截断”日志 | review-service |
+| TC-ENG-14 | P1 | 取消中断 DSH 流 | 流阻塞等待；调用 cancel | abort 信号触发；状态终态 `cancelled`；不产生修复提交 | review-service |
+| TC-ENG-15 | P0 | Codex 模型失败自动回退 | `engine=auto`；Codex CLI 存在；`runCodexPrReview` 抛 `The 'glm-5.3' model is not supported when using Codex with a ChatGPT account.`；DSH llm 可用 | 初始 engine 为 codex，最终 `engine=dsh`、状态 clean、日志含“自动回退 DSH 模型”；显式 codex 不回退 | `fallback.test.mjs` |
+| TC-ENG-16 | P0 | Codex 预设模型留空 | 读取 `cordis.patch.yml` | `model: ''`，不含 `glm-5.3`；Codex 使用账号默认可用模型 | `fallback.test.mjs` |
+| TC-ENG-17 | P0 | Codex 额度耗尽自动回退 | `engine=auto`；Codex CLI 存在；错误 message 被截断到 prompt echo，完整 stderr 含 `You’ve hit your usage limit. Purchase more credits`；DSH llm 可用 | 最终 `engine=dsh`、状态 clean、日志含“自动回退 DSH 模型”；显式 `engine=codex` 保持 blocked 且不回退 | `fallback.test.mjs` |
+
+## 3. 审查输入、解析与结果归一化（REV）
+
+| 编号 | 优先级 | 标题 | 前置条件 / 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-REV-01 | P0 | JSON 代码块与字段别名 | DSH 返回带解释文字/```json 包裹的 issues，字段用 `file_path/lineNumber/suggested fix` 等别名 | 可解析；file/line/suggestion 映射正确；`suggested_fix`、`suggestedFix` 等均识别 | fallback / review-service |
+| TC-REV-02 | P0 | 严重级别归一 | 输入 blocker/critical/fatal/p0、high/error/major/p1、low/info/minor/nit/p3、unknown/空 | 分别归一为 blocker、high、low、medium | review-service |
+| TC-REV-03 | P0 | 仅有非阻塞建议 → clean | 模型 `verdict=issues`，findings 只有 medium/low | 最终 `verdict=clean`、状态 `clean`，保留建议用于展示 | review-service |
+| TC-REV-04 | P0 | issues 但无 findings → 合成阻塞 | `{verdict:'issues',summary:'x',findings:[]}` | 合成 1 条 high finding；verdict=issues；不静默通过 | review-service |
+| TC-REV-05 | P1 | verdict=clean 但含 blocker | `{verdict:'clean', findings:[{severity:'blocker',...}]}` | 最终 verdict=issues，阻塞数 1 | review-service |
+| TC-REV-06 | P1 | 自定义 blockingSeverities | 配置 `['medium']`，模型只报 medium | medium 被视为阻塞，issues_found（autoFix=false） | review-service |
+| TC-REV-07 | P0 | 模型输出非 JSON | DSH 审查返回纯文本“looks good” | 任务 `blocked`，错误含未返回可解析 JSON；不改代码 | review-service |
+| TC-REV-08 | P1 | 文本截断上限 | finding title 300 字、description 3000 字、suggestion 2000 字 | title≤160、description≤2400、suggestion≤1200，含省略号 | review-service |
+| TC-REV-09 | P1 | 非对象 findings 过滤与默认值 | findings 含 null、字符串、空对象 | 非对象忽略；空对象生成默认标题/medium/line0 | review-service |
+| TC-REV-10 | P0 | 未跟踪新目录中的文件进入上下文 | 新建 `src/new-dir/feature.js`（整个目录未跟踪），uncommitted 范围构建上下文 | 上下文包含该文件路径与源码，DSH 可据此审查 | review-service（回归缺陷） |
+| TC-REV-11 | P1 | 未跟踪文件过滤与预算 | 新建 node_modules/x.js、dist/y.js、a.png、a.lock、20+ 源码文件，其中一个 >20000 字符 | 依赖/产物/二进制/锁文件被过滤；最多 20 个源码；单文件与总预算受限并标 `[truncated]` | review-service |
+| TC-REV-12 | P0 | 未跟踪符号链接不得外泄 | 仓库内未跟踪 symlink 指向仓库外敏感文件；构建 uncommitted 上下文 | 上下文不包含链接目标内容；不抛未处理异常 | review-service |
+| TC-REV-13 | P1 | 超大 diff 截断 | 构造 >100000 字符变更，构建上下文 | 结果以截断提示结尾，正文长度受限 | review-service |
+| TC-REV-14 | P1 | branch 范围上下文 | 特性分支相对 main 有 1 个提交，工作区干净；scope=branch | 上下文含 `Commits (main..HEAD)` 与 `Diff (main...HEAD)`；启动成功 | review-service |
+| TC-REV-15 | P1 | commit 范围上下文且只读 | 传入已有提交 SHA；scope=commit | 启动 autoFix=false；上下文含 `Commit <sha>` 与 show 输出；不改代码不合并 | review-service |
+| TC-REV-16 | P1 | 无改动/不存在对象 | 干净工作区 uncommitted；branch 无提交；commit 不存在/缺参数 | 分别给出明确中文错误，不创建任务 | review-service |
+
+## 4. 自动修复、测试与循环（FIX）
+
+| 编号 | 优先级 | 标题 | 前置条件 / 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-FIX-01 | P0 | DSH 精确替换与多编辑同文件 | fake llm 审查报 2 个 high；fix 返回同文件两处 edits（含一处替换后偏移） | 两处都正确应用；提交 1 个；复审通过 `awaiting_merge` | fallback / review-service |
+| TC-FIX-02 | P0 | oldText 重复 → 原子拒绝 | 文件有重复片段；edits=[合法第一文件, 第二文件重复 oldText] | 抛“出现多次”；第一文件也未被写入（原子性） | review-service |
+| TC-FIX-03 | P0 | oldText 不存在 → 拒绝 | oldText 与文件不匹配 | 抛“找不到”；文件保持原样 | review-service |
+| TC-FIX-04 | P0 | 路径穿越/绝对越界/.git 拒绝 | `../outside`、`src/../../outside`、`.git/config`、`.GIT/config`、仓库外绝对路径 | 全部抛“拒绝访问”；仓库外与 `.git` 内容不变 | fallback / review-service |
+| TC-FIX-05 | P0 | 符号链接逃逸拒绝 | 仓库内链接文件指向仓库外文件，edit.file=链接名；另测链接目录 | 抛“拒绝通过符号链接访问仓库范围外”；目标文件不变 | review-service |
+| TC-FIX-06 | P1 | CRLF 归一化匹配 | 文件 CRLF，oldText 用 LF | 能匹配替换；替换后内容正确 | review-service |
+| TC-FIX-07 | P1 | 无 edits / 空 edits / 无效 edit | fix 返回 `{edits:[]}`；或只含空对象 | 抛“未提出可应用的代码修改”或“修改为空”；任务 blocked | review-service |
+| TC-FIX-08 | P1 | 二进制文件跳过 | blocking finding 指向含 NUL 字节文件 | collectFixContext 不包含该二进制内容 | review-service |
+| TC-FIX-09 | P0 | 修复未产生改动 → blocked | 审查报 high，fix 成功返回但 oldText==newText 或替换无净变化 | 状态 blocked，错误含“未产生任何文件改动”；无新提交 | review-service |
+| TC-FIX-10 | P0 | 达到最大轮次 | maxRounds=1，审查每轮都报 high，修复每次产生新改动，复审仍 high | 只执行 1 次修复提交；状态 `max_rounds`；不合并 | review-service |
+| TC-FIX-11 | P1 | 修复恢复 HEAD → clean | 未提交改动是回归；修复把它恢复为 HEAD 原样 | 状态 clean、无提交、mergeOffered=false、findings=[] | review-service |
+| TC-FIX-12 | P0 | 测试命令通过 | testCommand 执行成功脚本；修复后有改动 | 状态含 testResult `{ok:true,skipped:false,code:0}`，提交并复审通过 | review-service |
+| TC-FIX-13 | P0 | 测试失败 → 下一轮修复通过 | 第一轮测试失败；模型据此在下一轮修好，测试变通过 | 测试失败作为 high finding 进入下一轮；最终 awaiting_merge；日志与 testResult 正确 | review-service |
+| TC-FIX-14 | P0 | 测试失败且修复恢复 HEAD 不得通过 | 修复恢复 HEAD，但配置的测试命令始终失败 | 不得显示 clean；应为 blocked（或明确的非通过终态）并保留失败信息 | review-service（回归缺陷） |
+| TC-FIX-15 | P1 | autoFix=false 只读 | 模型报 high；启动 autoFix=false | 状态 issues_found；文件未改；无提交；verdict=issues | fallback / review-service |
+| TC-FIX-16 | P1 | 修复提交消息格式 | 审查报多个阻塞问题后修复提交 | HEAD 消息首行 `fix(codex-review): address round 1 findings`；正文列标题；commits[0].round=1 | review-service |
+| TC-FIX-17 | P1 | maxRounds 参数夹紧 | 传 maxRounds=0、99、'abc' | 分别夹紧为 1、10、回退默认 3 | review-service |
+| TC-FIX-18 | P1 | fixing 阶段 headline 显示当前正在修复的问题标题 | 原型选 fixing-display 场景，面板展开详情 | headline 在 `修复中 · 第 1 轮` 后追加 `· 正在修复：折扣大于小计时结算总额可能为负`（第 1 个阻塞标题）；subline 或 summary 含摘要 | prototype.test |
+| TC-FIX-19 | P1 | finding 卡片属于 blockingFindings 时显示“正在修复”药片 | 原型选 fixing-display，查看 findings 卡片 | 阻塞级别 high/blocker 的卡片在红色“阻塞” Chip 旁追加蓝色“正在修复” Chip；非阻塞 medium 卡片不显示；属于当前修复目标的标题与文件位置可见 | prototype.test |
+| TC-FIX-20 | P1 | PR 抽屉/面板展示本轮修复目标列表 | 原型选 fixing-display，展开详情 | meta 行中显示 `本轮修复目标：折扣大于小计时结算总额可能为负 · 令牌并发刷新可能覆盖新令牌`（最多 3 个，超出省略）；非 fixing 场景不显示 | prototype.test |
+
+## 5. Git、推送与合并门禁（GIT）
+
+| 编号 | 优先级 | 标题 | 前置条件 / 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-GIT-01 | P0 | 无 origin 修复后本地提交 | 临时仓库无 remote；自动修复一轮通过 | commits 长度 1，分支指向新提交；pushed=false，pushNote 含“未配置 origin”；awaiting_merge | review-service |
+| TC-GIT-02 | P0 | 有 origin 推送特性分支 | 创建 bare origin，推送 main 与特性分支；自动修复 | `git push -u origin feat` 成功；pushed=true；远端存在修复提交 | review-service |
+| TC-GIT-03 | P1 | 推送特性分支失败 | origin 指向不可用路径或 pre-push hook 拒绝 | 状态 `push_failed`；本地修复提交保留；error 含 git push 失败；pushed=false | review-service |
+| TC-GIT-04 | P0 | 合并必须显式 confirmed | awaiting_merge；调用 merge 不传或 confirmed=false | 拒绝并提示需要用户明确确认；分支与 HEAD 不变 | review-service |
+| TC-GIT-05 | P1 | 非 awaiting_merge 不可合并 | 无记录/clean/issues_found/cancelled 等 | 拒绝；提示只有等待确认合并时允许 | review-service |
+| TC-GIT-06 | P0 | 脏工作区拒绝合并 | awaiting_merge 后修改/新建文件 | 拒绝“工作区有未提交的改动”；不切分支、不产生 merge | review-service |
+| TC-GIT-07 | P0 | 当前分支不是已审查分支 | awaiting_merge 后切到另一分支 | 拒绝并说明分支不一致；HEAD 不变 | review-service |
+| TC-GIT-08 | P0 | 审查后分支 HEAD 漂移 | awaiting_merge 后在特性分支追加提交（工作区干净） | 拒绝“分支在审查通过后已发生变化”；不合并 | review-service |
+| TC-GIT-09 | P1 | 缺少 approvedHead | 手工将状态 approvedHead 置空/删除（或加载旧版状态） | 拒绝并提示缺少审查通过时快照，请重新审查 | review-service |
+| TC-GIT-10 | P0 | 无 origin 成功本地合并 | awaiting_merge；confirmed=true；无 origin | 切到 main，--no-ff 合并特性分支；status=merged、merged=true、mergeCommit=main HEAD、decision=merged；main 包含修复提交 | review-service |
+| TC-GIT-11 | P1 | 有 origin 成功合并并推送 | awaiting_merge 且有 origin；confirmed=true | 本地 main 合并成功并推送；远端 main 指向 mergeCommit；status=merged | review-service |
+| TC-GIT-12 | P1 | 合并成功但推送目标失败 | pre-push hook 拒绝 main 推送（或远端不可写） | status=merged_local；merged=true；error 含推送 target 失败；本地 mergeCommit 存在 | review-service |
+| TC-GIT-13 | P1 | 合并冲突中止并恢复 | main 与特性分支修改同一行产生冲突；confirmed=true | 抛合并失败；仓库回到特性分支；无 MERGE_HEAD；原 job 仍 awaiting_merge，之后可处理 | review-service |
+| TC-GIT-14 | P1 | 暂不合并后不可再合并 | awaiting_merge 调用 skip | status=clean、decision=skipped、mergeOffered=false；再次 merge 被拒；main 未动 | review-service |
+| TC-GIT-15 | P1 | skip/merge 非等待状态报错 | clean/issues_found 调用 skip；无记录调用 | 抛明确状态错误 | review-service |
+| TC-GIT-16 | P1 | 子目录作为 repoPath | 传入仓库子目录，或路径含空格/引号 | resolveRepo 解析到根目录；状态/操作基于根目录 | git-service / review-service |
+| TC-GIT-17 | P1 | 非 Git 目录 | 指向普通目录；执行 status/start | status 返回 null；start 报中文指引（Git 仓库/仓库路径）；提示只进入面板 notice/error，不进入普通对话转录 | review-service / review-api |
+| TC-GIT-18 | P1 | detached HEAD | checkout --detach 后启动 | 拒绝并提示先切换特性分支 | review-service |
+| TC-GIT-19 | P1 | 位于目标分支 | 在 main 上启动 uncommitted | 拒绝并提示创建/切换到特性分支 | review-service |
+| TC-GIT-20 | P1 | branch 范围要求干净/有提交/基准存在 | 脏工作区；无提交；不存在的 target | 分别报明确错误，不创建任务 | review-service |
+| TC-GIT-21 | P1 | branch 范围仅有 origin/target | 删除本地 main，仅保留 origin/main，特性分支领先 | 自动以 origin/main 为基准审查，最终可合并回目标 | review-service（若实现支持） |
+
+## 6. 取消、并发、持久化与状态展示（ST）
+
+| 编号 | 优先级 | 标题 | 前置条件 / 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-ST-01 | P0 | 同仓库运行中禁止重复启动 | fake Codex 阻塞；第一次 start 后再次 start 同仓库 | 第二次立即拒绝“已有审查任务在运行” | review-service |
+| TC-ST-02 | P1 | 不同仓库可并发 | 两个临时仓库各启动阻塞任务 | 两者均 running；各自 jobId/状态独立 | review-service |
+| TC-ST-03 | P0 | 取消只终止本仓库子进程 | 两个仓库并发；取消 A | A 最终 cancelled 且子进程退出；B 仍 running 并能正常完成 | review-service |
+| TC-ST-04 | P1 | 终态取消幂等/无记录报错 | clean/cancelled 状态调用 cancel；无记录仓库调用 cancel | 前者原样返回快照；后者抛“当前仓库没有审查记录” | review-service |
+| TC-ST-05 | P1 | 状态长轮询 | 运行中任务 500ms 后完成；status waitSeconds=2；另测 signal 提前中止 | 前者等待并返回终态；后者尽快返回当前快照 | review-service |
+| TC-ST-06 | P0 | 状态持久化与重新加载 | 任务完成后新建同 stateRoot 服务，status 同仓库 | 读取到相同 status/commits/findings/approvedHead；无需重跑 | review-service |
+| TC-ST-07 | P0 | 重启后 running 转 interrupted | 写入 status=running 的状态文件，新建服务查询 | 返回 interrupted、phase=done，message 提示上次被中断，可重新启动 | review-service |
+| TC-ST-08 | P1 | 损坏/缺失状态文件 | state.json 写非法 JSON；或不存在 | status 返回 null；不崩溃；可正常启动新任务 | review-service |
+| TC-ST-09 | P1 | 日志上限/ANSI/超长 | maxLogLines=3，写入 6 条带 ANSI 与 1000 字日志 | 仅保留最后 3 条；无 ANSI 控制符；单条≤500 字符+省略号 | review-service |
+| TC-ST-10 | P1 | 日志在终态/跳过/合并后仍持久化 | awaiting_merge 调用 skip 或 merge 后重新加载 | 最后一条“用户选择暂不合并”/合并日志仍在 state.json 中 | review-service（回归缺陷） |
+| TC-ST-11 | P1 | 状态目录不可写不崩溃 | stateRoot 指向一个普通文件，启动任务 | logger.warn 记录保存失败；任务仍可完成，内存状态正确 | review-service |
+| TC-ST-12 | P1 | 快照脱敏/可序列化 | 任意运行中/终态快照 | 不含 promise/abortController/child/children/dir 等内部字段；JSON 可序列化；无循环引用 | review-service |
+
+## 7. 工具、命令与客户端集成（UI/INT，v1.7 默认隐藏聊天控件）
+
+> 下表工具/命令用例仅在配置 `exposeChatControls: true` 时有效；默认配置见 TC-INT-13、TC-INT-14。
+
+| 编号 | 优先级 | 标题 | 前置条件 / 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-INT-01 | P0 | 插件导出与条件注册 | 默认配置调用 `apply(ctx, config)`；另以 `exposeChatControls:true` 调用 | `name=codex-review`、inject 含 tools/commands/llm；默认不注册 tools/commands；显式开启才注册 5 个工具与 `/codex-review` 命令；effect 注册 disposer | `review-api.test.mjs` 静态契约 |
+| TC-INT-02 | P0 | 工具 start 使用会话目录与模型 | 调用 `codex_review_start.execute(args,{agent:{session.header.cwd, model.current()}})` | 以会话 cwd 为 repo；modelSelection 透传；返回状态文本与后台提示 | index.test |
+| TC-INT-03 | P1 | 工具参数显式 repoPath 优先 | args.repoPath 与 session cwd 不同 | 使用 args.repoPath | index.test |
+| TC-INT-04 | P1 | 工具 status/cancel/skip/merge 路由 | 分别调用 execute；merge 未确认/已确认 | 路由到 service 对应方法；merge 必须 confirmed=true；错误包装为“无法…” | index.test |
+| TC-INT-05 | P1 | 命令帮助与默认 status | `/codex-review help`；空输入/`status` | help 返回用法；默认执行 status；kind=success | index.test |
+| TC-INT-06 | P1 | 命令 start 参数解析 | `start branch origin/main --repo "C:\\My Repo"`、`start commit abc123`、`--repo=D:/x`、引号路径 | 正确解析 scope/commit/target/repo；quoted path 完整 | index.test |
+| TC-INT-07 | P1 | 命令未知子命令/错误参数 | `frobnicate`；`start commit` 缺 SHA；非 Git 路径 | kind=error，文本含 `[代码审查]` 或用法说明，不抛未捕获异常 | index.test |
+| TC-INT-08 | P1 | 命令 state 返回结构化快照（可选） | 显式开启聊天控件后，无记录/有记录时 `/codex-review state` | 返回 success，text 为 `null` 或可 JSON.parse 的快照；默认面板不再依赖该命令 | index.test |
+| TC-INT-09 | P0 | 客户端模块加载与插槽注册 | 在 Node 沙箱加载 `client.js` 的模块工厂，调用模块 apply(ctx) | 模块 id `dsh-plugin-codex-review`；inject 含 slots/locale/layout/uiSession/modelDirectories，不含 `remote`/`remote.commands`；注册 `conversation.session.header.utilities` 插槽 id `codex-review-trigger` order 30 | client.test |
+| TC-INT-10 | P1 | 内置“代码评审”文案改写 | mock locale 原型 translate，加载模块并 apply | `forgePanel:reviewPage.panel/title` 返回“代码审查”；其他 key 原样委托；重复安装不重复包装；无 locale 不报错 | client.test |
+| TC-INT-11 | P1 | formatStatus 文本契约 | 无记录；running；blocked/awaiting_merge；>10 条阻塞；含建议/提交/测试/错误 | 无记录指引新入口；各状态含标签、分支/轮次/引擎/阻塞/建议/提交/下一步；不泄露内部对象 | review-service / index |
+| TC-INT-12 | P1 | 客户端状态与交互契约静态检查 | 检查 `client.js` 源码 | 含 dialog role/aria-label、触发器 aria-haspopup/aria-expanded、Esc/backdrop/关闭按钮、二次确认按钮文案、1800ms 轮询、repo localStorage key | client.test |
+| TC-INT-13 | P0 | 默认不暴露聊天控件 | 静态检查 `index.js`、`client.js` | `index.js` 含 `config.exposeChatControls !== true` 早退；`client.js` 不含 `remote.commands`、`/codex-review state`、`/codex-review start` | `review-api.test.mjs` |
+| TC-INT-14 | P0 | 面板走同源认证 Host API | 注册 `/codex-review/api`；发起 state/start/cancel/skip/merge | 路由 `kind:'exact'`、`auth:'required'`；`credentials:'same-origin'`；错误不写入会话转录；merge 必须 `confirmed:true` | `review-api.test.mjs` |
+
+## 8. 交互原型（PROTO）
+
+> 原型文件：`codex-review/docs/prototype.html`；自动化通过真实 Chrome headless（CDP）打开本地文件执行 DOM 交互与截图。原型模拟 DSH 会话页面，使用与插件一致的文案、状态与视觉变量，不连接真实服务。
+
+| 编号 | 优先级 | 标题 | 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-PROTO-01 | P1 | 初始桌面视图 | 1440×900 打开原型 | 可见会话顶部“代码审查”入口、状态“尚未审查”；面板可打开；无控制台错误/页面错误 | prototype.test |
+| TC-PROTO-02 | P1 | 非 Git 提示与路径切换 | 打开面板，仓库为“非 Git 目录”；输入有效路径并点击切换/Enter | 橙色提示包含“不是 Git 仓库”和“仓库路径”；切换后提示消失、显示有效仓库、按钮可开始 | prototype.test |
+| TC-PROTO-03 | P1 | 启动审查与运行态 | 点击开始审查 | 状态标签“运行中”、橙色圆点、轮次/阶段变化；按钮变为“取消”；刷新禁用；重复点击不产生重复任务 | prototype.test |
+| TC-PROTO-04 | P1 | 完整闭环到等待合并 | 运行场景直至结束（可加快时钟） | 显示“等待确认合并”；详情展示引擎、findings 严重级别、修复提交、测试通过、日志；按钮为“并入 main”“暂不合并” | prototype.test |
+| TC-PROTO-05 | P1 | 二次确认合并与“再想想” | awaiting_merge 点击“并入 main”；点“再想想”；再次点击并确认 | 第一次仅进入确认态并显示“确认合并到 main”+“再想想”；再想想回到原按钮；确认后状态“已合并”，main 包含修复提交 | prototype.test |
+| TC-PROTO-06 | P1 | 暂不合并 | awaiting_merge 点击“暂不合并” | 状态变“审查通过”，显示暂不合并说明，不再提供合并按钮 | prototype.test |
+| TC-PROTO-07 | P1 | 无 Codex 自动回退 DSH | 控制台切换“无 Codex → DSH 模型”并运行 | 详情显示 `DSH 模型（provider/model）`；流程仍可完成修复、复审、等待合并 | prototype.test |
+| TC-PROTO-08 | P1 | 自动修复关闭 | 场景切换 issues + autoFix=false | 终态“发现阻塞问题”；findings 可见；不产生修复提交/合并按钮；可重新审查 | prototype.test |
+| TC-PROTO-09 | P1 | 失败与边界状态 | 控制台依次选择最大轮次/阻塞/推送失败/中断 | 分别显示“达到最大轮次”“已中止”“推送失败”“已中断”及明确说明/错误详情；无合并按钮 | prototype.test |
+| TC-PROTO-10 | P1 | 关闭与重开不丢后台任务 | 运行中按 Esc/点遮罩/点 ✕ 关闭，再点入口打开 | 面板关闭时触发器状态圆点仍为运行中；重开后仍为运行中并继续推进到完成 | prototype.test |
+| TC-PROTO-11 | P1 | 窄屏适配 | 视口 390×844 打开面板/展开详情 | 面板宽度不超出视口（左右留边），无页面级横向滚动；按钮可换行且可点击 | prototype.test |
+| TC-PROTO-12 | P1 | 可访问性与键盘 | 检查 role/aria/焦点；Tab/Enter/Space/Esc | dialog role+aria-label；触发器 aria-haspopup/aria-expanded 正确；Esc 关闭；焦点可见；状态有文字不只靠颜色 | prototype.test |
+| TC-PROTO-13 | P1 | Codex 模型被拒自动回退 DSH | 切换“Codex 模型被拒 → DSH 模型自动回退”场景并运行 | 日志出现 `model is not supported when using Codex with a ChatGPT account` 与“自动回退 DSH 模型”；引擎最终显示 DSH，流程可完成修复/复审/等待合并 | prototype.test |
+| TC-PROTO-14 | P0 | 模型设置可见、保存并应用 | 打开原型面板；在「审查模型」区域切换引擎为 DSH、填写 Codex 模型与 DSH provider/model；点击保存后开始审查 | 显示“审查模型设置已保存，下次审查即生效”；状态使用保存的 `dsh` 引擎和 `cfg-provider/cfg-model`，证明配置优先于场景默认模型 | prototype.test |
+| TC-PROTO-15 | P1 | 内置 PR 卡片审查动作可见 | 切换“代码审查页 · 内置 PR 卡片审查动作”场景 | 内置 PR 列表显示 4 个 PR，每项含状态、编号、标题和“Codex 审查”按钮；右侧抽屉不含评审列表，文案说明“切换 PR 只影响当前审查目标” | prototype.test |
+
+## 9. 真实环境验收（E2E）
+
+| 编号 | 优先级 | 标题 | 步骤 | 期望结果 / 证据 |
+| --- | --- | --- | --- | --- |
+| TC-E2E-01 | P0 | 插件在真实 DSH 中加载 | 打开 DSH GUI；观察顶部入口与浮层；触发非 Git 提示/切换仓库 | 入口与浮层可见；中文文案为“代码审查”；非 Git 提示只在面板显示、普通对话无 `codex-review · [代码审查] ...`；无控制台阻塞错误；截图留存 |
+| TC-E2E-02 | P0 | 真实 Codex CLI 自动审查/修复/复审 | 临时仓库特性分支引入缺陷；真实 Codex 引擎运行（可用 GUI 或直接服务） | 真实模型返回结构化 findings；自动修复并提交；复审通过进入 awaiting_merge；证据记录引擎、模型、提交、耗时 |
+| TC-E2E-03 | P0 | 无 Codex 真实 DSH 模型回退 | 临时将插件 engine 设为 dsh（或测试注入无 Codex 的 auto），在真实 DSH 会话启动审查 | 使用当前会话 provider/model；审查→修复→提交→复审通过；GUI 详情显示 DSH 引擎；恢复默认 auto 并重载 |
+| TC-E2E-04 | P1 | 真实 GUI 确认合并/暂不合并 | 对真实 awaiting_merge 任务在面板二次确认或暂不合并 | 第一次点击只进入确认态；确认后主分支含合并提交；暂不合并后不提供合并按钮；证据记录提交图 |
+| TC-E2E-05 | P1 | 兼容性静态检查 | 在 Linux/macOS 环境或代码审查中核对 `/bin/sh`、`which`、路径分隔符、SIGTERM 分支 | 代码分支完整；本次 Windows 实测通过；其他平台标注“未实机执行” |
+
+## 10. 需求追踪矩阵
+
+| 需求 | 覆盖用例 |
+| --- | --- |
+| FR-01 入口与面板 | TC-INT-09/10/12、TC-PROTO-01~12、TC-E2E-01 |
+| FR-02 仓库与路径 | TC-GIT-16/17、TC-PROTO-02、TC-RAPI-02/03、TC-E2E-01 |
+| FR-03 引擎与模型 | TC-ENG-01~16、TC-PROTO-07/13/14、TC-E2E-02/03、TC-CFG-01~05 |
+| FR-04 审查输出与严重级别 | TC-REV-01~16 |
+| FR-05 自动修复 | TC-FIX-01~11、15~20 |
+| FR-06 测试、提交、推送 | TC-FIX-12~14、TC-GIT-01~03、16 |
+| FR-07 合并确认与防漂移 | TC-GIT-04~15、TC-PROTO-05/06、TC-E2E-04 |
+| FR-08 取消、持久化、并发 | TC-ST-01~12、TC-ENG-14 |
+| FR-09 工具与命令（默认关闭） | TC-INT-01~14、TC-E2E-02~04 |
+| FR-10 配置与安全 | TC-ENG-04~07、TC-ENG-15~17、TC-PROTO-13、TC-FIX-02~05、TC-GIT-04/06~09、TC-ST-11、TC-CFG-01~05 |
+| FR-11 内置 PR 卡片审查动作与选中 PR 作用域 | TC-MPR-01~05、TC-PR-13~15、TC-PRAPI-04/05、TC-PROTO-15 |
+| 非功能/可访问性/性能 | TC-ST-05/09/11/12、TC-REV-11/13、TC-PROTO-10~12 |
+
+## 11. 远程 PR 审查服务（PR-REVIEW，v1.2 增补；v1.4 兼容只读与自动修复）
+
+> 自动化：`codex-review/test/pr-review.test.mjs`（15 个场景，全部通过）。真实环境证据见 [TEST_REPORT.md](./TEST_REPORT.md)。
+
+| 编号 | 优先级 | 标题 | 步骤 / 输入 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-PR-01 | P0 | 无 Codex 自动回退 DSH 审查 PR | 禁用 Codex 探测，mock Forge 返回 PR，mock `ctx.llm.stream` 返回 findings（含 `suggested fix` 别名） | 实际引擎为 DSH；别名规范化为 `suggestion`；仅 blocker/high 阻塞；提示含不可信数据边界 | `PR dsh fallback + normalization + prompt boundary` |
+| TC-PR-02 | P0 | 仅非阻塞建议通过 | PR 返回 medium/low findings | `status=clean`、verdict=clean、findings 保留为非阻塞建议 | `PR advisory-only PR passes` |
+| TC-PR-03 | P0 | 有 Codex 时优先 Codex，参数只读且永不 bypass | auto 模式，Codex 可用；配置 `allowReviewBypass=true` | 选择 Codex；含 `--ephemeral -s read-only --skip-git-repo-check`，`allowBypass=false` | `PR auto prefers Codex + hardened read-only args` |
+| TC-PR-04 | P0 | Codex `-o` 结果文件与真实 spawn/stdin | 假 `codex.exe` 从 `-o` 写结果；另测 37,321 字符 prompt | 正确读取 JSON；prompt 不经 argv，经 stdin 传入，参数 11 个 | `PR Codex -o output file`、`PR real spawn + large prompt over stdin` |
+| TC-PR-05 | P0 | Forge 只读错误映射 | `changeRequestFromUrl` 返回 not-found / rate-limited；diff 为空 | `blocked` 且有明确中文错误，不伪造通过 | `PR forge error: not-found / rate-limited / empty-diff` |
+| TC-PR-06 | P1 | PR 描述读取失败非致命 | `readDescription` 返回 failure | 审查继续完成并记录描述读取失败日志 | `PR description failure is non-fatal` |
+| TC-PR-07 | P1 | 超大 PR 截断与提示 | diff >80,000、description >8,000 字符 | 截断到预算，状态/摘要/界面含“已截断，仅覆盖可见部分”提示 | `PR context truncation is bounded` |
+| TC-PR-08 | P0 | 输入校验与服务不可用 | 非法链接、空 diff、缺 Forge/LLM、引擎不可用 | 拒绝启动并返回可读错误；不留 running 假状态 | `PR validation and unavailable services` |
+| TC-PR-09 | P0 | 等待、重复启动、取消与重跑 | 运行中再次 start；status waitSeconds；cancel；完成后重跑 | 重复启动拒绝；等待返回终态；取消终止并进入 cancelled；可重跑 | `PR wait + duplicate rejection + cancel + rerun` |
+| TC-PR-10 | P1 | 读取阶段取消 | 在 Forge fetch 挂起时取消 | 及时进入 cancelled，不发起模型调用 | `PR cancel during Forge fetch` |
+| TC-PR-11 | P1 | 状态持久化与中断恢复 | 写入运行中状态后重新加载服务 | 旧 running 标记 interrupted，可重新发起 | `PR state persistence + interrupted recovery` |
+| TC-PR-12 | P0 | 插件卸载/重载清理 | 任务运行时 dispose | 中止运行中 PR 任务，不遗留子进程或轮询 | `PR dispose aborts running PR jobs` |
+| TC-PR-13 | P0 | 代码审查页识别 PR 后默认自动开始，手动入口保留 | 打开 DSH 左侧「代码审查」，选中或粘贴 PR（`owner/repo #N`/`owner/repo!N`/完整 URL）；分别在默认状态与取消勾选「自动审查」时观察右下角 | 默认自动调用同源 `auto`，无需二次点击；取消勾选后只展开非模态抽屉并展示状态/空状态，点击「开始审查」调用同源 `start`。手动按钮始终存在；不发送 slash command；收起后胶囊保留状态 | `test/pr-api.test.mjs`、`test/pr-detect.test.mjs`、`test/prototype.test.mjs`；真实 GUI 复验见测试报告 |
+| TC-PR-14 | P0 | 代码审查页激活状态识别 | 切换 DSH 左侧导航到/离开「代码审查」，观察插件抽屉 | `layout.activePanelId` 为 `forge-review` 或侧栏「代码审查」处于 `aria-current/aria-selected/active` 时显示抽屉；离开页面后隐藏；DOM 变化和定时轮询均可触发更新 | `test/pr-detect.test.mjs` active fallback 用例；`test/pr-api.test.mjs` 静态契约 |
+| TC-PR-15 | P0 | PR 抽屉历史状态与渲染隔离 | 打开代码审查页 PR 抽屉，点击「审查历史」再返回；另在客户端组件注入渲染异常 | 抽屉在代码审查页稳定出现；历史列表/详情可见且「返回当前审查」恢复当前状态；组件渲染异常显示为抽屉内可读错误，不让整个浮层被 slot 静默移除，也不影响普通对话 | `test/pr-detect.test.mjs`；真实 GUI 复验见测试报告 |
+| TC-PR-16 | P0 | PR 审查弹窗只在代码审查页显示 | 打开任意普通对话页；切换到代码审查页但不选中 PR；检测到 PR 后再切回普通对话；点击内置卡片「Codex 审查」后切页并返回 | 普通对话页不出现 PR 抽屉或启动胶囊；代码审查页无 PR 时只显示收起的启动按钮；检测到 PR 或点击卡片动作后抽屉展开；离开代码审查页后无论自动检测还是显式选中，抽屉与胶囊都隐藏，后台任务继续；返回后恢复原状态 | `test/pr-detect.test.mjs`：`PR overlay renders only on the code-review page`；真实 GUI 复验见测试报告 |
+| TC-MPR-01 | P0 | 内置 PR 卡片审查动作 | 在代码审查页依次选中/粘贴两个不同 PR，或打开含历史 PR 的页面 | Forge 自带 PR 列表显示所有 PR，每个卡片含状态、标题/编号和「Codex 审查」按钮；右侧抽屉不含评审列表 | `test/pr-detect.test.mjs`；真实 GUI 复验见测试报告 |
+| TC-MPR-02 | P0 | 点击卡片动作限定当前审查目标 | 一个 PR 已运行、另一个未审查；点击未审查卡片的「Codex 审查」 | 通过 `codex-review:select-pr` 设置唯一显式 URL；自动/手动审查只作用于该 PR；4 秒轮询刷新状态，切换不取消已在运行的任务 | `test/pr-detect.test.mjs`、`test/pr-api.test.mjs` |
+| TC-MPR-03 | P0 | PR URL 规范化去重 | 同一 PR 分别以完整 URL、末尾 `/`、`owner/repo#N/`、`owner/repo!N/` 出现 | 统一为同一规范化 URL；审查状态只保留一行；`codex-review:prUrls` 中也只保存规范化 URL | `test/pr-detect.test.mjs`：`PR URLs with trailing slashes normalize to one canonical URL` |
+| TC-MPR-05 | P0 | 完整 PR URL 的查询参数与子页面去重 | 同一 PR 分别以 `/pull/43`、`/pull/43/files`、`/pull/43?notification_referrer_id=...`、`/pull/43/commits/<sha>#discussion` 出现 | 全部归一化到同一 PR URL；审查状态只保留一行；从 GitHub 通知或评论区复制的链接不会生成重复任务 | `test/pr-detect.test.mjs`：`full PR URLs ignore query strings and review subpages` |
+| TC-MPR-04 | P1 | 历史 PR 自动进入审查状态 | 打开代码审查页，等待历史 API 返回 | 历史中的 PR 自动加入审查状态，历史加载失败不影响手动链接与当前选中 PR | `test/pr-detect.test.mjs`；`test/history.test.mjs` |
+| TC-MPR-06 | P0 | 浮层内不再显示并行列表 | 打开代码审查页并展开自动审查抽屉 | 抽屉只显示当前 PR 的操作、模型设置与历史；不存在「评审列表」文本、每项「审查」按钮或并行后台启动入口 | `test/pr-detect.test.mjs`；真实 GUI 复验见测试报告 |
+| TC-MPR-07 | P0 | 显式选择 PR 优先于 DOM 检测 | 左侧点击 PR A，页面 DOM 仍检测到 PR B | 自动审查调用 `auto` 使用 PR A 的 URL；不会因 DOM 检测自动切到 PR B | `test/pr-api.test.mjs`：`pr-api.test.mjs` `autoTarget` 契约 |
+| TC-UI-01 | P0 | 审查模型下拉框主题一致 | 在真实 DSH 深色主题打开本地浮层与 PR 抽屉，分别展开「审查引擎」「DSH 审查模型」 | 控件与 option 的文字/背景均使用 `--dsw-alias-label-primary`、`--dsw-alias-bg-layer-2`、`--dsw-alias-border-l2`（带 Canvas 回退）；文字清晰可读，展开列表不出现白底浅字 | `test/review-config.test.mjs`：`model pickers use theme-aware select and option styles`；真实 GUI 复验见测试报告 |
+
+## 11.1 PR 面板内嵌右侧栏 tab（v3.0 新增；v3.0.1 补打开入口）
+
+> **历史说明（2026-12-20）**：本节 TC-EMBED 系列是 v3.0 右侧栏 tab 方案的旧用例，已被当前实现取代。当前版本把双 Tab 面板内嵌到 PR 详情原生右栏 `<aside>`，不注册独立右栏 tab；相关契约由 `test/dock-panel.test.mjs`、`test/pr-detect.test.mjs`、`test/review-stepper.test.mjs`、`test/package.test.mjs` 覆盖。当前发布默认只读，自动修复必须显式开启。
+
+> 对应设计：[PR审查面板内嵌方案设计.md](./PR审查面板内嵌方案设计.md)。静态契约：`test/pr-detect.test.mjs`（15 项全过）。真机 GUI 验收为人工复核项，本轮尚未执行。
+
+| 编号 | 优先级 | 用例名称 | 前置/步骤 | 预期结果 | 对应自动化 |
+| --- | --- | --- | --- | --- | --- |
+| TC-EMBED-00 | P0 | 点击 PR 卡片按钮打开右栏 tab（v3.0.1） | 在代码审查页点击目标 PR 卡片的「用 Codex 审查 / 状态徽标」按钮 | 该 PR 被登记并选中为当前目标，右侧栏自动打开并切到「代码审查」tab（调用 `sidebarRight.openTab('codex-review')`），无需从右栏「+」号菜单里找；若 ctx 未就绪仍有 console.warn 且徽标状态正常 | 真机 GUI 复核 |
+| TC-EMBED-01 | P0 | 卡片状态徽标与右侧栏 tab 出现 | 在代码审查页打开含 PR 的 Forge 评审页 | 每个 PR 卡片头部显示审查状态徽标（未审查/审查中/阻塞/通过）；右侧栏出现「代码审查」tab，与出厂「审查」「变更」并列 | `test/pr-detect.test.mjs`：卡片动作静态契约；真机 GUI 复核 |
+| TC-EMBED-02 | P0 | 同平台切 PR 面板重载 | 打开 PR #A 的「代码审查」tab，切到同平台 PR #B | tab 显示 #B 的 URL 与状态，不再显示 #A；卡片挂载自动登记新 `ownerProps.url` | `test/pr-detect.test.mjs`：PR 身份规范化/卡片登记；真机 GUI 复核 |
+| TC-EMBED-03 | P0 | 跨平台切 PR 无残留 | 从 GitHub PR 切到 GitLab MR | tab 显示新 MR URL/状态，无旧 PR 残留；`normalizePrUrl` 归一 GitHub `/pull/N` 与 GitLab `!N` | `test/pr-detect.test.mjs`：GitHub/GitLab 识别用例；真机 GUI 复核 |
+| TC-EMBED-04 | P0 | tab 内操作与徽标同步 | 在「代码审查」tab 点「重新审查/刷新状态」 | 面板与卡片徽标同步更新为最新状态 | `test/pr-detect.test.mjs`：显式选中优先、状态隔离；真机 GUI 复核 |
+| TC-EMBED-05 | P1 | 非 PR 会话空态 | 打开无关联 PR 的会话右侧栏 | 「代码审查」tab 显示“当前会话无关联 PR”友好空态，不报错、不占用对话区 | 真机 GUI 复核 |
+| TC-EMBED-06 | P0 | 旧浮窗默认不出现 | 全新配置（无 `localStorage` 开关）下打开代码审查页 | 右下角不再出现审查抽屉/启动胶囊；审查面板只在右侧栏 tab 呈现 | `test/pr-detect.test.mjs`：浮窗渲染隔离；真机 GUI 复核 |
+| TC-EMBED-07 | P1 | 旧浮窗回退开关 | 设置 `localStorage.codex-review:legacyOverlay='1'` 后重载插件，打开代码审查页 | 恢复 `shell.overlay → PrOverlay` 注册，旧抽屉行为与改造前一致 | 真机 GUI 复核 |
+
+## 12. PR 审查 Host API（PR-API，v1.3 增补；v1.4 回归）
+
+> 自动化：`codex-review/test/pr-api.test.mjs`（13 个场景，全部通过）。使用真实本地 HTTP 服务、模拟 Forge 与可取消的延迟模拟 DSH 流，不调用真实模型或托管平台；真实 GUI 验收见 [TEST_REPORT.md](./TEST_REPORT.md)。
+
+| 编号 | 优先级 | 标题 | 步骤 / 输入 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-PRAPI-01 | P0 | 注册受认证的同源路由 | 调用 `registerPrApiRoute(ctx, service)` 并运行 effect/disposer | `ctx.inject` 依赖 `webServer`；`webServer.register` 收到 `kind:'exact'`、`path:'/codex-review/pr-api'`、`auth:'required'`、handler；disposer 正确注册并释放 | `registers an exact auth-required route` |
+| TC-PRAPI-02 | P0 | 拒绝非 POST 请求 | 对本地 HTTP 路由发 GET | 返回 405、`Allow: POST`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`ok:false` | `rejects non-POST with 405 and Allow: POST` |
+| TC-PRAPI-03 | P0 | 校验媒体类型、JSON 结构、链接与模型选择 | 依次提交 text/plain、空体、坏 JSON、数组、未知 action、缺 URL、坏 modelSelection、非法 URL、超过 32KB 的请求体；查询/取消不存在的任务 | 分别得到 415、400（各类非法输入）、413；无记录 state 返回 200 且 `snapshot:null`；无记录 cancel 返回 404；不创建后台任务 | `validates method, content type, body size, JSON shape, URL and unknown actions` |
+| TC-PRAPI-04 | P0 | 并发自动请求合并并透传模型选择 | 同一 PR 同时发出两个 `auto`，Forge/LLM 延迟返回，模型选择为 `{provider:'fake-provider',model:'fake-model',reasoningEffort:'medium'}` | 两个响应共享同一 jobId 且初始为 running；只读取一次 `fetchChecks`、只调用一次 `llm.stream`；流请求收到 provider/model/reasoningEffort | `concurrent auto requests share one job and forward modelSelection` |
+| TC-PRAPI-05 | P0 | 运行中显式重新审查被拒绝 | 自动任务运行中发送 `start` | 返回 409、`error.code='conflict'`，不打断或重复启动原任务 | `explicit start returns 409 while automatic review is running` |
+| TC-PRAPI-06 | P0 | 查询到完整终态快照 | 等待任务结束并调用 `state` | 200；`status=issues_found`；findings=1、blockingFindings=1；jobId 与自动任务一致 | `state endpoint exposes the completed snapshot` |
+| TC-PRAPI-07 | P0 | 同 head 已完成时复用缓存 | 同一 PR、同一 head 再次 `auto` | 返回原 jobId 与 `issues_found`；仅再次检查 head，不重新 diff、不重新调用 LLM | `auto reuses a completed review for the same head SHA` |
+| TC-PRAPI-08 | P0 | head 更新后自动审查新提交 | 修改模拟 Forge 的 head SHA，再发 `auto` 并等待终态 | 新 jobId；新任务 running→issues_found；PR head 为新值；diff 与 LLM 各增加一次调用 | `auto starts a new review when the PR head changes` |
+| TC-PRAPI-09 | P0 | 取消中止运行并防止自动循环 | 运行中调用 `cancel`，再调用 `auto` | cancel 后 `status=cancelled`；随后 auto 仍返回同一 cancelled 任务，不增加 LLM 调用、不自动重跑 | `cancel endpoint stops the job and auto does not loop after cancellation` |
+| TC-PRAPI-10 | P0 | 取消后显式重试 | cancelled 终态下调用 `start`，再取消新任务 | 产生新 jobId、新任务 running；可再次取消且收敛到 cancelled | `explicit start retries after cancellation` |
+| TC-PRAPI-11 | P0 | Forge 临时失败保持终态 | 令 `fetchChecks` 失败后自动启动并等待；再次 auto | 首次终态 blocked 且有可读错误；后续 auto 返回同一 blocked 任务，不自动无限重试 | `failed auto review stays terminal until explicit retry` |
+| TC-PRAPI-12 | P0 | head 检查异常时保留已完成缓存 | 完成审查后令 head 检查抛错，再发 `auto` | 仍返回已完成 `issues_found` 与原 jobId；不额外调用 LLM，也不把有效缓存误报为失败 | `head-check failure keeps the last completed review` |
+| TC-PRAPI-13 | P0 | 客户端手动/自动入口与同源静态契约 | 静态检查 `client.js` | 使用同源 `/codex-review/pr-api` + `credentials:'same-origin'`；自动审查偏好默认开（`localStorage.getItem('codex-review:prAuto') !== '0'`），识别 PR 后调用 `prApi('auto', detectedUrl, selection)`；手动按钮调用 `prApi('start', target, selection, {autoFix})`；存在「开始审查」「自动审查」「发现问题后自动修复」控件；`aria-modal='false'`；不存在 `pr-backdrop` 与 `runPrCommand`；包含 `computeReviewActive`/`codeReviewNavIsActive` 页面激活回退 | `client auto-start uses same-origin API and non-modal drawer` |
+
+## 13. PR 自动修复与审查说明（PR-AUTOFIX，v1.4 新增）
+
+> 自动化：`codex-review/test/pr-autofix.test.mjs`（9 个场景，全部通过）。使用真实本地 bare Git 远端与真实 clone/commit/push，模拟 Forge `submitReview` 与可取消的 DSH 模型流；不调用真实模型或托管平台，不访问真实远端。
+
+| 编号 | 优先级 | 标题 | 步骤 / 输入 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-PRAF-01 | P0 | 显式开启自动修复后的闭环并发布完整审查说明 | 显式配置 `prAutoFix:true`（或 API `autoFix:true`）发起 PR 审查，模拟首轮 1 个 high 问题、修复后复审 clean；Forge mock 接收评论。默认 `false` 时只读由 TC-PRAF-02 覆盖 | 隔离副本修改文件→仅暂存本轮实际改动文件→提交→普通 push 到源分支→复审 clean；远端分支包含修复且新增提交由插件产生；`fixRounds` 长度 1、`reviewRounds` 至少 2；`commentStatus=published`，评论 `event=comment`、`kind=review`、`headSha` 等于最终修复提交；正文含总结、修复轮次、问题清单、已修复状态与署名 | `explicitly enabled auto-fix closes the loop and publishes a full review comment` |
+| TC-PRAF-02 | P0 | 手动只读审查仍发布审查说明 | 显式 `autoFix:false` 发起（等价手动关闭「发现问题后自动修复」） | `status=issues_found`、`fixRounds=0`；不提交、不推送、远端 head 不变；仍发布审查说明，`commentStatus=published` | `manual read-only review is preserved and publishes the explanation` |
+| TC-PRAF-03 | P1 | 评论发布失败不改变审查结论 | 审查得到 clean 后，mock `submitReview` 返回失败 | `status=clean`；`commentStatus=failed` 且 `commentError` 含平台错误（如 `failed: HTTP 502 Bad Gateway`）；`commentUrl=null`、`commenting=false`；审查说明正文仍生成 | `comment failure is reported without changing the clean verdict` |
+| TC-PRAF-04 | P1 | 评论结果未知需人工确认 | 审查得到 clean 后，mock `submitReview` 返回无法识别的结果 | `status=clean`；`commentStatus=unknown`；`commentError` 提示用户到评论区确认是否已发布；`commenting=false` | `unknown comment result is surfaced for manual confirmation` |
+| TC-PRAF-05 | P0 | 修复轮次耗尽后发布未解决问题 | `maxRounds=1`，首轮修复后复审仍有阻塞问题 | 不再修复；`status=max_rounds`；`fixRounds=1`；评论仍发布，问题清单标注未解决/仍需处理 | `exhausted fix rounds publish final unresolved findings` |
+| TC-PRAF-06 | P0 | 推送失败保留本地提交并说明 | 将源远端改为不可写/非 bare 使 push 失败 | `status=push_failed`；隔离副本保留本地修复提交；`commentStatus=published`，正文说明推送失败且包含本地提交信息 | `push failure keeps local commit and reports it in the PR comment` |
+| TC-PRAF-07 | P0 | 修复无有效改动安全停止 | 模型返回空 edits/不产生文件差异 | 不提交不推送；`status=blocked`；仍发布审查说明解释无有效改动 | `a fix with no effective change stops safely and still publishes the explanation` |
+| TC-PRAF-08 | P0 | head SHA 不一致在修复前中止 | 克隆后远端源分支 head 与审查快照 `headSha` 不同 | 不修改文件、不提交、不推送；`status=blocked`；仍发布说明（如已有审查轮次） | `head SHA mismatch aborts before any fix or push` |
+| TC-PRAF-09 | P1 | 关闭评论不改变审查流程 | `prComment:false`，完成一次 clean 审查 | 不调用 `submitReview`；`commentStatus=disabled`；`commenting=false`；审查结论仍为 clean | `prComment=false skips publishing without affecting review` |
+
+## 14. 本地审查 Host API（REVIEW-API，v1.7 新增）
+
+> 自动化：`codex-review/test/review-api.test.mjs`（7 个场景，全部通过）。使用真实本地 HTTP 服务与模拟服务，验证本地审查浮层不再通过 slash command 污染会话。
+
+| 编号 | 优先级 | 标题 | 步骤 / 输入 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-RAPI-01 | P0 | 注册受认证的同源路由 | 调用 `registerReviewApiRoute(ctx, service)` 并运行 effect/disposer | `ctx.inject` 依赖 `webServer`；`webServer.register` 收到 `kind:'exact'`、`path:'/codex-review/api'`、`auth:'required'`；disposer 正确释放 | `registers an exact auth-required route` |
+| TC-RAPI-02 | P0 | state 返回快照并支持显式 repoPath | POST `state` 带仓库路径 | 200；返回 `ok:true` 与 service 快照；显式 repoPath 透传 | `returns state snapshot with explicit repo path` |
+| TC-RAPI-03 | P0 | 非 Git 仓库映射为 400 | 对普通目录 POST `start` | 400；`error.message` 含中文 Git 仓库/仓库路径指引；不创建任务、不进入会话转录 | `maps non-Git repository errors to 400` |
+| TC-RAPI-04 | P0 | start 透传选项与模型选择 | POST `start` 带 scope/repoPath/modelSelection | service 收到全部参数；返回快照；错误路径不抛出未捕获异常 | `forwards start options and model selection` |
+| TC-RAPI-05 | P0 | merge 必须二次确认 | 对 `awaiting_merge` POST `merge`；分别不带/带 `confirmed:true` | 未确认返回 400 且不合并；确认后调用 service.merge 并返回终态快照 | `requires explicit merge confirmation` |
+| TC-RAPI-06 | P0 | cancel/skip 可路由 | 对运行中和 awaiting_merge 分别 POST `cancel`/`skip` | 返回更新后的快照；无副作用不一致 | `handles cancel and skip` |
+| TC-RAPI-07 | P0 | 客户端与入口默认隐藏聊天控件 | 静态检查 `client.js`、`index.js` | `client.js` 无 `remote.commands`、无 `/codex-review state/start`；`index.js` 有 `config.exposeChatControls !== true` 早退 | `client and entry avoid chat-visible controls by default` |
+
+## 15. 审查模型可见配置（CFG，v2.1 新增；v2.2 补充目录加载回归）
+
+> 自动化：`codex-review/test/review-config.test.mjs`（6 个场景，全部通过）。验证两处面板都能显示并保存审查模型，且保存只影响后续审查，不改写当前会话模型。
+
+| 编号 | 优先级 | 标题 | 步骤 / 输入 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-CFG-01 | P0 | 默认配置可见 | 调用 `service.getReviewConfig()` | 返回 `engine:'auto'`、`model:''`、`reviewModelSelection` 为空对象；不返回密钥或内部字段 | `exposes explicit default review config` |
+| TC-CFG-02 | P0 | 校验并持久化模型设置 | `updateReviewConfig({engine:'dsh',model:'',reviewModelSelection:{provider:'p',model:'m',reasoningEffort:'high'}}, io)`；再传非法 engine/超长字段 | 合法值经 `configEditor.edit(entry, updater)` 持久化且内存同步；非法 engine 报“审查引擎无效”；超长 model/provider 被拒绝 | `validates and persists model settings` |
+| TC-CFG-03 | P0 | 两个 Host API 支持 config action | 分别对 `/codex-review/api` 与 `/codex-review/pr-api` POST `config` | 都返回 `ok:true` 与保存后的配置；非法字段返回 400；不创建审查任务 | `config action works through both review APIs` |
+| TC-CFG-04 | P0 | 配置模型覆盖临时选择 | 配置 `reviewModelSelection:{provider:'cfg',model:'cfg-model'}`；请求另带 `modelSelection:{provider:'chat',model:'chat-model'}` 发起审查 | 实际 DSH 审查请求使用 `cfg/cfg-model`；未配置时才使用请求中的 `chat/chat-model` | `configured review model overrides transient selection` |
+| TC-CFG-05 | P0 | 两处面板都有可见设置 | 静态检查 `client.js` | 本地浮层与 PR 抽屉都渲染 `ModelSettings`，包含引擎下拉、Codex 模型输入、DSH provider/model/reasoningEffort 输入、保存按钮与“下次审查生效”提示；两处 `start/auto` 请求都携带保存的 engine/model | `client exposes model settings in both panels` |
+| TC-CFG-06 | P0 | PR 抽屉正确解析会话 ID | 静态检查 `client.js` 的 PR overlay | 从 `uiSession.current` 快照的 `binding.props.sessionId` 读取 SessionId，并以此调用 `loadReviewModelOptions`；不再把 renderer `key` 当作 SessionId | `PR drawer resolves session id from uiSession props` |

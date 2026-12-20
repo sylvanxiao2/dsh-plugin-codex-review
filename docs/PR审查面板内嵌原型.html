@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PR 审查面板内嵌 · 交互原型</title>
+<style>
+  :root{
+    --bg:#141416; --panel:#1b1b1e; --panel2:#202024; --line:#2c2c31;
+    --text:#e6e6e8; --muted:#9a9aa2; --dim:#6c6c75;
+    --accent:#5b8cff; --green:#3fb950; --amber:#d29922; --red:#f05b5b;
+    --chip:#2a2a30; --shadow:0 12px 40px rgba(0,0,0,.55);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#0c0c0e;color:var(--text);font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.5;height:100vh;overflow:hidden}
+  .demo-bar{height:46px;background:#101014;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 18px;flex-wrap:wrap}
+  .demo-bar .tag{font-size:11px;color:var(--accent);border:1px solid #354a7a;background:#18223c;padding:2px 8px;border-radius:5px;font-weight:600}
+  .demo-bar .hint{color:var(--muted);font-size:12px}
+  .demo-bar .spacer{flex:1}
+  .demo-bar button{background:var(--panel2);color:var(--text);border:1px solid var(--line);padding:6px 12px;border-radius:6px;cursor:pointer;font-size:12px;transition:.15s}
+  .demo-bar button:hover{border-color:var(--accent);color:#fff}
+  .demo-bar button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .demo-bar button.warn{border-color:#6b3a3a;color:#ff9a9a}
+
+  .app{height:calc(100vh - 46px);display:grid;grid-template-columns:212px 270px 1fr 372px}
+  /* rail */
+  .rail{background:var(--bg);border-right:1px solid var(--line);padding:14px 10px;overflow-y:auto}
+  .brand{display:flex;align-items:center;gap:8px;padding:4px 8px 16px;font-weight:700;font-size:15px}
+  .brand .h{color:#fff}.brand .har{color:var(--dim);font-size:10px;border:1px solid var(--line);padding:1px 4px;border-radius:3px;margin-left:2px}
+  .newchat{background:#232327;border:1px solid var(--line);border-radius:7px;padding:9px 12px;text-align:center;color:var(--text);cursor:pointer;margin-bottom:14px}
+  .rail h4{color:var(--dim);font-size:11px;font-weight:600;padding:8px 8px 6px;letter-spacing:.5px}
+  .nav{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:6px;color:var(--muted);cursor:pointer}
+  .nav:hover{background:#1e1e22}
+  .nav.active{background:#26262c;color:#fff}
+  .nav .ic{width:16px;text-align:center;color:var(--dim)}
+  .nav.active .ic{color:var(--accent)}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--green);margin-left:auto}
+  /* session column */
+  .sessions{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
+  .s-head{display:flex;align-items:center;justify-content:space-between;padding:14px 14px 8px;font-weight:600}
+  .s-head .tools{display:flex;gap:10px;color:var(--dim);font-size:15px;cursor:pointer}
+  .search{margin:4px 12px 10px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:7px 10px;color:var(--dim);display:flex;align-items:center;gap:7px}
+  .grp{padding:8px 14px 4px;color:var(--muted);font-size:12px}
+  .card{padding:10px 12px;margin:2px 8px;border-radius:7px;cursor:pointer;border:1px solid transparent}
+  .card:hover{background:#232328}
+  .card.sel{background:#26262c;border-color:#33333a}
+  .card .t{color:var(--text);font-size:12.5px;line-height:1.4}
+  .card .meta{display:flex;align-items:center;justify-content:space-between;margin-top:6px;color:var(--dim);font-size:11px}
+  .badge{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;padding:2px 7px;border-radius:10px;font-weight:600}
+  .badge.gray{background:#2a2a30;color:#a9a9b2}
+  .badge.blue{background:#183057;color:#7aa8ff}
+  .badge.amber{background:#3a2e10;color:#e3b341}
+  .badge.green{background:#12331f;color:#56d364}
+  .badge .p{width:6px;height:6px;border-radius:50%;background:currentColor}
+  .empty{padding:10px 14px;color:var(--dim);font-size:11.5px}
+  /* main */
+  .main{background:#151517;padding:22px 26px;overflow-y:auto;position:relative}
+  .crumbs{color:var(--dim);font-size:12px;margin-bottom:12px}
+  .open{display:inline-flex;align-items:center;gap:6px;background:#12331f;color:#56d364;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;margin-bottom:10px}
+  .main h1{font-size:21px;font-weight:650;margin-bottom:8px}
+  .subline{color:var(--muted);font-size:12px;margin-bottom:18px}
+  .subline b{color:var(--text);font-weight:600}
+  .tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin-bottom:20px}
+  .tabs span{padding-bottom:10px;color:var(--muted);cursor:pointer}
+  .tabs span.on{color:#fff;border-bottom:2px solid var(--accent);font-weight:600}
+  .sec{margin-bottom:22px}
+  .sec h2{font-size:15px;margin-bottom:12px}
+  .bullet{display:flex;gap:9px;padding:7px 0;color:#cfcfd4}
+  .bullet::before{content:"•";color:var(--accent)}
+  .verify{background:#19191c;border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+  .verify .vrow{display:flex;justify-content:space-between;padding:5px 0;color:#cfcfd4}
+  .verify .vrow span:last-child{color:var(--green)}
+  /* right panel */
+  .right{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-width:0}
+  .rtabs{display:flex;align-items:stretch;border-bottom:1px solid var(--line);overflow:hidden}
+  .rtab{padding:11px 12px;color:var(--muted);cursor:pointer;font-size:12px;white-space:nowrap;display:flex;align-items:center;gap:6px;border-bottom:2px solid transparent}
+  .rtab.on{color:#fff;border-bottom-color:var(--accent);background:#1e1e23}
+  .rtab.new{color:#8fb4ff}
+  .pbody{padding:16px;overflow-y:auto;flex:1}
+  .ph{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+  .ph .id{font-size:12px;color:var(--muted)}
+  .ph .id b{color:var(--text)}
+  .src{font-size:10.5px;color:var(--dim);background:#161619;border:1px dashed #33333a;border-radius:5px;padding:5px 8px;margin-bottom:14px;word-break:break-all}
+  .src b{color:#7aa8ff;font-weight:600}
+  .steps{display:flex;align-items:center;gap:4px;margin-bottom:16px}
+  .step{flex:1;text-align:center;font-size:10px;color:var(--dim)}
+  .step .b{height:6px;border-radius:3px;background:#2e2e34;margin-bottom:5px}
+  .step.done .b{background:var(--green)} .step.done{color:#7fcf8c}
+  .step.cur .b{background:var(--accent)} .step.cur{color:#9dc0ff}
+  .block{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
+  .block h3{font-size:12px;color:var(--muted);margin-bottom:9px;display:flex;align-items:center;justify-content:space-between}
+  .issue{display:flex;gap:8px;padding:6px 0;border-top:1px solid #28282e;font-size:11.5px}
+  .issue:first-of-type{border-top:none}
+  .issue .n{color:var(--amber);font-weight:700}
+  .issue.ok .n{color:var(--green)}
+  .issue .txt{color:#c9c9cf;flex:1}
+  .issue .lvl{font-size:9.5px;padding:1px 6px;border-radius:8px;background:#2a2a30;color:#a9a9b2;height:fit-content}
+  .actions{display:flex;gap:8px;margin-bottom:14px}
+  .actions button{flex:1;background:#232329;border:1px solid var(--line);color:var(--text);padding:7px;border-radius:6px;cursor:pointer;font-size:11.5px}
+  .actions button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .log{font-family:ui-monospace,Consolas,monospace;font-size:10.5px;color:var(--dim);background:#101012;border-radius:6px;padding:9px;max-height:120px;overflow:auto;line-height:1.7}
+  .log .ok{color:#56d364}.log .run{color:#7aa8ff}
+  .note{position:absolute;bottom:14px;left:26px;right:26px;background:#1a2740;border:1px solid #2f4570;color:#a9c4ff;padding:9px 12px;border-radius:7px;font-size:11.5px}
+  /* floating old */
+  .float{position:fixed;width:300px;right:388px;bottom:26px;background:#1e1e22;border:1px solid #3a3a42;border-radius:10px;box-shadow:var(--shadow);padding:13px;z-index:30;display:none}
+  .float.show{display:block}
+  .float .fh{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .float .fh b{font-size:12px}.float .x{color:var(--dim);cursor:pointer}
+  .float .fmeta{font-size:11px;color:var(--amber);background:#3a2e10;padding:5px 8px;border-radius:5px;margin-bottom:8px}
+  .float .furl{font-size:10.5px;color:var(--dim);word-break:break-all}
+  .stale-tag{position:absolute;top:-11px;right:10px;background:var(--red);color:#fff;font-size:10px;padding:2px 8px;border-radius:8px;font-weight:600}
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <span class="tag">交互原型 · 内嵌方案</span>
+  <span class="hint">点下面的 PR 切换，观察右侧「代码审查」面板随页面重新载入：</span>
+  <button id="b45" class="on" onclick="switchPr('45')">GitHub · ivops-stack #45</button>
+  <button id="b3" onclick="switchPr('3')">GitHub · NovoWork #3</button>
+  <button id="b912" onclick="switchPr('912')">GitLab · nova-helper !912</button>
+  <span class="spacer"></span>
+  <button id="toggleFloat" class="warn" onclick="toggleFloat()">对比：显示旧浮窗</button>
+</div>
+
+<div class="app">
+  <!-- rail -->
+  <div class="rail">
+    <div class="brand"><span class="h">deepseek</span><span class="har">HARNESS</span></div>
+    <div class="newchat">＋ 新会话</div>
+    <h4>工作区</h4>
+    <div class="nav"><span class="ic">⌂</span>插件</div>
+    <div class="nav"><span class="ic">▦</span>插件市场</div>
+    <div class="nav"><span class="ic">♧</span>我的团队</div>
+    <div class="nav"><span class="ic">◷</span>自动化任务</div>
+    <div class="nav"><span class="ic">◈</span>上下文洞察</div>
+    <div class="nav active"><span class="ic">✓</span>代码审查<span class="dot"></span></div>
+    <div class="nav"><span class="ic">⇄</span>会话同步</div>
+    <div class="nav"><span class="ic">⋯</span>更多</div>
+    <h4>工作区</h4>
+    <div class="nav"><span class="ic">▤</span>代码审查 <span style="margin-left:auto;color:var(--dim);font-size:10px">20分钟</span></div>
+    <div class="nav"><span class="ic">▤</span>会话同步</div>
+    <div class="nav"><span class="ic">▤</span>部署测试环境</div>
+  </div>
+
+  <!-- sessions -->
+  <div class="sessions">
+    <div class="s-head"><span>代码审查</span><span class="tools">⟳ ⚙</span></div>
+    <div class="search">🔍 搜索，或粘贴变更请求链接</div>
+    <div class="grp">待我审查　0</div>
+    <div class="empty">没有变更请求</div>
+    <div class="grp">我创建的　2</div>
+    <div class="card sel" id="c45" onclick="switchPr('45')">
+      <div class="t">完善数据查询助手的 Nova 接入和异常处理</div>
+      <div class="meta"><span>ivops-stack#45 · sylvianxiao2</span><span id="cb45"></span></div>
+    </div>
+    <div class="card" id="c3" onclick="switchPr('3')">
+      <div class="t">Restore native DSH behavior and surface harness/plugin updates</div>
+      <div class="meta"><span>NovoWork#3 · sylvianxiao2</span><span id="cb3"></span></div>
+    </div>
+    <div class="card" id="c912" onclick="switchPr('912')">
+      <div class="t">优化数据助手缓存命中率与错误提示</div>
+      <div class="meta"><span>nova-helper!912 · miaoshou</span><span id="cb912"></span></div>
+    </div>
+    <div class="grp">与我有关　0</div>
+    <div class="empty">没有变更请求</div>
+  </div>
+
+  <!-- main -->
+  <div class="main">
+    <div class="crumbs" id="crumbs">sylvianxiao2/ivops-stack · pull #45</div>
+    <div class="open">● 开放</div>
+    <h1 id="mTitle">完善数据查询助手的 Nova 接入和异常处理</h1>
+    <div class="subline" id="mSub">sylvianxiao2 · <b>3 小时前创建</b> · <b>33 分钟前更新</b> · <b>feat/data-agent-nova-warning</b> → main</div>
+    <div class="tabs"><span class="on">概要</span><span>变更 +1,576 −61</span><span>对话</span></div>
+    <div class="sec"><h2>变更</h2><div id="mBullets"></div></div>
+    <div class="sec"><h2>验证</h2><div class="verify" id="mVerify"></div></div>
+    <div class="note">💡 这就是内嵌方案的变化点：切 PR 时整个 PR 详情页 + 右侧审查面板一起重新载入，当前 PR 由挂载参数直接传入，不再靠 DOM 嗅探。</div>
+  </div>
+
+  <!-- right -->
+  <div class="right">
+    <div class="rtabs">
+      <div class="rtab" onclick="tab(this,'审查')">审查</div>
+      <div class="rtab" onclick="tab(this,'变更')">变更</div>
+      <div class="rtab new on" onclick="tab(this,'代码审查')">● 代码审查</div>
+    </div>
+    <div class="pbody" id="panel"></div>
+  </div>
+</div>
+
+<!-- old floating window for comparison -->
+<div class="float" id="float">
+  <span class="stale-tag" id="staleTag">未随 PR 更新</span>
+  <div class="fh"><b>⚠ 旧浮窗（已弃用）</b><span class="x">✕</span></div>
+  <div class="fmeta">审查中 · 2 轮 · 3 项待修复</div>
+  <div class="furl">https://github.com/sylvianxiao2/NovoWork/pull/3</div>
+</div>
+
+<script>
+const DATA = {
+  '45': {
+    crumbs:'sylvianxiao2/ivops-stack · pull #45',
+    title:'完善数据查询助手的 Nova 接入和异常处理',
+    sub:'sylvianxiao2 · <b>3 小时前创建</b> · <b>33 分钟前更新</b> · <b>feat/data-agent-nova-warning</b> → main',
+    bullets:[
+      '将 Workbuddy 的旗舰助手改动整合进最新 main，保留现有门户权限和只读 SQL 守卫。',
+      '校验 Nova 配置和模型目录，按模型开启已验证的思考深度。',
+      '解决失败时保留查询结果，标注摘要取样范围，减少数据库连接占用和日志敏感内容，并为门户代理设置总超时。'
+    ],
+    verify:[['数据助手　29 项','通过'],['权限契约　4 项','通过'],['门户前端　8 项','通过'],['Compose 配置、前端语法与 Git 补丁检查','通过']],
+    badge:'<span class="badge amber"><span class="p"></span>待修复 3 项</span>',
+    id:'ivops-stack <b>#45</b>', url:'https://github.com/sylvianxiao2/ivops-stack/pull/45',
+    src:'身份来源：卡片 slot 的 ownerProps.url（无 DOM 嗅探）',
+    step:2, issues:[
+      ['3','结果失败时未保留上次查询快照','高'],
+      ['2','Nova 思考深度未做模型白名单校验','中'],
+      ['1','门户代理缺少总超时，长查询占用连接','中']
+    ],
+    log:['<span class="ok">✓</span> 已加载审查状态 resolvePr(ivops-stack#45)','<span class="run">▶</span> 第 2 轮修复进行中','<span class="ok">✓</span> 数据助手 29 项通过']
+  },
+  '3': {
+    crumbs:'sylvianxiao2/NovoWork · pull #3',
+    title:'Restore native DSH behavior and surface harness/plugin updates',
+    sub:'sylvianxiao2 · <b>3 小时前创建</b> · <b>更新于 3 小时前</b> · <b>codex/control-plugin-status-detail</b> → main',
+    bullets:[
+      '恢复 DSH 原生行为，移除对浮层的依赖，回归标准会话与审查流程。',
+      '在会话状态中暴露 harness / plugin 更新信息，便于插件侧同步。'
+    ],
+    verify:[['Codex 测试套件','通过'],['Git 补丁检查','通过'],['构建校验','通过']],
+    badge:'<span class="badge blue"><span class="p"></span>审查中 · 1 轮</span>',
+    id:'NovoWork <b>#3</b>', url:'https://github.com/sylvianxiao2/NovoWork/pull/3',
+    src:'身份来源：卡片 slot 的 ownerProps.url（无 DOM 嗅探）',
+    step:1, issues:[
+      ['1','插件更新提示缺少版本号展示','低']
+    ],
+    log:['<span class="ok">✓</span> 已加载审查状态 resolvePr(NovoWork#3)','<span class="run">▶</span> 第 1 轮审查进行中']
+  },
+  '912': {
+    crumbs:'miaoshou/nova-helper · merge request !912',
+    title:'优化数据助手缓存命中率与错误提示',
+    sub:'miaoshou · <b>1 小时前创建</b> · <b>刚刚更新</b> · <b>feat/cache-hints</b> → main',
+    bullets:[
+      '引入分层缓存键，提升重复查询命中率并降低数据库连接占用。',
+      '统一错误提示文案，区分权限不足与查询超时两类失败。'
+    ],
+    verify:[['缓存单元测试　18 项','通过'],['前端语法检查','通过']],
+    badge:'<span class="badge green"><span class="p"></span>审查通过</span>',
+    id:'nova-helper <b>!912</b>', url:'https://gitlab.com/miaoshou/nova-helper/-/merge_requests/912',
+    src:'身份来源：卡片 slot 的 ownerProps.url（无 DOM 嗅探）',
+    step:3, issues:[
+      ['ok','全部问题已修复并验证','—']
+    ],
+    log:['<span class="ok">✓</span> 已加载审查状态 resolvePr(nova-helper!912)','<span class="ok">✓</span> 第 3 轮修复完成，全部通过']
+  }
+};
+let cur='45';
+function switchPr(k){
+  cur=k;const d=DATA[k];
+  ['45','3','912'].forEach(x=>{
+    document.getElementById('c'+x).classList.toggle('sel',x===k);
+    document.getElementById('b'+x).classList.toggle('on',x===k);
+    document.getElementById('cb'+x).innerHTML = DATA[x].badge;
+  });
+  document.getElementById('crumbs').textContent=d.crumbs;
+  document.getElementById('mTitle').textContent=d.title;
+  document.getElementById('mSub').innerHTML=d.sub;
+  document.getElementById('mBullets').innerHTML=d.bullets.map(b=>`<div class="bullet">${b}</div>`).join('');
+  document.getElementById('mVerify').innerHTML=d.verify.map(v=>`<div class="vrow"><span>${v[0]}</span><span>✓ ${v[1]}</span></div>`).join('');
+  const labels=['等待','检查中','修复中','完成'];
+  document.getElementById('panel').innerHTML=`
+    <div class="ph"><div class="id">当前 PR：${d.id}</div>${d.badge}</div>
+    <div class="src">${d.src}<br>${d.url}</div>
+    <div class="steps">${labels.map((l,i)=>`<div class="step ${i<d.step?'done':i===d.step?'cur':''}"><div class="b"></div>${l}</div>`).join('')}</div>
+    <div class="block"><h3>审查问题 <span>${d.issues.filter(i=>i[0]!=='ok').length} 项待修复</span></h3>
+      ${d.issues.map(i=>`<div class="issue ${i[0]==='ok'?'ok':''}"><span class="n">${i[0]==='ok'?'✓':'#'+i[0]}</span><span class="txt">${i[1]}</span><span class="lvl">${i[2]}</span></div>`).join('')}
+    </div>
+    <div class="actions"><button class="primary" onclick="flash('已重新发起审查 → '+DATA['${k}'].id)">重新审查</button><button onclick="flash('状态已刷新')">刷新状态</button></div>
+    <div class="block"><h3>审查日志</h3><div class="log">${d.log.join('<br>')}</div></div>`;
+  if(document.getElementById('float').classList.contains('show')){
+    document.getElementById('staleTag').style.display='block';
+  }
+}
+function tab(el,name){
+  document.querySelectorAll('.rtab').forEach(t=>t.classList.remove('on'));
+  el.classList.add('on');
+  if(name!=='代码审查'){document.getElementById('panel').innerHTML=`<div class="empty" style="padding:30px;text-align:center;color:var(--muted)">「${name}」为 forge 原生 tab（原型中留空示意）</div>`;}
+  else switchPr(cur);
+}
+function toggleFloat(){
+  const f=document.getElementById('float');const on=f.classList.toggle('show');
+  document.getElementById('toggleFloat').classList.toggle('on',on);
+  document.getElementById('staleTag').style.display = (on && cur!=='3')?'block':'none';
+}
+function flash(msg){
+  const n=document.createElement('div');n.textContent=msg;
+  n.style.cssText='position:fixed;top:60px;left:50%;transform:translateX(-50%);background:#1a2740;border:1px solid #2f4570;color:#a9c4ff;padding:9px 16px;border-radius:7px;z-index:99';
+  document.body.appendChild(n);setTimeout(()=>n.remove(),1600);
+}
+switchPr('45');
+</script>
+</body>
+</html>

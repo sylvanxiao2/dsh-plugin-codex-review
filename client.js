@@ -1,0 +1,4023 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-plugin-codex-review',
+  factory(require) {
+    const React = require('react');
+    const ReactDOM = require('react-dom');
+    const h = React.createElement;
+    const { useState, useEffect, useCallback, useRef } = React;
+
+    const STATUS_META = {
+      running: { label: '运行中', color: '#f59e0b' },
+      clean: { label: '审查通过', color: '#10b981' },
+      issues_found: { label: '发现阻塞问题', color: '#ef4444' },
+      awaiting_merge: { label: '等待确认合并', color: '#3b82f6' },
+      merged: { label: '已合并', color: '#10b981' },
+      merged_local: { label: '已本地合并（未推送）', color: '#f59e0b' },
+      max_rounds: { label: '达到最大轮次', color: '#ef4444' },
+      blocked: { label: '已中止', color: '#ef4444' },
+      cancelled: { label: '已取消', color: '#9ca3af' },
+      paused: { label: '已暂停', color: '#f59e0b' },
+      interrupted: { label: '已中断', color: '#9ca3af' },
+      push_failed: { label: '推送失败', color: '#ef4444' },
+    };
+
+    const SEVERITY_COLOR = {
+      blocker: '#dc2626',
+      high: '#ea580c',
+      medium: '#d97706',
+      low: '#6b7280',
+    };
+
+    const PHASE_LABEL = {
+      preflight: '检查仓库',
+      reviewing: '审查中',
+      fixing: '修复中',
+      preparing: '准备修复',
+      testing: '运行测试',
+      committing: '提交修复',
+      pushing: '推送分支',
+      done: '完成',
+    };
+
+    const softBorder = '1px solid color-mix(in srgb, currentColor 14%, transparent)';
+    const softBg = 'color-mix(in srgb, currentColor 5%, transparent)';
+    const softBgHover = 'color-mix(in srgb, currentColor 9%, transparent)';
+
+    function Icon(props) {
+      const size = props && props.size ? props.size : 16;
+      return h('svg', {
+        viewBox: '0 0 24 24', width: size, height: size, fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
+        style: { flex: 'none', opacity: 0.9 },
+      },
+        h('path', { d: 'M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z' }),
+        h('path', { d: 'M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z' }),
+      );
+    }
+
+    // DSH 内置 Forge 的侧栏入口和页面标题都叫「代码评审」。本插件统一把这两处
+    // 文案显示为「代码审查」，避免与「Codex 审查」混淆；只改展示，不改 Forge 功能。
+    function installReviewWording(ctx) {
+      const locale = ctx.locale;
+      if (!locale) return;
+      // LocaleRuntime.translate 是原型方法，bind() 返回的 t 会在调用时执行
+      // this.translate(...)；因此包装原型和实例上的 translate，覆盖已绑定的 t。
+      // 用 wrapper 自身的标记判断是否已安装，避免旧版本留在实例上的标记
+      // 让新版本误以为已经处理过。
+      const proto = Object.getPrototypeOf(locale);
+      const renamed = {
+        'forgePanel:reviewPage.panel': '代码审查',
+        'forgePanel:reviewPage.title': '代码审查',
+      };
+      const wrap = (target) => {
+        if (!target || typeof target.translate !== 'function') return false;
+        if (target.translate.__codexReviewWording) return true;
+        const originalTranslate = target.translate;
+        const patched = function (ns, key, params) {
+          const mapped = renamed[ns + ':' + key];
+          if (mapped) return mapped;
+          return originalTranslate.call(this, ns, key, params);
+        };
+        patched.__codexReviewWording = true;
+        try {
+          target.translate = patched;
+          return target.translate === patched;
+        } catch {
+          return false;
+        }
+      };
+      let installed = false;
+      try { installed = wrap(proto); } catch { /* ignore */ }
+      try { installed = wrap(locale) || installed; } catch { /* ignore */ }
+      if (!installed) return;
+      // 侧栏可能已经用旧文案完成过一次渲染；触发语言事件让订阅者重新取词。
+      try {
+        if (typeof locale.publish === 'function' && locale.snapshot) {
+          locale.publish(locale.snapshot.active, true);
+        }
+      } catch { /* 语言服务不可扩展时保持原样，不影响审查功能。 */ }
+    }
+
+    function readStoredRepo() {
+      try {
+        return window.localStorage.getItem('codex-review:repoPath') || '';
+      } catch {
+        return '';
+      }
+    }
+
+    const panelStore = {
+      open: false,
+      sessionId: null,
+      status: 'idle',
+      statusLabel: '尚未审查',
+      statusColor: '#9ca3af',
+      listeners: new Set(),
+    };
+
+    function emitPanelStore() {
+      for (const listener of panelStore.listeners) {
+        try {
+          listener();
+        } catch {
+          // Ignore a listener that has already been disposed.
+        }
+      }
+    }
+
+    function usePanelStore() {
+      const [, setVersion] = useState(0);
+      useEffect(() => {
+        const listener = () => setVersion((value) => value + 1);
+        panelStore.listeners.add(listener);
+        return () => { panelStore.listeners.delete(listener); };
+      }, []);
+    }
+
+    function openPanel(sessionId) {
+      const switching = panelStore.sessionId !== sessionId;
+      panelStore.open = true;
+      panelStore.sessionId = sessionId;
+      if (switching) {
+        panelStore.status = 'idle';
+        panelStore.statusLabel = '尚未审查';
+        panelStore.statusColor = '#9ca3af';
+      }
+      emitPanelStore();
+    }
+
+    function closePanel() {
+      if (!panelStore.open) return;
+      panelStore.open = false;
+      emitPanelStore();
+    }
+
+    function togglePanel(sessionId) {
+      if (panelStore.open && panelStore.sessionId === sessionId) closePanel();
+      else openPanel(sessionId);
+    }
+
+    function setPanelStatus(sessionId, status, label, color) {
+      if (panelStore.sessionId !== sessionId) return;
+      if (panelStore.status === status && panelStore.statusLabel === label && panelStore.statusColor === color) return;
+      panelStore.status = status;
+      panelStore.statusLabel = label;
+      panelStore.statusColor = color;
+      emitPanelStore();
+    }
+
+    function ghostButtonStyle(danger) {
+      return {
+        appearance: 'none',
+        border: softBorder,
+        background: 'transparent',
+        color: danger ? '#ef4444' : 'inherit',
+        borderRadius: 8,
+        padding: '4px 10px',
+        fontSize: 12,
+        lineHeight: '18px',
+        fontWeight: 500,
+        cursor: 'pointer',
+        whiteSpace: 'nowrap',
+        fontFamily: 'inherit',
+      };
+    }
+
+    const primaryButtonStyle = {
+      appearance: 'none',
+      border: '1px solid transparent',
+      background: '#2563eb',
+      color: '#ffffff',
+      borderRadius: 8,
+      padding: '4px 12px',
+      fontSize: 12,
+      lineHeight: '18px',
+      fontWeight: 600,
+      cursor: 'pointer',
+      whiteSpace: 'nowrap',
+      fontFamily: 'inherit',
+    };
+
+    function Chip(props) {
+      const color = props.color || '#6b7280';
+      return h('span', {
+        title: props.title,
+        style: Object.assign({
+          display: 'inline-flex', alignItems: 'center', gap: 4,
+          padding: '1px 7px', borderRadius: 999, fontSize: 11, fontWeight: 600,
+          color, background: 'color-mix(in srgb, ' + color + ' 14%, transparent)',
+          whiteSpace: 'nowrap', flex: 'none',
+        }, props.style || {}),
+      }, props.children);
+    }
+
+    const REVIEW_CONFIG_DEFAULT = {
+      engine: 'auto',
+      model: '',
+      reviewModelSelection: { provider: '', model: '', reasoningEffort: '' },
+      maxRounds: 3,
+    };
+
+    function normalizeReviewConfig(value) {
+      const source = value && typeof value === 'object' ? value : {};
+      const engine = ['auto', 'codex', 'dsh'].includes(String(source.engine || '').toLowerCase())
+        ? String(source.engine).toLowerCase()
+        : REVIEW_CONFIG_DEFAULT.engine;
+      const selection = source.reviewModelSelection && typeof source.reviewModelSelection === 'object'
+        ? source.reviewModelSelection
+        : {};
+      const provider = typeof selection.provider === 'string' ? selection.provider.trim() : '';
+      const model = typeof selection.model === 'string' ? selection.model.trim() : '';
+      const rounds = Number(source.maxRounds);
+      return {
+        engine,
+        model: typeof source.model === 'string' ? source.model.trim() : '',
+        maxRounds: Number.isInteger(rounds) && rounds >= 1 && rounds <= 10 ? rounds : REVIEW_CONFIG_DEFAULT.maxRounds,
+        reviewModelSelection: provider && model
+          ? {
+              provider,
+              model,
+              ...(typeof selection.reasoningEffort === 'string' && selection.reasoningEffort.trim()
+                ? { reasoningEffort: selection.reasoningEffort.trim() }
+                : {}),
+            }
+          : { provider: '', model: '', reasoningEffort: '' },
+      };
+    }
+
+    async function reviewConfigApi(input) {
+      let response;
+      try {
+        response = await fetch('/codex-review/api', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(Object.assign({ action: 'config' }, input || {})),
+        });
+      } catch {
+        throw new Error('无法连接 DSH 的代码审查服务，请确认 DSH 正在运行。');
+      }
+      let data = null;
+      try {
+        data = await response.json();
+      } catch {
+        // Handled below with a useful status message.
+      }
+      if (!response.ok || !data || data.ok !== true) {
+        const message = data && data.error && data.error.message;
+        throw new Error(message || ('保存审查模型失败（HTTP ' + response.status + '）'));
+      }
+      return normalizeReviewConfig(data.config);
+    }
+
+    function modelDirectoryService(ctx) {
+      try {
+        if (ctx.modelDirectories) return ctx.modelDirectories;
+        if (typeof ctx.get === 'function') return ctx.get('modelDirectories');
+      } catch {
+        // Optional service: Codex-only environments do not need model selection.
+      }
+      return null;
+    }
+
+    async function loadReviewModelOptions(ctx, sessionId) {
+      if (!sessionId) return [];
+      try {
+        const resolver = modelDirectoryService(ctx);
+        if (!resolver || typeof resolver.directoryFor !== 'function') return [];
+        const directory = resolver.directoryFor(sessionId);
+        let state = directory && directory.store && directory.store.getSnapshot
+          ? directory.store.getSnapshot()
+          : null;
+        if ((!state || !Array.isArray(state.groups) || !state.groups.length)
+          && directory && typeof directory.load === 'function') {
+          try {
+            const loaded = await directory.load();
+            if (loaded && Array.isArray(loaded.groups)) state = loaded;
+          } catch {
+            // Keep the projected catalog if the directory cannot be refreshed.
+          }
+        }
+        const groups = state && Array.isArray(state.groups) ? state.groups : [];
+        const options = [];
+        groups.forEach((group) => {
+          if (!group || typeof group.id !== 'string') return;
+          const models = Array.isArray(group.models) ? group.models : [];
+          models.forEach((model) => {
+            if (!model || typeof model.id !== 'string') return;
+            const label = [group.name || group.id, model.name || model.id].filter(Boolean).join(' / ');
+            options.push({
+              key: group.id + '\u0000' + model.id,
+              provider: group.id,
+              model: model.id,
+              label,
+              reasoningEffort: model.reasoning && typeof model.reasoning.defaultEffort === 'string'
+                ? model.reasoning.defaultEffort
+                : '',
+            });
+          });
+        });
+        return options;
+      } catch {
+        return [];
+      }
+    }
+
+    function ModelSettings(props) {
+      const config = normalizeReviewConfig(props.config);
+      const options = Array.isArray(props.options) ? props.options : [];
+      const saving = Boolean(props.saving);
+      const selection = config.reviewModelSelection || {};
+      const selectedKey = selection.provider && selection.model
+        ? selection.provider + '\u0000' + selection.model
+        : '';
+      const engineLabel = config.engine === 'codex'
+        ? '仅 Codex CLI'
+        : config.engine === 'dsh' ? '仅 DSH 模型' : '自动（Codex 优先）';
+      // Native select popups are painted by the browser/OS, not by the React
+      // tree. Use DSH's theme aliases explicitly on both the control and its
+      // options so option text stays readable in light and dark themes.
+      const fieldColor = 'var(--dsw-alias-label-primary, CanvasText)';
+      const fieldBackground = 'var(--dsw-alias-bg-layer-2, Canvas)';
+      const optionStyle = { color: fieldColor, backgroundColor: fieldBackground };
+      const selectStyle = {
+        flex: '1 1 130px', minWidth: 0, color: fieldColor, fontFamily: 'inherit', fontSize: 11.5,
+        lineHeight: '18px', padding: '4px 7px', borderRadius: 8, outline: 'none',
+        border: '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 16%, transparent))',
+        background: fieldBackground, colorScheme: 'light dark',
+      };
+      const inputStyle = Object.assign({}, selectStyle, { flex: '1 1 120px' });
+      const labelStyle = { fontSize: 11.5, opacity: 0.68, whiteSpace: 'nowrap', flex: 'none' };
+      const update = (patch) => props.onChange(Object.assign({}, config, patch));
+      const rounds = config.maxRounds;
+      const [roundsText, setRoundsText] = useState(String(rounds));
+      useEffect(() => { setRoundsText(String(rounds)); }, [rounds]);
+      const setRounds = (next) => {
+        const value = Math.min(10, Math.max(1, Math.round(Number(next) || rounds)));
+        update({ maxRounds: value });
+      };
+      const commitRoundsText = () => {
+        const value = Number(roundsText);
+        if (Number.isInteger(value) && value >= 1 && value <= 10) update({ maxRounds: value });
+        else setRoundsText(String(rounds));
+      };
+      const roundsButtonStyle = (disabled) => ({
+        appearance: 'none', width: 26, height: '100%', border: 'none',
+        background: 'var(--dsw-alias-bg-layer-3, rgba(128,128,128,.16))',
+        color: fieldColor, fontSize: 14, lineHeight: 1, fontFamily: 'inherit',
+        cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.32 : 1,
+      });
+      const presetStyle = (active) => ({
+        appearance: 'none', borderRadius: 6, padding: '1px 8px', fontSize: 11, lineHeight: '18px',
+        fontFamily: 'inherit', cursor: saving ? 'default' : 'pointer',
+        border: '1px solid ' + (active ? 'var(--dsw-alias-brand-primary, #2563eb)' : 'var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 16%, transparent))'),
+        background: active ? 'color-mix(in srgb, var(--dsw-alias-brand-primary, #2563eb) 14%, var(--dsw-alias-bg-layer-2, Canvas))' : 'var(--dsw-alias-bg-layer-2, transparent)',
+        color: active ? 'var(--dsw-alias-brand-primary, #2563eb)' : fieldColor, fontWeight: active ? 600 : 400,
+      });
+      const chooseModel = (event) => {
+        const key = event.target.value;
+        if (!key) {
+          update({ reviewModelSelection: { provider: '', model: '', reasoningEffort: '' } });
+          return;
+        }
+        const option = options.find((item) => item.key === key);
+        if (!option) return;
+        update({
+          reviewModelSelection: {
+            provider: option.provider,
+            model: option.model,
+            ...(option.reasoningEffort ? { reasoningEffort: option.reasoningEffort } : {}),
+          },
+        });
+      };
+      return h('div', {
+        style: {
+          display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px',
+          border: softBorder, borderRadius: 9, background: softBg, minWidth: 0,
+        },
+      },
+        h('div', {
+          style: { display: 'flex', alignItems: 'center', gap: 7, rowGap: 4, flexWrap: 'wrap', minWidth: 0, fontSize: 11.5, fontWeight: 650 },
+        },
+          h('span', { style: { whiteSpace: 'nowrap', flex: 'none' } }, '审查模型'),
+          h(Chip, { color: '#7c3aed' }, engineLabel),
+          h(Chip, {
+            color: '#0ea5e9',
+            title: selection.provider && selection.model ? `${selection.provider}/${selection.model}` : '跟随当前会话',
+            style: { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' },
+          }, selection.provider && selection.model
+            ? `${selection.provider}/${selection.model}`
+            : '跟随当前会话'),
+        ),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+          h('label', { style: labelStyle }, '审查引擎'),
+          h('select', {
+            'aria-label': '选择审查引擎',
+            value: config.engine,
+            disabled: saving,
+            onChange: (event) => update({ engine: event.target.value }),
+            style: selectStyle,
+          },
+            h('option', { value: 'auto', style: optionStyle }, '自动（Codex 优先，失败回退）'),
+            h('option', { value: 'codex', style: optionStyle }, '仅 Codex CLI'),
+            h('option', { value: 'dsh', style: optionStyle }, '仅 DSH 模型'),
+          ),
+        ),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+          h('label', { style: labelStyle }, 'DSH 审查模型'),
+          h('select', {
+            'aria-label': '选择 DSH 审查模型',
+            value: selectedKey,
+            disabled: saving || !options.length,
+            onChange: chooseModel,
+            style: selectStyle,
+          },
+            h('option', { value: '', style: optionStyle }, options.length ? '跟随当前会话模型' : '读取模型目录中…'),
+            ...options.map((option) => h('option', { key: option.key, value: option.key, style: optionStyle }, option.label)),
+          ),
+        ),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+          h('label', { style: labelStyle }, 'Codex 模型'),
+          h('input', {
+            type: 'text',
+            value: config.model || '',
+            disabled: saving,
+            placeholder: '例如 gpt-5.1-codex-max；留空使用 Codex 默认模型',
+            spellCheck: false,
+            onChange: (event) => update({ model: event.target.value }),
+            style: inputStyle,
+          }),
+        ),
+        h('div', { style: { height: 1, background: 'color-mix(in srgb, currentColor 12%, transparent)', margin: '2px 0 1px' } }),
+        h('div', {
+          style: { display: 'flex', alignItems: 'center', gap: 7, rowGap: 4, flexWrap: 'wrap', minWidth: 0, fontSize: 11.5, fontWeight: 650 },
+        },
+          h('span', { style: { whiteSpace: 'nowrap', flex: 'none' } }, '自动修复'),
+          h(Chip, { color: '#d29922' }, `最多修复 ${rounds} 轮`),
+        ),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+          h('label', { htmlFor: 'codex-review-rounds-input', style: labelStyle }, '修复轮次上限'),
+          h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 'auto' } },
+            h('div', {
+              role: 'group', 'aria-label': '自动修复轮次上限',
+              style: {
+                display: 'inline-flex', alignItems: 'center', height: 27, overflow: 'hidden', borderRadius: 8,
+                border: '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 16%, transparent))',
+                background: fieldBackground,
+              },
+            },
+              h('button', {
+                type: 'button', 'aria-label': '减少一轮', 'data-codex-review-action': 'rounds-decrease',
+                disabled: saving || rounds <= 1, style: roundsButtonStyle(saving || rounds <= 1),
+                onClick: () => setRounds(rounds - 1),
+              }, '−'),
+              h('input', {
+                id: 'codex-review-rounds-input', type: 'number', inputMode: 'numeric', min: 1, max: 10, step: 1,
+                'aria-label': '自动修复轮次上限', 'data-codex-review-rounds': 'true', disabled: saving,
+                value: roundsText,
+                onChange: (event) => {
+                  const raw = event.target.value;
+                  setRoundsText(raw);
+                  const value = Number(raw);
+                  if (Number.isInteger(value) && value >= 1 && value <= 10) update({ maxRounds: value });
+                },
+                onBlur: commitRoundsText,
+                onKeyDown: (event) => { if (event.key === 'Enter') { commitRoundsText(); event.preventDefault(); } },
+                style: {
+                  width: 34, height: '100%', padding: 0, border: 'none', outline: 'none', borderRadius: 0,
+                  borderLeft: '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 16%, transparent))',
+                  borderRight: '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 16%, transparent))',
+                  background: 'transparent', color: fieldColor, textAlign: 'center', fontFamily: 'inherit',
+                  fontSize: 12, fontWeight: 650, appearance: 'textfield', MozAppearance: 'textfield',
+                },
+              }),
+              h('button', {
+                type: 'button', 'aria-label': '增加一轮', 'data-codex-review-action': 'rounds-increase',
+                disabled: saving || rounds >= 10, style: roundsButtonStyle(saving || rounds >= 10),
+                onClick: () => setRounds(rounds + 1),
+              }, '＋'),
+            ),
+            h('span', { style: { fontSize: 11.5, opacity: 0.68 } }, '轮'),
+          ),
+        ),
+        h('div', { role: 'group', 'aria-label': '常用修复轮次', style: { display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' } },
+          h('span', { style: { fontSize: 11, opacity: 0.58, marginRight: 1 } }, '常用'),
+          ...[1, 2, 3, 5, 10].map((n) => h('button', {
+            key: n, type: 'button', disabled: saving, 'data-codex-review-rounds-preset': String(n),
+            'aria-pressed': rounds === n, style: presetStyle(rounds === n),
+            onClick: () => setRounds(n),
+          }, n === 3 ? '3 轮 · 默认' : `${n} 轮`)),
+        ),
+        h('div', { style: { fontSize: 11, lineHeight: 1.55, opacity: 0.72 } },
+          '发现阻塞问题时，每轮自动修复、提交并推送，再复审；达到上限仍有阻塞问题会停止并标记「达到最大轮次」。仅影响自动审查，可设 1–10 轮，默认 3 轮。'),
+        h('button', {
+          type: 'button', disabled: saving,
+          'data-codex-review-action': 'save-config',
+          style: Object.assign({}, primaryButtonStyle, {
+            alignSelf: 'stretch', textAlign: 'center', padding: '5px 11px', borderRadius: 8,
+            fontSize: 11.5, opacity: saving ? 0.55 : 1, cursor: saving ? 'default' : 'pointer',
+          }),
+          onClick: () => { commitRoundsText(); props.onSave(config); },
+        }, saving ? '保存中…' : '保存审查设置'),
+        h('div', { style: { fontSize: 11, lineHeight: 1.5, opacity: 0.62 } },
+          '这里只影响代码审查，不会修改当前聊天使用的模型。DSH 模型来自 DSH 模型目录；Codex 模型通过 CLI 的 -m 参数传给 Codex。',
+        ),
+        props.error ? h('div', {
+          role: 'alert',
+          style: { fontSize: 11.5, color: '#ef4444', wordBreak: 'break-word' },
+        }, props.error) : null,
+      );
+    }
+
+    function createPanel(ctx) {
+      function panelModelDirectoryService() {
+        try {
+          if (ctx.modelDirectories) return ctx.modelDirectories;
+          if (typeof ctx.get === 'function') return ctx.get('modelDirectories');
+        } catch {
+          // Optional service: Codex-only environments do not need model selection.
+        }
+        return null;
+      }
+
+      async function resolvePanelModelSelection(sessionId) {
+        if (!sessionId) return undefined;
+        try {
+          const resolver = panelModelDirectoryService();
+          if (!resolver || typeof resolver.directoryFor !== 'function') return undefined;
+          const directory = resolver.directoryFor(sessionId);
+          let current = directory && directory.store && directory.store.getSnapshot
+            ? directory.store.getSnapshot().current
+            : null;
+          if (!current && directory && typeof directory.load === 'function') {
+            try {
+              const loaded = await directory.load();
+              current = loaded && loaded.current ? loaded.current : current;
+            } catch {
+              // Keep the projected selection if the catalog cannot be refreshed.
+            }
+          }
+          if (!current || !current.provider || !current.model) return undefined;
+          return {
+            provider: current.provider,
+            model: current.model,
+            ...(current.reasoningEffort ? { reasoningEffort: current.reasoningEffort } : {}),
+          };
+        } catch {
+          return undefined;
+        }
+      }
+
+      async function reviewApi(action, extra) {
+        const payload = Object.assign({ action }, extra || {});
+        let response;
+        try {
+          response = await fetch('/codex-review/api', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+        } catch {
+          throw new Error('无法连接 DSH 的代码审查服务，请确认 DSH 正在运行。');
+        }
+        let data = null;
+        try {
+          data = await response.json();
+        } catch {
+          // Handled below with a useful status message.
+        }
+        if (!response.ok || !data || data.ok !== true) {
+          const message = data && data.error && data.error.message;
+          throw new Error(message || ('代码审查服务请求失败（HTTP ' + response.status + '）'));
+        }
+        return data.snapshot || null;
+      }
+
+      return function CodexReviewPanel(props) {
+        const sessionId = props.sessionId || (props.session && (props.session.id || (props.session.header && props.session.header.id)));
+        const sessionCwd = props.sessionCwd || '';
+        usePanelStore();
+        const [snapshot, setSnapshot] = useState(null);
+        const [loaded, setLoaded] = useState(false);
+        const [busy, setBusy] = useState(false);
+        const [error, setError] = useState('');
+        const [notice, setNotice] = useState('');
+        const [historyOpen, setHistoryOpen] = useState(false);
+        const [historyItems, setHistoryItems] = useState([]);
+        const [historyDetailId, setHistoryDetailId] = useState('');
+        const [historySnapshot, setHistorySnapshot] = useState(null);
+        const [historyLoading, setHistoryLoading] = useState(false);
+        const [historyError, setHistoryError] = useState('');
+        const [repoInput, setRepoInput] = useState(readStoredRepo);
+        const [repoPath, setRepoPath] = useState(readStoredRepo);
+        const [expanded, setExpanded] = useState(false);
+        const [confirmMerge, setConfirmMerge] = useState(false);
+        const [reviewConfig, setReviewConfig] = useState(REVIEW_CONFIG_DEFAULT);
+        const [modelOptions, setModelOptions] = useState([]);
+        const [configSaving, setConfigSaving] = useState(false);
+        const [configError, setConfigError] = useState('');
+        const aliveRef = useRef(true);
+        const pollingRef = useRef(false);
+
+        useEffect(() => {
+          aliveRef.current = true;
+          return () => { aliveRef.current = false; };
+        }, []);
+
+        useEffect(() => {
+          if (!sessionId) return undefined;
+          let stale = false;
+          Promise.all([
+            reviewConfigApi({}),
+            loadReviewModelOptions(ctx, sessionId),
+          ]).then(([config, options]) => {
+            if (stale || !aliveRef.current) return;
+            setReviewConfig(normalizeReviewConfig(config));
+            setModelOptions(options);
+          }).catch((err) => {
+            if (!stale && aliveRef.current) {
+              setConfigError(err && err.message ? err.message : String(err));
+            }
+          });
+          return () => { stale = true; };
+        }, [sessionId, ctx]);
+
+        const fetchState = useCallback(async (silent) => {
+          if (!sessionId) return;
+          if (!silent) setError('');
+          try {
+            const result = await reviewApi('state', { repoPath: repoPath || sessionCwd });
+            if (!aliveRef.current) return;
+            if (!result) {
+              if (!silent) setError('读取状态失败');
+            } else {
+              setSnapshot(result);
+              setNotice('');
+            }
+          } catch (err) {
+            if (!aliveRef.current) return;
+            const message = err && err.message ? err.message : String(err);
+            if (!silent) setError(message);
+            else if (/不是 Git 仓库|无法访问|请在 Git 仓库/.test(message)) {
+              setNotice('当前会话目录不是 Git 仓库。请在「仓库路径」中填写一个 Git 仓库路径，或切换到 Git 仓库后点击「刷新」。');
+            }
+          } finally {
+            if (aliveRef.current) setLoaded(true);
+          }
+        }, [sessionId, sessionCwd, repoPath]);
+
+        useEffect(() => {
+          setSnapshot(null);
+          setLoaded(false);
+          setExpanded(false);
+          setConfirmMerge(false);
+          setNotice('');
+          fetchState(true);
+        }, [fetchState]);
+
+        const applyRepo = useCallback(() => {
+          const next = repoInput.trim();
+          try {
+            if (next) window.localStorage.setItem('codex-review:repoPath', next);
+            else window.localStorage.removeItem('codex-review:repoPath');
+          } catch {
+            // localStorage may be unavailable in privacy mode; the input still works for this session.
+          }
+          setError('');
+          if (next === repoPath) fetchState(false);
+          else setRepoPath(next);
+        }, [repoInput, repoPath, fetchState]);
+
+        const saveReviewConfig = useCallback(async (next) => {
+          if (configSaving) return;
+          setConfigSaving(true);
+          setConfigError('');
+          try {
+            const saved = await reviewConfigApi(next);
+            if (!aliveRef.current) return;
+            setReviewConfig(saved);
+            setNotice('审查模型设置已保存，下次审查即生效。');
+          } catch (err) {
+            if (aliveRef.current) setConfigError(err && err.message ? err.message : String(err));
+          } finally {
+            if (aliveRef.current) setConfigSaving(false);
+          }
+        }, [configSaving]);
+
+        const status = snapshot && snapshot.status;
+        useEffect(() => {
+          if (status !== 'running') return undefined;
+          const timer = setInterval(() => {
+            if (pollingRef.current) return;
+            pollingRef.current = true;
+            fetchState(true).finally(() => { pollingRef.current = false; });
+          }, 1800);
+          return () => clearInterval(timer);
+        }, [status, fetchState]);
+
+        const act = useCallback(async (action, extra, options) => {
+          if (!sessionId || busy) return;
+          setBusy(true);
+          setError('');
+          setConfirmMerge(false);
+          try {
+            const payload = Object.assign({ repoPath: repoPath || sessionCwd }, extra || {});
+            if (action === 'start') {
+              const modelSelection = await resolvePanelModelSelection(sessionId);
+              if (modelSelection) payload.modelSelection = modelSelection;
+              payload.engine = reviewConfig.engine;
+              payload.model = reviewConfig.model;
+            }
+            if (action === 'merge') payload.confirmed = true;
+            const result = await reviewApi(action, payload);
+            if (!aliveRef.current) return;
+            if (result) setSnapshot(result);
+            if (options && options.expand) setExpanded(true);
+            await fetchState(true);
+          } catch (err) {
+            if (aliveRef.current) setError(err && err.message ? err.message : String(err));
+          } finally {
+            if (aliveRef.current) setBusy(false);
+          }
+        }, [sessionId, sessionCwd, busy, fetchState, repoPath, reviewConfig]);
+
+        const meta = STATUS_META[status] || { label: '尚未审查', color: '#9ca3af' };
+        useEffect(() => {
+          if (!sessionId) return;
+          setPanelStatus(sessionId, status || 'idle', meta.label, meta.color);
+        }, [sessionId, status, meta.label, meta.color]);
+
+        if (!sessionId || !panelStore.open || panelStore.sessionId !== sessionId) return null;
+
+        const running = status === 'running';
+        const findings = (snapshot && Array.isArray(snapshot.findings)) ? snapshot.findings : [];
+        const blockingCount = (snapshot && Array.isArray(snapshot.blockingFindings)) ? snapshot.blockingFindings.length : 0;
+        const panelBlockingFindings = (snapshot && Array.isArray(snapshot.blockingFindings)) ? snapshot.blockingFindings : [];
+        const commits = (snapshot && Array.isArray(snapshot.commits)) ? snapshot.commits : [];
+        const logs = (snapshot && Array.isArray(snapshot.logs)) ? snapshot.logs : [];
+        const target = (snapshot && (snapshot.mergeTarget || snapshot.targetBranch)) || 'main';
+
+        let headline;
+        if (!loaded) headline = '正在读取审查状态…';
+        else if (!snapshot) headline = '尚未运行审查';
+        else if (running) {
+          headline = `${PHASE_LABEL[snapshot.phase] || snapshot.phase || '处理中'}${snapshot.round ? ' · 第 ' + snapshot.round + '/' + snapshot.maxRounds + ' 轮' : ''}`;
+          if (snapshot.phase === 'fixing' && panelBlockingFindings.length > 0) {
+            const titles = panelBlockingFindings.map((f) => f.title || '未命名问题');
+            headline += ` · 正在修复：${titles.length === 1 ? titles[0] : titles[0] + '…'}`;
+          }
+        }
+        else if (snapshot.status === 'clean') headline = '未发现阻塞问题';
+        else if (snapshot.status === 'awaiting_merge') headline = `审查通过，${commits.length} 个修复提交待并入 ${target}`;
+        else if (snapshot.status === 'merged' || snapshot.status === 'merged_local') headline = snapshot.message || '已合并';
+        else if (snapshot.status === 'cancelled' || snapshot.status === 'interrupted') headline = snapshot.message || meta.label;
+        else if (blockingCount > 0) headline = `仍有 ${blockingCount} 个阻塞问题`;
+        else headline = snapshot.message || meta.label;
+
+        const summaryLine = snapshot && snapshot.summary ? snapshot.summary : '';
+        const subline = running && snapshot.message ? snapshot.message : summaryLine;
+
+        const buttons = [];
+        if (!snapshot || (!running && status !== 'awaiting_merge')) {
+          buttons.push(h('button', {
+            key: 'start', type: 'button', disabled: busy,
+            style: Object.assign({}, primaryButtonStyle, busy ? { opacity: 0.55, cursor: 'default' } : null),
+            title: '审查当前工作区的全部改动（未提交、已暂存、未跟踪）',
+            onClick: () => act('start'),
+          }, busy ? '处理中…' : (snapshot ? '重新审查' : '开始审查')));
+        }
+        if (running) {
+          buttons.push(h('button', {
+            key: 'cancel', type: 'button', disabled: busy,
+            style: ghostButtonStyle(true),
+            onClick: () => act('cancel'),
+          }, '取消'));
+        }
+        if (status === 'awaiting_merge' && !confirmMerge) {
+          buttons.push(h('button', {
+            key: 'merge', type: 'button', disabled: busy,
+            style: primaryButtonStyle,
+            onClick: () => setConfirmMerge(true),
+          }, `并入 ${target}`));
+          buttons.push(h('button', {
+            key: 'skip', type: 'button', disabled: busy,
+            style: ghostButtonStyle(false),
+            onClick: () => act('skip'),
+          }, '暂不合并'));
+        }
+        if (confirmMerge) {
+          buttons.push(h('button', {
+            key: 'confirm', type: 'button', disabled: busy,
+            style: Object.assign({}, primaryButtonStyle, { background: '#059669' }),
+            onClick: () => act('merge'),
+          }, `确认合并到 ${target}`));
+          buttons.push(h('button', {
+            key: 'cancelMerge', type: 'button', disabled: busy,
+            style: ghostButtonStyle(false),
+            onClick: () => setConfirmMerge(false),
+          }, '再想想'));
+        }
+        buttons.push(h('button', {
+          key: 'refresh', type: 'button', disabled: busy || running,
+          style: Object.assign({}, ghostButtonStyle(false), (busy || running) ? { opacity: 0.45, cursor: 'default' } : null),
+          title: '刷新状态',
+          onClick: () => fetchState(false),
+        }, '刷新'));
+        if (snapshot) {
+          buttons.push(h('button', {
+            key: 'toggle', type: 'button',
+            style: Object.assign({}, ghostButtonStyle(false), { border: '1px solid transparent', padding: '4px 6px' }),
+            onClick: () => setExpanded((value) => !value),
+          }, expanded ? '收起 ▴' : '详情 ▾'));
+        }
+
+        const topRow = h('div', {
+          style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' },
+        },
+          h('span', {
+            style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 650, fontSize: 12.5, flex: 'none' },
+          }, h(Icon), '代码审查'),
+          h('span', {
+            style: { display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'color-mix(in srgb, currentColor 62%, transparent)', flex: 'none' },
+          },
+            h('span', {
+              style: {
+                width: 7, height: 7, borderRadius: '50%', background: meta.color, flex: 'none',
+                boxShadow: running ? '0 0 0 3px color-mix(in srgb, ' + meta.color + ' 22%, transparent)' : 'none',
+              },
+            }),
+            meta.label,
+          ),
+          h('span', {
+            style: {
+              flex: '1 1 160px', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              fontSize: 12.5, fontWeight: 500, opacity: 0.92,
+            },
+            title: headline,
+          }, headline),
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' } }, buttons),
+          h('button', {
+            key: 'close', type: 'button', onClick: closePanel, title: '关闭（Esc）', 'aria-label': '关闭代码审查面板',
+            style: Object.assign({}, ghostButtonStyle(false), { border: '1px solid transparent', padding: '2px 6px', fontSize: 14, lineHeight: '18px' }),
+          }, '✕'),
+        );
+
+        const repoRow = h('div', {
+          style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
+        },
+          h('span', { style: { fontSize: 11.5, opacity: 0.62, whiteSpace: 'nowrap', flex: 'none' } }, '仓库路径'),
+          h('input', {
+            type: 'text',
+            value: repoInput,
+            placeholder: '留空使用当前会话目录，例如 D:\\Projects\\my-app',
+            spellCheck: false,
+            onChange: (event) => setRepoInput(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                applyRepo();
+              }
+            },
+            style: {
+              flex: '1 1 180px', minWidth: 0, color: 'inherit', fontFamily: 'inherit', fontSize: 11.5,
+              lineHeight: '18px', padding: '4px 8px', borderRadius: 8, outline: 'none',
+              border: softBorder, background: 'color-mix(in srgb, currentColor 5%, transparent)',
+            },
+          }),
+          h('button', {
+            type: 'button', disabled: busy,
+            style: ghostButtonStyle(false),
+            title: '使用填写的仓库路径（留空则使用当前会话目录）',
+            onClick: applyRepo,
+          }, '切换'),
+        );
+
+        const children = [topRow, repoRow, h(ModelSettings, {
+          key: 'model-settings',
+          config: reviewConfig,
+          options: modelOptions,
+          saving: configSaving,
+          error: configError,
+          onChange: setReviewConfig,
+          onSave: saveReviewConfig,
+        })];
+
+        if (subline && subline !== headline) {
+          children.push(h('div', {
+            style: {
+              fontSize: 12, lineHeight: 1.5, opacity: 0.72, overflow: 'hidden', textOverflow: 'ellipsis',
+              display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+            },
+          }, subline));
+        }
+        const repoIssue = /不是 Git 仓库/.test(error || notice);
+        const feedback = error || notice;
+        if (feedback) {
+          const tone = repoIssue ? '#d97706' : '#ef4444';
+          const text = error ? error.replace(/^\[(?:Codex )?代码审查\]\s*/, '') : notice;
+          children.push(h('div', {
+            style: {
+              fontSize: 12, color: tone, background: 'color-mix(in srgb, ' + tone + ' 10%, transparent)',
+              borderRadius: 8, padding: '5px 8px', wordBreak: 'break-word',
+            },
+          }, text));
+        }
+
+        if (expanded && snapshot) {
+          const details = [];
+          details.push(h('div', {
+            key: 'meta', style: { display: 'flex', flexWrap: 'wrap', gap: '4px 14px', fontSize: 11.5, opacity: 0.7 },
+          },
+            h('span', null, `分支 ${snapshot.branch || '?'} → ${target}`),
+            h('span', null, `范围 ${snapshot.scope || 'uncommitted'}`),
+            h('span', null, `轮次 ${snapshot.round || 0}/${snapshot.maxRounds || 0}`),
+            snapshot.engineLabel ? h('span', null, `引擎 ${snapshot.engineLabel}`) : null,
+            snapshot.pushed ? h('span', null, '已推送') : null,
+            snapshot.testResult && !snapshot.testResult.skipped ? h('span', null, `测试：${snapshot.testResult.ok ? '通过' : '失败'}`) : null,
+            (snapshot.phase === 'fixing' && panelBlockingFindings.length > 0) ? h('span', null, `本轮修复目标：${panelBlockingFindings.map((f) => f.title || '未命名问题').slice(0, 3).join(' · ')}${panelBlockingFindings.length > 3 ? '…' : ''}`) : null,
+          ));
+
+          if (findings.length > 0) {
+            details.push(h('div', { key: 'findings', style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+              findings.map((item, index) => h('div', {
+                key: 'f' + index,
+                style: {
+                  border: softBorder, borderRadius: 8, padding: '6px 9px', background: softBg,
+                  display: 'flex', flexDirection: 'column', gap: 3,
+                },
+              },
+                h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                  h(Chip, { color: SEVERITY_COLOR[item.severity] || '#6b7280' }, String(item.severity || 'medium').toUpperCase()),
+                  (snapshot.phase === 'fixing' && panelBlockingFindings.some((f) => `${f.severity}|${f.file || ''}|${f.line || ''}|${f.title || ''}` === `${item.severity}|${item.file || ''}|${item.line || ''}|${item.title || ''}`)) ? h(Chip, { color: '#2563eb' }, '正在修复') : null,
+                  h('span', { style: { fontWeight: 600, fontSize: 12.5 } }, item.title || '未命名问题'),
+                  item.file ? h('span', { style: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11.5, opacity: 0.65 } }, `${item.file}${item.line ? ':' + item.line : ''}`) : null,
+                ),
+                item.description ? h('div', { style: { fontSize: 12, lineHeight: 1.55, opacity: 0.88, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, item.description) : null,
+                item.suggestion ? h('div', { style: { fontSize: 12, lineHeight: 1.55, opacity: 0.72, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `建议：${item.suggestion}`) : null,
+              )),
+            ));
+          }
+
+          if (commits.length > 0) {
+            details.push(h('div', { key: 'commits', style: { fontSize: 12, display: 'flex', flexDirection: 'column', gap: 3 } },
+              h('div', { style: { fontWeight: 600, opacity: 0.8 } }, `修复提交（${commits.length}）`),
+              commits.map((commit) => h('div', { key: commit.sha, style: { display: 'flex', gap: 8, alignItems: 'baseline' } },
+                h('code', { style: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11.5, opacity: 0.65, flex: 'none' } }, String(commit.sha || '').slice(0, 10)),
+                h('span', { style: { wordBreak: 'break-word' } }, commit.message || ''),
+              )),
+            ));
+          }
+
+          if (logs.length > 0) {
+            details.push(h('div', { key: 'logs', style: { display: 'flex', flexDirection: 'column', gap: 3 } },
+              h('div', { style: { fontSize: 12, fontWeight: 600, opacity: 0.8 } }, '运行日志'),
+              h('div', {
+                style: {
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11, lineHeight: 1.55,
+                  background: softBg, border: softBorder, borderRadius: 8, padding: '6px 9px',
+                  maxHeight: 180, overflowY: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', opacity: 0.85,
+                },
+              }, logs.slice(-60).join('\n')),
+            ));
+          }
+
+          if (snapshot.error) {
+            details.push(h('div', {
+              key: 'err', style: { fontSize: 12, color: '#ef4444', whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+            }, `错误：${snapshot.error}`));
+          }
+
+          children.push(h('div', {
+            style: {
+              display: 'flex', flexDirection: 'column', gap: 8,
+              borderTop: softBorder, paddingTop: 8, marginTop: 2,
+            },
+          }, details));
+        }
+
+        return h(React.Fragment, null,
+          h('div', {
+            key: 'backdrop',
+            onClick: closePanel,
+            style: { position: 'fixed', inset: 0, zIndex: 2000, background: 'transparent' },
+          }),
+          h('div', {
+            key: 'card',
+            role: 'dialog',
+            'aria-label': '代码审查',
+            style: {
+              position: 'fixed', top: 64, right: 20, zIndex: 2001,
+              width: 'min(680px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 88px)', overflowY: 'auto',
+              padding: '12px 14px', borderRadius: 14,
+              border: '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 16%, transparent))',
+              background: 'var(--dsw-alias-bg-layer-2, #1f1f1f)',
+              color: 'var(--dsw-alias-label-primary, inherit)',
+              boxShadow: '0 18px 50px rgba(0, 0, 0, 0.35)',
+              fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.4,
+              display: 'flex', flexDirection: 'column', gap: 6,
+            },
+          }, children),
+        );
+      };
+    }
+
+    function createTrigger(Panel) {
+      return function CodexReviewTrigger(props) {
+        usePanelStore();
+        const sessionId = props.sessionId || (props.session && (props.session.id || (props.session.header && props.session.header.id)));
+        const active = Boolean(sessionId && panelStore.open && panelStore.sessionId === sessionId);
+        const sameSession = Boolean(sessionId && panelStore.sessionId === sessionId);
+        const color = sameSession ? panelStore.statusColor : '#9ca3af';
+        const label = sameSession ? panelStore.statusLabel : '尚未审查';
+
+        useEffect(() => {
+          if (sessionId && panelStore.open && panelStore.sessionId && panelStore.sessionId !== sessionId) closePanel();
+        }, [sessionId]);
+
+        useEffect(() => {
+          if (!active) return undefined;
+          const onKeyDown = (event) => {
+            if (event.key === 'Escape') closePanel();
+          };
+          window.addEventListener('keydown', onKeyDown);
+          return () => window.removeEventListener('keydown', onKeyDown);
+        }, [active]);
+
+        if (!sessionId) return null;
+
+        const button = h('button', {
+          type: 'button',
+          'aria-haspopup': 'dialog',
+          'aria-expanded': active,
+          title: `代码审查 · ${label}`,
+          onClick: () => togglePanel(sessionId),
+          style: {
+            display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 8px',
+            borderRadius: 8, border: active ? softBorder : '1px solid transparent',
+            background: active ? softBgHover : 'transparent', color: 'inherit',
+            cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: 'inherit', fontSize: 12, lineHeight: '18px',
+          },
+        },
+          h(Icon),
+          h('span', null, '代码审查'),
+          h('span', {
+            style: {
+              width: 7, height: 7, borderRadius: '50%', background: color, flex: 'none',
+              boxShadow: label === '运行中' ? '0 0 0 3px color-mix(in srgb, ' + color + ' 22%, transparent)' : 'none',
+            },
+          }),
+        );
+
+        const canPortal = typeof document !== 'undefined' && ReactDOM && typeof ReactDOM.createPortal === 'function';
+        return h(React.Fragment, null,
+          button,
+          canPortal ? ReactDOM.createPortal(h(Panel, {
+            sessionId,
+            sessionCwd: props.session && props.session.header ? (props.session.header.cwd || '') : '',
+          }), document.body) : null,
+        );
+      };
+    }
+
+    function writeStoredPrUrl(value) {
+      try {
+        if (value) window.localStorage.setItem('codex-review:prUrl', value);
+        else window.localStorage.removeItem('codex-review:prUrl');
+      } catch {
+        // localStorage may be unavailable; the input still works for this session.
+      }
+    }
+
+    const PR_LIST_KEY = 'codex-review:prUrls';
+    const PR_UI_SELECT_EVENT = 'codex-review:select-pr';
+
+    // Shared UI state between the built-in change-request cards and the
+    // review overlay. The card owns PR selection; the overlay owns actions.
+    const prUiStore = {
+      states: new Map(),
+      selected: '',
+      listeners: new Set(),
+      emit() {
+        for (const listener of Array.from(this.listeners)) {
+          try { listener(); } catch { /* Keep other listeners alive. */ }
+        }
+      },
+      subscribe(listener) {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+      },
+      register(values) {
+        let changed = false;
+        for (const value of Array.isArray(values) ? values : [values]) {
+          const key = normalizePrUrl(value);
+          if (!key || this.states.has(key)) continue;
+          this.states.set(key, { status: 'none' });
+          changed = true;
+        }
+        if (changed) this.emit();
+      },
+      list() {
+        return Array.from(this.states.keys()).slice(0, 40);
+      },
+      get(url) {
+        const key = normalizePrUrl(url);
+        return key ? this.states.get(key) || null : null;
+      },
+      set(url, state) {
+        const key = normalizePrUrl(url);
+        if (!key || !state) return;
+        this.states.set(key, state);
+        this.emit();
+      },
+      getSelected() {
+        return this.selected;
+      },
+      select(url) {
+        const key = normalizePrUrl(url);
+        if (!key) return;
+        this.selected = key;
+        this.emit();
+        try {
+          if (typeof window !== 'undefined' && typeof window.CustomEvent === 'function' && typeof window.dispatchEvent === 'function') {
+            window.dispatchEvent(new window.CustomEvent(PR_UI_SELECT_EVENT, { detail: { url: key } }));
+          }
+        } catch { /* Selection still works inside this module. */ }
+      },
+    };
+
+    function readStoredPrUrls() {
+      try {
+        const raw = window.localStorage.getItem(PR_LIST_KEY) || '';
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed)
+          ? parsed.map((item) => normalizePrUrl(item)).filter((item) => !!item).slice(0, 20)
+          : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function writeStoredPrUrls(urls) {
+      try {
+        window.localStorage.setItem(PR_LIST_KEY, JSON.stringify(urls.slice(0, 20)));
+      } catch {
+        // localStorage may be unavailable; the in-memory list still works.
+      }
+    }
+
+    function detectReviewListPrUrls() {
+      if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return [];
+      const values = [];
+      try {
+        const items = Array.from(document.querySelectorAll('[data-forge-review-item]'));
+        for (const item of items) {
+          const value = item && item.getAttribute ? item.getAttribute('data-forge-review-item') : '';
+          const url = normalizePrUrl(value || elementText(item));
+          if (url) values.push(url);
+        }
+        const detail = document.querySelector('[data-forge-review-detail]');
+        if (detail && detail.getAttribute) {
+          const current = normalizePrUrl(detail.getAttribute('data-forge-review-detail'));
+          if (current) values.unshift(current);
+        }
+      } catch {
+        // The DOM can be replaced during navigation; the next poll will retry.
+      }
+      return mergePrUrls(values);
+    }
+
+    function mergePrUrls(...groups) {
+      const seen = new Set();
+      const out = [];
+      for (const group of groups) {
+        for (const value of group || []) {
+          const url = normalizePrUrl(value);
+          if (!url || seen.has(url)) continue;
+          seen.add(url);
+          out.push(url);
+        }
+      }
+      return out.slice(0, 20);
+    }
+
+    function summarizePrForList(snapshot, fallbackUrl) {
+      const state = snapshot || {};
+      const pr = state.pr || {};
+      return {
+        url: normalizePrUrl(state.prUrl || fallbackUrl || ''),
+        title: pr.title || state.prUrl || fallbackUrl || 'PR',
+        number: pr.number || '',
+        repository: pr.repository || '',
+        status: state.status || 'none',
+        phase: state.phase || '',
+        message: state.message || '',
+        engineLabel: state.engineLabel || '',
+        blockingCount: Array.isArray(state.blockingFindings) ? state.blockingFindings.length : 0,
+        findingsCount: Array.isArray(state.findings) ? state.findings.length : 0,
+        startedAt: state.startedAt || '',
+      };
+    }
+
+    function elementText(element) {
+      if (!element) return '';
+      return String(element.textContent || element.innerText || element.value || '').trim();
+    }
+
+    function inferForgeBase(owner, repo) {
+      if (typeof document === 'undefined') return 'https://github.com';
+      let fallback = '';
+      try {
+        const anchors = document.querySelectorAll ? Array.from(document.querySelectorAll('a[href]')) : [];
+        const here = typeof location !== 'undefined' && location.href ? location.href : undefined;
+        for (const anchor of anchors) {
+          const href = anchor.getAttribute && anchor.getAttribute('href');
+          if (!href) continue;
+          let url;
+          try { url = new URL(href, here); } catch { continue; }
+          if (!/^https?:$/i.test(url.protocol)) continue;
+          if (owner && repo && url.pathname.indexOf('/' + owner + '/' + repo) === 0) return url.origin;
+          if (/github|gitlab/i.test(url.hostname)) return url.origin;
+          if (!fallback && !/dsh|deepseek|localhost|127\.0\.0\.1/i.test(url.hostname)) fallback = url.origin;
+        }
+      } catch {
+        // Fall through to the text hint below.
+      }
+      try {
+        const text = document.body ? (document.body.innerText || document.body.textContent || '') : '';
+        if (/gitlab/i.test(text)) return 'https://gitlab.com';
+      } catch {
+        // Ignore inaccessible body text.
+      }
+      return fallback || 'https://github.com';
+    }
+
+    function normalizePrUrl(value, ownerHint, repoHint) {
+      const raw = String(value == null ? '' : value)
+        .trim()
+        .replace(/[),.;，。]+$/, '')
+        .replace(/\/+$/, '');
+      if (!raw) return '';
+      if (/^https?:\/\/\S+$/i.test(raw)) {
+        // Canonicalize full URLs so `/pull/43`, `/pull/43/files`, query strings
+        // and trailing slashes all map to one PR row. Detection often finds the
+        // same PR in several DOM attributes with slightly different URLs.
+        try {
+          const parsed = new URL(raw);
+          const parts = parsed.pathname.split('/').filter(Boolean);
+          if (parts.length >= 4 && /^\d+$/.test(parts[3]) && /^(pull|pulls|merge_requests)$/i.test(parts[2])) {
+            const kind = /merge_requests/i.test(parts[2]) ? '/-/merge_requests' : '/pull';
+            return parsed.origin + '/' + parts[0] + '/' + parts[1] + kind + '/' + parts[3];
+          }
+          if (parts.length >= 5 && parts[2] === '-' && /^merge_requests$/i.test(parts[3]) && /^\d+$/.test(parts[4])) {
+            return parsed.origin + '/' + parts[0] + '/' + parts[1] + '/-/merge_requests/' + parts[4];
+          }
+          return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+        } catch {
+          return raw;
+        }
+      }
+      let match = raw.match(/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\s*(?:#|!|\/pull\/|\/-\/merge_requests\/|\/merge_requests\/)\s*(\d+)/i);
+      if (!match && ownerHint && repoHint) {
+        const number = raw.match(/(?:#|!|pull\/|merge_requests\/)\s*(\d+)/i);
+        if (number) match = ['', ownerHint, repoHint, number[1]];
+      }
+      if (!match) return '';
+      const owner = match[1];
+      const repo = match[2];
+      const number = match[3];
+      const base = inferForgeBase(owner, repo);
+      if (!base) return '';
+      const gitlab = /gitlab/i.test(base) || (typeof document !== 'undefined' && document.body && /gitlab/i.test(document.body.innerText || document.body.textContent || ''));
+      return gitlab
+        ? base + '/' + owner + '/' + repo + '/-/merge_requests/' + number
+        : base + '/' + owner + '/' + repo + '/pull/' + number;
+    }
+
+    function detectCurrentPrUrl() {
+      if (typeof document === 'undefined' || !document.querySelector) return '';
+      const fromValue = (value, ownerHint, repoHint) => {
+        const normalized = normalizePrUrl(value, ownerHint, repoHint);
+        return normalized;
+      };
+      try {
+        const detail = document.querySelector('[data-forge-review-detail]');
+        if (detail) {
+          const value = fromValue(detail.getAttribute('data-forge-review-detail'));
+          if (value) return value;
+          const textValue = fromValue(elementText(detail));
+          if (textValue) return textValue;
+        }
+        const current = document.querySelector('[data-forge-review-item][aria-current="true"]');
+        if (current) {
+          const value = fromValue(current.getAttribute('data-forge-review-item'));
+          if (value) return value;
+          const textValue = fromValue(elementText(current));
+          if (textValue) return textValue;
+        }
+        const selected = document.querySelector('[aria-current="true"],[aria-selected="true"]');
+        if (selected) {
+          const textValue = fromValue(elementText(selected));
+          if (textValue) return textValue;
+        }
+        const anchors = Array.from(document.querySelectorAll('a[href]'));
+        for (const anchor of anchors) {
+          // The review overlay renders a link to the PR it is currently showing.
+          // Counting that link as a page signal pins detection to the old PR and
+          // stops the overlay from following PR switches on the forge page.
+          if (typeof anchor.closest === 'function') {
+            if (anchor.closest('[data-codex-review-overlay="true"]')) continue;
+            if (anchor.closest('[data-codex-review-docked="true"]')) continue;
+          }
+          const href = anchor.getAttribute && anchor.getAttribute('href');
+          if (href && /\/pull\/\d+|\/-\/merge_requests\/\d+|\/merge_requests\/\d+/i.test(href)) {
+            const value = fromValue(href);
+            if (value) return value;
+          }
+        }
+        const inputs = Array.from(document.querySelectorAll('input,textarea')).filter((input) => !(typeof input.closest === 'function' && input.closest('[data-codex-review-docked="true"]')));
+        for (const input of inputs) {
+          const label = [input.getAttribute && input.getAttribute('placeholder'), input.getAttribute && input.getAttribute('aria-label'), elementText(input)].join(' ');
+          if (!/链接|url|pr|pull|merge/i.test(label)) continue;
+          const value = fromValue(input.value || '');
+          if (value) return value;
+        }
+        let bodyText = document.body ? (document.body.innerText || document.body.textContent || '') : '';
+        // The docked review panel renders the PR it is showing; never let its
+        // own text pin detection to the previous PR.
+        try {
+          const dockedNode = document.body && document.body.querySelector ? document.body.querySelector('[data-codex-review-docked="true"]') : null;
+          if (dockedNode && document.body.cloneNode) {
+            const clone = document.body.cloneNode(true);
+            const cloneDock = clone.querySelector ? clone.querySelector('[data-codex-review-docked="true"]') : null;
+            if (cloneDock && cloneDock.parentNode) cloneDock.parentNode.removeChild(cloneDock);
+            bodyText = clone.textContent || '';
+          }
+        } catch {
+          // Keep the plain body text when cloning is unavailable.
+        }
+        const full = bodyText.match(/https?:\/\/[^\s<>"']+?\/(?:-\/merge_requests|merge_requests|pull)\/\d+/i);
+        if (full) {
+          const value = fromValue(full[0]);
+          if (value) return value;
+        }
+        const ref = bodyText.match(/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\s*(?:#|!)\s*(\d+)/);
+        if (ref) return fromValue(ref[0]);
+      } catch {
+        // Progressive enhancement only; the URL field is always editable.
+      }
+      return '';
+    }
+
+    function codeReviewNavIsActive() {
+      if (typeof document === 'undefined' || !document.querySelectorAll) return false;
+      try {
+        const nodes = Array.from(document.querySelectorAll('button,[role="button"],a,[data-panel-id]'));
+        for (const node of nodes) {
+          const text = elementText(node);
+          const label = String((node.getAttribute && node.getAttribute('aria-label')) || (node.getAttribute && node.getAttribute('title')) || '').trim();
+          const panelId = String((node.getAttribute && node.getAttribute('data-panel-id')) || (node.dataset && node.dataset.panelId) || '');
+          if (!(text === '代码审查' || label === '代码审查' || /代码审查/.test(text) || panelId === 'forge-review' || panelId === 'code-review')) continue;
+          let current = node;
+          for (let depth = 0; current && depth < 5; depth += 1, current = current.parentElement) {
+            const ariaCurrent = current.getAttribute && current.getAttribute('aria-current');
+            const ariaSelected = current.getAttribute && current.getAttribute('aria-selected');
+            if (ariaCurrent === 'true' || ariaCurrent === 'page' || ariaSelected === 'true') return true;
+            const className = typeof current.className === 'string' ? current.className : '';
+            if (/(^|\s)(active|selected|current|is-active|is-selected)(\s|$)/i.test(className)) return true;
+            if (current.dataset && (current.dataset.active === 'true' || current.dataset.selected === 'true' || current.dataset.current === 'true')) return true;
+          }
+        }
+      } catch {
+        // Fail closed: no PR overlay when the page shape cannot be inspected.
+      }
+      return false;
+    }
+
+    function computeReviewActive(layoutInfo) {
+      let layoutId = '';
+      try {
+        layoutId = String(layoutInfo && layoutInfo.getSnapshot && layoutInfo.getSnapshot().activePanelId || '');
+      } catch {
+        // Keep looking at the visible navigation.
+      }
+      const navActive = codeReviewNavIsActive();
+      const active = layoutId === 'forge-review' || layoutId === 'code-review' || layoutId === 'forgeReview' || navActive;
+      return active;
+    }
+
+    function createPrOverlay(ctx) {
+      const PR_PHASE_LABEL = Object.assign({}, PHASE_LABEL, {
+        fetching: '读取 PR',
+        preparing: '准备修复',
+      });
+
+      function modelDirectoryService() {
+        try {
+          if (ctx.modelDirectories) return ctx.modelDirectories;
+          if (typeof ctx.get === 'function') return ctx.get('modelDirectories');
+        } catch {
+          // Optional service: Codex-only environments do not need model selection.
+        }
+        return null;
+      }
+
+      async function resolveModelSelection(sessionId) {
+        if (!sessionId) return undefined;
+        try {
+          const resolver = modelDirectoryService();
+          if (!resolver || typeof resolver.directoryFor !== 'function') return undefined;
+          const directory = resolver.directoryFor(sessionId);
+          let current = directory && directory.store && directory.store.getSnapshot
+            ? directory.store.getSnapshot().current
+            : null;
+          if (!current && directory && typeof directory.load === 'function') {
+            try {
+              const loaded = await directory.load();
+              current = loaded && loaded.current ? loaded.current : current;
+            } catch {
+              // Keep the projected selection if the catalog cannot be refreshed.
+            }
+          }
+          if (!current || !current.provider || !current.model) return undefined;
+          return {
+            provider: current.provider,
+            model: current.model,
+            ...(current.reasoningEffort ? { reasoningEffort: current.reasoningEffort } : {}),
+          };
+        } catch {
+          return undefined;
+        }
+      }
+
+      async function prApi(action, target, modelSelection, extra) {
+        const payload = Object.assign({ action }, extra || {});
+        if (target) payload.url = target;
+        if (modelSelection) payload.modelSelection = modelSelection;
+        let response;
+        try {
+          response = await fetch('/codex-review/pr-api', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+        } catch {
+          throw new Error('无法连接 DSH 的 PR 审查服务，请确认 DSH 正在运行。');
+        }
+        let data = null;
+        try {
+          data = await response.json();
+        } catch {
+          // Handled below with a useful status message.
+        }
+        if (!response.ok || !data || data.ok !== true) {
+          const message = data && data.error && data.error.message;
+          throw new Error(message || ('PR 审查服务请求失败（HTTP ' + response.status + '）'));
+        }
+        return data.snapshot || null;
+      }
+
+      async function prApiData(action, extra) {
+        let response;
+        try {
+          response = await fetch('/codex-review/pr-api', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(Object.assign({ action }, extra || {})),
+          });
+        } catch {
+          throw new Error('无法连接 DSH 的 PR 审查服务，请确认 DSH 正在运行。');
+        }
+        let data = null;
+        try {
+          data = await response.json();
+        } catch {
+          // Handled below with a useful status message.
+        }
+        if (!response.ok || !data || data.ok !== true) {
+          const message = data && data.error && data.error.message;
+          throw new Error(message || ('PR 审查服务请求失败（HTTP ' + response.status + '）'));
+        }
+        return data;
+      }
+
+      // `embedded` renders the very same review panel inside the right sidebar
+      // tab. In that mode the PR identity is injected (from the authoritative
+      // change-request card), never sniffed from the DOM — that sniffing is the
+      // root cause of "switched PR but the panel stayed on the old one".
+      function CodexReviewPrOverlayInner(props) {
+        const embedded = Boolean(props && props.embedded);
+        // forceActive: the docked panel lives outside the forge page's own
+        // navigation state, so it tells the inner panel to stay active.
+        const forced = Boolean(props && props.forceActive);
+        const layoutInfo = ctx.layout && ctx.layout.panelInfo;
+        const currentBinding = ctx.uiSession && ctx.uiSession.current;
+        const [active, setActive] = useState(() => embedded ? true : computeReviewActive(layoutInfo));
+        const [binding, setBinding] = useState(() => {
+          try {
+            return currentBinding && currentBinding.getSnapshot ? currentBinding.getSnapshot() : null;
+          } catch {
+            return null;
+          }
+        });
+        const [open, setOpen] = useState(embedded ? true : false);
+        const [url, setUrl] = useState('');
+        // Authoritative PR source when embedded: the injected url, else the
+        // url selected on a change-request card via prUiStore. No DOM query.
+        const injectedUrl = embedded
+          ? normalizePrUrl((props && props.prUrl) || prUiStore.getSelected())
+          : '';
+        const detectedUrl = embedded
+          ? ((active || forced) ? injectedUrl : '')
+          : (active ? detectCurrentPrUrl() : '');
+        const [snapshot, setSnapshot] = useState(null);
+        const [loaded, setLoaded] = useState(false);
+        const [busy, setBusy] = useState(false);
+        const [error, setError] = useState('');
+        const [notice, setNotice] = useState('');
+        const [autoMode, setAutoMode] = useState(() => {
+          try { return window.localStorage.getItem('codex-review:prAuto') !== '0'; } catch { return true; }
+        });
+        const [autoFixMode, setAutoFixMode] = useState(() => {
+          try { return window.localStorage.getItem('codex-review:prAutoFix') === '1'; } catch { return false; }
+        });
+        const [historyOpen, setHistoryOpen] = useState(false);
+        const [historyItems, setHistoryItems] = useState([]);
+        const [historyDetailId, setHistoryDetailId] = useState('');
+        const [historySnapshot, setHistorySnapshot] = useState(null);
+        const [historyLoading, setHistoryLoading] = useState(false);
+        const [historyError, setHistoryError] = useState('');
+        const [prStates, setPrStates] = useState({});
+        const [reviewConfig, setReviewConfig] = useState(REVIEW_CONFIG_DEFAULT);
+        const [modelOptions, setModelOptions] = useState([]);
+        const [configSaving, setConfigSaving] = useState(false);
+        const [configError, setConfigError] = useState('');
+        const aliveRef = useRef(true);
+        const pollingRef = useRef(false);
+        const autoUrlRef = useRef('');
+        const manualPrRef = useRef('');
+        const urlRef = useRef(url.trim());
+        urlRef.current = url.trim();
+        // uiSession.current is a StandardSourceBinding: the SessionId lives in
+        // `props.sessionId`, while `key` is only the renderer scope identity.
+        // The model directory service resolves per-session selection by this id.
+        const sessionId = props && props.sessionId ? String(props.sessionId) : (binding && binding.props && binding.props.sessionId
+          ? String(binding.props.sessionId)
+          : (binding && (binding.sessionId || binding.key) ? String(binding.sessionId || binding.key) : ''));
+
+        const rememberPrUrls = useCallback((values) => {
+          // Keep the historic list for diagnostics; the visible PR list now
+          // lives in the left panel, so only persist, never re-render here.
+          try {
+            window.localStorage.setItem(PR_LIST_KEY, JSON.stringify(mergePrUrls(values).slice(0, 20)));
+          } catch { /* localStorage may be unavailable. */ }
+        }, []);
+
+        const putPrState = useCallback((url, value) => {
+          const key = normalizePrUrl(url) || String(url || '').trim();
+          if (!key) return;
+          prUiStore.set(key, value);
+          setPrStates((previous) => ({ ...previous, [key]: value }));
+        }, []);
+
+        const selectPr = useCallback((targetUrl) => {
+          const target = normalizePrUrl(targetUrl) || String(targetUrl || '').trim();
+          if (!target || target === urlRef.current) {
+            setOpen(true);
+            return;
+          }
+          autoUrlRef.current = '';
+          urlRef.current = target;
+          setUrl(target);
+          setSnapshot(prStates[target] || null);
+          setLoaded(false);
+          setBusy(false);
+          setError('');
+          setNotice('');
+          setOpen(true);
+          let stale = false;
+          (async () => {
+            try {
+              const result = await prApi('state', target);
+              if (!stale && aliveRef.current && urlRef.current === target) setSnapshot(result);
+            } catch (err) {
+              if (!stale && aliveRef.current && urlRef.current === target) {
+                setError(err && err.message ? err.message : String(err));
+              }
+            } finally {
+              if (!stale && aliveRef.current && urlRef.current === target) setLoaded(true);
+            }
+          })();
+          return () => { stale = true; };
+        }, [prStates]);
+
+        // A click in the left PR-list panel selects exactly one PR. All review
+        // buttons in this overlay then operate on that URL only.
+        useEffect(() => {
+          if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+          const onSelect = (event) => {
+            const target = normalizePrUrl(event && event.detail && event.detail.url);
+            if (!target || !aliveRef.current) return;
+            manualPrRef.current = target;
+            setActive(true);
+            selectPr(target);
+          };
+          window.addEventListener(PR_UI_SELECT_EVENT, onSelect);
+          return () => window.removeEventListener(PR_UI_SELECT_EVENT, onSelect);
+        }, [selectPr]);
+
+        useEffect(() => {
+          let stale = false;
+          Promise.all([
+            reviewConfigApi({}),
+            loadReviewModelOptions(ctx, sessionId),
+          ]).then(([config, options]) => {
+            if (stale || !aliveRef.current) return;
+            setReviewConfig(normalizeReviewConfig(config));
+            setModelOptions(options);
+          }).catch((err) => {
+            if (!stale && aliveRef.current) {
+              setConfigError(err && err.message ? err.message : String(err));
+            }
+          });
+          return () => { stale = true; };
+        }, [sessionId, ctx]);
+
+        useEffect(() => {
+          aliveRef.current = true;
+          return () => { aliveRef.current = false; };
+        }, []);
+
+        useEffect(() => {
+          if (!layoutInfo || typeof layoutInfo.subscribe !== 'function') return undefined;
+          const update = () => {
+            if (manualPrRef.current || forced) return;
+            try {
+              setActive(computeReviewActive(layoutInfo));
+            } catch {
+              // Keep the previous value while the layout store is being replaced.
+            }
+          };
+          update();
+          const dispose = layoutInfo.subscribe(update);
+          return typeof dispose === 'function' ? dispose : undefined;
+        }, [layoutInfo]);
+
+        // React panel ids are not stable across DSH upgrades and the visible
+        // navigation is the source of truth for the user. Watch both.
+        useEffect(() => {
+          if (typeof document === 'undefined') return undefined;
+          const update = () => {
+            if (manualPrRef.current || forced) return;
+            setActive(computeReviewActive(layoutInfo));
+          };
+          update();
+          let observer;
+          try {
+            if (typeof MutationObserver !== 'undefined' && (document.body || document.documentElement)) {
+              observer = new MutationObserver(update);
+              observer.observe(document.body || document.documentElement, {
+                subtree: true, childList: true, attributes: true,
+                attributeFilter: ['aria-current', 'aria-selected', 'class', 'data-active', 'data-selected', 'data-panel-id'],
+              });
+            }
+          } catch {
+            // The interval below is the fallback when observation is unavailable.
+          }
+          const timer = setInterval(update, 1000);
+          return () => {
+            if (observer) observer.disconnect();
+            clearInterval(timer);
+          };
+        }, [layoutInfo]);
+
+        useEffect(() => {
+          if (!currentBinding || typeof currentBinding.subscribe !== 'function') return undefined;
+          const update = () => {
+            try {
+              setBinding(currentBinding.getSnapshot ? currentBinding.getSnapshot() : null);
+            } catch {
+              // Keep the previous binding while the session service is being replaced.
+            }
+          };
+          update();
+          const dispose = currentBinding.subscribe(update);
+          return typeof dispose === 'function' ? dispose : undefined;
+        }, [currentBinding]);
+
+        const fetchPr = useCallback(async (silent, overrideUrl) => {
+          const target = String(typeof overrideUrl === 'string' ? overrideUrl : urlRef.current).trim();
+          if (!target) {
+            if (aliveRef.current) {
+              setSnapshot(null);
+              setLoaded(true);
+            }
+            return;
+          }
+          if (!silent) setError('');
+          try {
+            const result = await prApi('state', target);
+            if (!aliveRef.current || urlRef.current !== target) return;
+            if (aliveRef.current && urlRef.current === target) {
+              setSnapshot(result);
+              putPrState(target, result);
+            }
+            return result;
+          } catch (err) {
+            if (!silent && aliveRef.current && urlRef.current === target) {
+              setError(err && err.message ? err.message : String(err));
+            }
+          } finally {
+            if (aliveRef.current && urlRef.current === target) setLoaded(true);
+          }
+        }, [putPrState]);
+
+        // Selecting a PR on the built-in code-review page loads its saved state
+        // and opens this panel. Auto mode is on by default so no second click
+        // is needed; the manual start/review button remains available.
+        useEffect(() => {
+          if (!active && !forced) return undefined;
+          if (manualPrRef.current && (!detectedUrl || detectedUrl === manualPrRef.current)) return undefined;
+          if (!detectedUrl) {
+            autoUrlRef.current = '';
+            if (urlRef.current) {
+              urlRef.current = '';
+              setUrl('');
+              setSnapshot(null);
+              setLoaded(true);
+              setBusy(false);
+              setError('');
+              setNotice('');
+            }
+            if (!manualPrRef.current) setOpen(false);
+            return undefined;
+          }
+          if (detectedUrl === urlRef.current) return undefined;
+          manualPrRef.current = '';
+          autoUrlRef.current = '';
+          urlRef.current = detectedUrl;
+          rememberPrUrls([detectedUrl]);
+          setUrl(detectedUrl);
+          setOpen(true);
+          setSnapshot(null);
+          setLoaded(false);
+          setBusy(false);
+          setError('');
+          setNotice('');
+          let stale = false;
+          (async () => {
+            try {
+              const result = await prApi('state', detectedUrl);
+              if (!stale && aliveRef.current && urlRef.current === detectedUrl) setSnapshot(result);
+            } catch (err) {
+              if (!stale && aliveRef.current && urlRef.current === detectedUrl) {
+                setError(err && err.message ? err.message : String(err));
+              }
+            } finally {
+              if (!stale && aliveRef.current && urlRef.current === detectedUrl) setLoaded(true);
+            }
+          })();
+          return () => { stale = true; };
+        }, [active, forced, detectedUrl, rememberPrUrls]);
+
+        // Optional auto-review: only when explicitly enabled by the user.
+        // The explicit URL selected in the left panel wins over DOM detection.
+        const autoTarget = active ? (String(url || '').trim() || detectedUrl) : '';
+        useEffect(() => {
+          if (!autoTarget || !autoMode) return undefined;
+          const autoKey = autoTarget + '|' + sessionId;
+          if (autoUrlRef.current === autoKey) return undefined;
+          autoUrlRef.current = autoKey;
+          setBusy(true);
+          setError('');
+          setNotice('');
+          (async () => {
+            try {
+              const selection = await resolveModelSelection(sessionId);
+              if (!aliveRef.current || urlRef.current !== autoTarget) return;
+              const result = await prApi('auto', autoTarget, selection, {
+                autoFix: autoFixMode,
+                engine: reviewConfig.engine,
+                model: reviewConfig.model,
+              });
+              if (!aliveRef.current || urlRef.current !== autoTarget) return;
+              setSnapshot(result);
+              rememberPrUrls([autoTarget, result && result.prUrl]);
+              writeStoredPrUrl(autoTarget);
+            } catch (err) {
+              if (aliveRef.current && urlRef.current === autoTarget) {
+                setError(err && err.message ? err.message : String(err));
+              }
+            } finally {
+              if (aliveRef.current && urlRef.current === autoTarget) {
+                setLoaded(true);
+                setBusy(false);
+              }
+            }
+          })();
+          return undefined;
+        }, [autoTarget, autoMode, sessionId, reviewConfig, rememberPrUrls]);
+
+        const status = snapshot && snapshot.status;
+        const commentBusy = Boolean(snapshot && snapshot.commenting);
+        useEffect(() => {
+          if (!active || (status !== 'running' && !commentBusy) || !urlRef.current) return undefined;
+          const timer = setInterval(() => {
+            if (pollingRef.current) return;
+            pollingRef.current = true;
+            fetchPr(true, urlRef.current).then((state) => {
+              if (state && state.prUrl) putPrState(state.prUrl, state);
+            }).finally(() => { pollingRef.current = false; });
+          }, 1500);
+          return () => clearInterval(timer);
+        }, [active, status, commentBusy, fetchPr, putPrState]);
+
+        useEffect(() => {
+          if (!open || embedded) return undefined;
+          const onKeyDown = (event) => {
+            if (event.key === 'Escape') setOpen(false);
+          };
+          window.addEventListener('keydown', onKeyDown);
+          return () => window.removeEventListener('keydown', onKeyDown);
+        }, [open]);
+
+        const changeUrl = (event) => {
+          const next = event.target.value;
+          setUrl(next);
+          setError('');
+          setNotice('');
+          if (snapshot && snapshot.prUrl !== next.trim()) {
+            setSnapshot(null);
+            setLoaded(!next.trim());
+          }
+        };
+
+        const act = useCallback(async (kind) => {
+          const target = urlRef.current;
+          if (!target || busy) return;
+          setBusy(true);
+          setError('');
+          setNotice('');
+          try {
+            const selection = kind === 'start' ? await resolveModelSelection(sessionId) : undefined;
+            const extra = kind === 'start'
+              ? { autoFix: autoFixMode, engine: reviewConfig.engine, model: reviewConfig.model }
+              : undefined;
+            const result = await prApi(kind === 'start' ? 'start' : 'cancel', target, selection, extra);
+            if (!aliveRef.current || urlRef.current !== target) return;
+            setSnapshot(result);
+            if (kind === 'start') {
+              autoUrlRef.current = target + '|' + sessionId;
+              rememberPrUrls([target, result && result.prUrl]);
+              writeStoredPrUrl(target);
+            }
+          } catch (err) {
+            if (aliveRef.current) setError(err && err.message ? err.message : String(err));
+          } finally {
+            if (aliveRef.current) setBusy(false);
+          }
+        }, [sessionId, busy, autoFixMode, reviewConfig, rememberPrUrls]);
+
+        const changeAutoMode = (event) => {
+          const next = Boolean(event.target.checked);
+          setAutoMode(next);
+          try { window.localStorage.setItem('codex-review:prAuto', next ? '1' : '0'); } catch { /* storage unavailable */ }
+          if (next) autoUrlRef.current = '';
+          setNotice('');
+        };
+
+        const changeAutoFixMode = (event) => {
+          const next = Boolean(event.target.checked);
+          setAutoFixMode(next);
+          try { window.localStorage.setItem('codex-review:prAutoFix', next ? '1' : '0'); } catch { /* storage unavailable */ }
+        };
+
+        const saveReviewConfig = async (next) => {
+          if (configSaving) return;
+          setConfigSaving(true);
+          setConfigError('');
+          try {
+            const saved = await reviewConfigApi(next);
+            if (!aliveRef.current) return;
+            setReviewConfig(saved);
+            setNotice('审查模型设置已保存，下次审查即生效。');
+          } catch (err) {
+            if (aliveRef.current) setConfigError(err && err.message ? err.message : String(err));
+          } finally {
+            if (aliveRef.current) setConfigSaving(false);
+          }
+        };
+
+        const loadHistory = useCallback(async () => {
+          setHistoryLoading(true);
+          setHistoryError('');
+          try {
+            const data = await prApiData('history');
+            const items = Array.isArray(data.history) ? data.history : [];
+            if (aliveRef.current) {
+              setHistoryItems(items);
+              rememberPrUrls(items.map((item) => item.prUrl).filter(Boolean));
+            }
+          } catch (err) {
+            if (aliveRef.current) setHistoryError(err && err.message ? err.message : String(err));
+          } finally {
+            if (aliveRef.current) setHistoryLoading(false);
+          }
+        }, [rememberPrUrls]);
+
+        useEffect(() => {
+          if (!active || !aliveRef.current) return undefined;
+          let stale = false;
+          (async () => {
+            try {
+              const data = await prApiData('history');
+              const items = Array.isArray(data.history) ? data.history : [];
+              if (!stale && aliveRef.current) {
+                setHistoryItems(items);
+                rememberPrUrls(items.map((item) => item.prUrl).filter(Boolean));
+              }
+            } catch {
+              // History is optional; the manual list remains usable.
+            }
+          })();
+          return () => { stale = true; };
+        }, [active, rememberPrUrls]);
+
+        const openHistory = () => {
+          setHistoryOpen(true);
+          setHistoryDetailId('');
+          setHistorySnapshot(null);
+          setHistoryError('');
+          loadHistory();
+        };
+
+        const openHistoryDetail = useCallback(async (jobId) => {
+          setHistoryLoading(true);
+          setHistoryError('');
+          setHistoryDetailId(jobId);
+          setHistorySnapshot(null);
+          try {
+            const data = await prApiData('history-detail', { jobId });
+            if (aliveRef.current) setHistorySnapshot(data.snapshot || null);
+          } catch (err) {
+            if (aliveRef.current) setHistoryError(err && err.message ? err.message : String(err));
+          } finally {
+            if (aliveRef.current) setHistoryLoading(false);
+          }
+        }, []);
+
+        const backToCurrent = () => {
+          setHistoryOpen(false);
+          setHistoryDetailId('');
+          setHistorySnapshot(null);
+          setHistoryError('');
+        };
+
+        if (!active) return h('div', { key: 'pr-drawer-hidden', style: { display: 'none' } });
+
+        const running = status === 'running';
+        const meta = STATUS_META[status] || { label: '尚未审查', color: '#9ca3af' };
+        const pr = (snapshot && snapshot.pr) || {};
+        const findings = snapshot && Array.isArray(snapshot.findings) ? snapshot.findings : [];
+        const blockingFindings = snapshot && Array.isArray(snapshot.blockingFindings) ? snapshot.blockingFindings : [];
+        const logs = snapshot && Array.isArray(snapshot.logs) ? snapshot.logs : [];
+        const blockingKeys = new Set(blockingFindings.map((item) => `${item.severity}|${item.file}|${item.line}|${item.title}`));
+        const phaseText = snapshot ? (PR_PHASE_LABEL[snapshot.phase] || snapshot.phase || '处理中') : '';
+        let headline = '';
+        if (snapshot) {
+          if (running) {
+            headline = phaseText + (snapshot.message ? ' · ' + snapshot.message : '');
+            if (snapshot.phase === 'fixing' && blockingFindings.length > 0) {
+              const titles = blockingFindings.map((f) => f.title || '未命名问题');
+              headline += ` · 正在修复：${titles.length === 1 ? titles[0] : titles[0] + '…'}`;
+            }
+          }
+          else if (status === 'clean') headline = snapshot.message || '未发现阻塞问题';
+          else if (status === 'issues_found') headline = snapshot.message || `发现 ${blockingFindings.length} 个阻塞问题`;
+          else headline = snapshot.message || meta.label;
+        }
+
+        // PR review belongs to the code-review page only. A running job may
+        // continue in the background, but neither the drawer nor its launcher
+        // should follow the user into unrelated conversations.
+        if (!active) return null;
+
+        const launcher = h('button', {
+          key: 'launcher',
+          type: 'button',
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open,
+          title: '展开代码审查（手动或自动）',
+          onClick: () => setOpen(true),
+          style: {
+            position: 'fixed', right: 24, bottom: 24, zIndex: 2100,
+            display: 'inline-flex', alignItems: 'center', gap: 7, height: 38, padding: '0 15px',
+            borderRadius: 999, border: '1px solid rgba(255,255,255,0.16)',
+            background: 'linear-gradient(135deg, #0f766e, #2563eb)', color: '#ffffff',
+            boxShadow: '0 8px 24px rgba(37, 99, 235, 0.38)', cursor: 'pointer',
+            fontFamily: 'inherit', fontSize: 12.5, fontWeight: 650, whiteSpace: 'nowrap',
+          },
+        },
+          h(Icon),
+          h('span', null, snapshot ? '代码审查 · ' + meta.label : (busy ? '正在审查…' : '代码审查')),
+          (running || busy || commentBusy) ? h('span', {
+            style: {
+              width: 7, height: 7, borderRadius: '50%', background: '#fde68a', flex: 'none',
+              boxShadow: '0 0 0 3px rgba(253, 230, 138, 0.25)',
+            },
+          }) : null,
+        );
+
+        // Embedded in the right sidebar there is no floating launcher/drawer:
+        // the tab body is always visible and fills the available pane.
+        if (!embedded && !open) return launcher;
+
+        const urlInput = h('input', {
+          id: 'codex-review-pr-url',
+          type: 'url',
+          value: url,
+          placeholder: '等待在代码审查页选择 PR…',
+          spellCheck: false,
+          'aria-label': 'PR 或 MR 链接',
+          onChange: changeUrl,
+          onBlur: () => { if (url.trim()) writeStoredPrUrl(url.trim()); },
+          onKeyDown: (event) => {
+            if (event.key === 'Enter' && !running && url.trim()) {
+              event.preventDefault();
+              act('start');
+            }
+          },
+          style: {
+            flex: '1 1 260px', minWidth: 0, color: 'inherit', fontFamily: 'inherit', fontSize: 12,
+            lineHeight: '20px', padding: '7px 10px', borderRadius: 8, outline: 'none',
+            border: softBorder, background: 'color-mix(in srgb, currentColor 5%, transparent)',
+          },
+        });
+
+        const urlRow = h('div', { style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' } },
+          h('label', { htmlFor: 'codex-review-pr-url', style: { fontSize: 11.5, opacity: 0.68, whiteSpace: 'nowrap', flex: 'none' } }, '当前 PR'),
+          urlInput,
+          h('span', { style: { fontSize: 11, opacity: 0.58, whiteSpace: 'nowrap' } }, detectedUrl ? '已选中' : '未选中'),
+        );
+
+        const checkboxStyle = { width: 14, height: 14, margin: 0, accentColor: '#2563eb', flex: 'none', cursor: 'pointer' };
+        const optionRowStyle = { display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, lineHeight: 1.5, cursor: 'pointer', userSelect: 'none' };
+        const modeRow = h('div', {
+          style: {
+            display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px',
+            border: softBorder, borderRadius: 9, background: softBg,
+          },
+        },
+          h('label', { style: optionRowStyle },
+            h('input', { type: 'checkbox', checked: autoMode, onChange: changeAutoMode, 'aria-label': '自动审查当前 PR', style: checkboxStyle }),
+            h('span', { style: { fontWeight: 600 } }, '自动审查'),
+            h('span', { style: { opacity: 0.66, fontSize: 11.5 } }, autoMode ? '选中 PR 后自动开始；也可随时手动重新审查' : '默认关闭；当前为手动审查，点击下方按钮开始'),
+          ),
+          h('label', { style: optionRowStyle },
+            h('input', { type: 'checkbox', checked: autoFixMode, onChange: changeAutoFixMode, 'aria-label': '发现问题后自动修复并推送', style: checkboxStyle }),
+            h('span', { style: { fontWeight: 600 } }, '发现问题后自动修复'),
+            h('span', { style: { opacity: 0.66, fontSize: 11.5 } }, autoFixMode ? '在远程 PR 的隔离副本中修复、推送修复提交并复审' : '只读审查，不修改或推送代码'),
+          ),
+        );
+
+        const buttons = [];
+        if (running) {
+          buttons.push(h('button', {
+            key: 'cancel', type: 'button', disabled: busy,
+            style: Object.assign({}, ghostButtonStyle(true), { padding: '6px 12px', fontSize: 12.5 }),
+            onClick: () => act('cancel'),
+          }, busy ? '处理中…' : '取消审查'));
+        } else {
+          const disabled = busy || !url.trim();
+          buttons.push(h('button', {
+            key: 'start', type: 'button', disabled,
+            style: Object.assign({}, primaryButtonStyle, { padding: '6px 14px', fontSize: 12.5 }, disabled ? { opacity: 0.5, cursor: 'default' } : null),
+            onClick: () => act('start'),
+          }, busy ? (snapshot ? '处理中…' : '正在审查…') : (snapshot ? '重新审查' : '开始审查')));
+        }
+        buttons.push(h('button', {
+          key: 'refresh', type: 'button', disabled: busy || running || !url.trim(),
+          style: Object.assign({}, ghostButtonStyle(false), { padding: '6px 12px', fontSize: 12.5 }, (busy || running || !url.trim()) ? { opacity: 0.45, cursor: 'default' } : null),
+          title: running ? '运行中会自动刷新进度' : '刷新审查状态',
+          onClick: () => fetchPr(false),
+        }, '刷新状态'));
+        buttons.push(h('button', {
+          key: 'history', type: 'button',
+          style: Object.assign({}, ghostButtonStyle(false), { padding: '6px 12px', fontSize: 12.5 }),
+          title: '查看此前审查过的 PR',
+          onClick: openHistory,
+        }, '审查历史'));
+
+        const feedback = [];
+        if (error) {
+          feedback.push(h('div', {
+            key: 'error',
+            role: 'alert',
+            style: {
+              fontSize: 12, lineHeight: 1.55, color: '#ef4444', background: 'color-mix(in srgb, #ef4444 10%, transparent)',
+              borderRadius: 8, padding: '7px 9px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+            },
+          }, error));
+        }
+        if (notice) {
+          feedback.push(h('div', {
+            key: 'notice',
+            style: {
+              fontSize: 12, lineHeight: 1.55, color: '#2563eb', background: 'color-mix(in srgb, #2563eb 10%, transparent)',
+              borderRadius: 8, padding: '7px 9px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+            },
+          }, notice));
+        }
+
+        function buildStatusBlocks(viewSnapshot, viewOptions) {
+          const snapshot = viewSnapshot;
+          const status = snapshot && snapshot.status;
+          const running = status === 'running';
+          const meta = STATUS_META[status] || { label: '尚未审查', color: '#9ca3af' };
+          const pr = (snapshot && snapshot.pr) || {};
+          const findings = snapshot && Array.isArray(snapshot.findings) ? snapshot.findings : [];
+          const blockingFindings = snapshot && Array.isArray(snapshot.blockingFindings) ? snapshot.blockingFindings : [];
+          const logs = snapshot && Array.isArray(snapshot.logs) ? snapshot.logs : [];
+          const blockingKeys = new Set(blockingFindings.map((item) => `${item.severity}|${item.file}|${item.line}|${item.title}`));
+          const phaseText = snapshot ? (PR_PHASE_LABEL[snapshot.phase] || snapshot.phase || '处理中') : '';
+          const busy = viewOptions.busy;
+          const loaded = viewOptions.loaded;
+          const autoMode = viewOptions.autoMode;
+          const url = viewOptions.url;
+          let headline = '';
+          if (snapshot) {
+            if (running) {
+              headline = phaseText + (snapshot.message ? ' · ' + snapshot.message : '');
+              if (snapshot.phase === 'fixing' && blockingFindings.length > 0) {
+                const titles = blockingFindings.map((f) => f.title || '未命名问题');
+                headline += ` · 正在修复：${titles.length === 1 ? titles[0] : titles[0] + '…'}`;
+              }
+            }
+            else if (status === 'clean') headline = snapshot.message || '未发现阻塞问题';
+            else if (status === 'issues_found') headline = snapshot.message || `发现 ${blockingFindings.length} 个阻塞问题`;
+            else headline = snapshot.message || meta.label;
+          }
+          const statusBlocks = [];
+        if (snapshot) {
+          const titleText = pr.title || snapshot.prUrl || 'PR';
+          const prHref = snapshot.prUrl || pr.url || '';
+          const hasSize = pr.additions !== undefined || pr.deletions !== undefined;
+          statusBlocks.push(h('div', {
+            key: 'summary-card',
+            style: {
+              border: softBorder, borderRadius: 10, padding: '10px 12px', background: softBg,
+              display: 'flex', flexDirection: 'column', gap: 7,
+            },
+          },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' } },
+              h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 650, fontSize: 12.5 } },
+                h('span', {
+                  style: {
+                    width: 7, height: 7, borderRadius: '50%', background: meta.color, flex: 'none',
+                    boxShadow: running ? '0 0 0 3px color-mix(in srgb, ' + meta.color + ' 22%, transparent)' : 'none',
+                  },
+                }),
+                meta.label,
+              ),
+              pr.number ? h(Chip, { color: '#6366f1' }, '#' + pr.number) : null,
+              snapshot.engineLabel ? h(Chip, { color: '#0d9488' }, '引擎 ' + snapshot.engineLabel) : null,
+              snapshot.autoFix ? h(Chip, { color: '#d97706' }, '自动修复') : h(Chip, { color: '#10b981' }, '只读审查'),
+              pr.draft ? h(Chip, { color: '#d97706' }, '草稿') : null,
+            ),
+            h(prHref ? 'a' : 'div', {
+              ...(prHref ? { href: prHref, target: '_blank', rel: 'noreferrer' } : {}),
+              style: {
+                fontSize: 13.5, fontWeight: 650, lineHeight: 1.45, color: 'inherit',
+                textDecoration: prHref ? 'underline' : 'none', textUnderlineOffset: 3, wordBreak: 'break-word',
+              },
+            }, titleText),
+            (pr.headBranch || pr.baseBranch) ? h('div', {
+              style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 10px', fontSize: 11.5, opacity: 0.72 },
+            },
+              h('span', { style: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' } }, `${pr.headBranch || '?'} → ${pr.baseBranch || '?'}`),
+              hasSize ? h('span', null,
+                h('span', { style: { color: '#10b981', fontWeight: 600 } }, '+' + (pr.additions || 0)),
+                ' ',
+                h('span', { style: { color: '#ef4444', fontWeight: 600 } }, '-' + (pr.deletions || 0)),
+              ) : null,
+              pr.author ? h('span', null, '作者 ' + pr.author) : null,
+            ) : null,
+            headline ? h('div', {
+              style: { fontSize: 12, lineHeight: 1.55, fontWeight: running ? 500 : 600, opacity: running ? 0.86 : 0.95, wordBreak: 'break-word' },
+            }, headline) : null,
+            (!running && snapshot.summary && snapshot.summary !== headline) ? h('div', {
+              style: { fontSize: 12, lineHeight: 1.55, opacity: 0.82, whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+            }, snapshot.summary) : null,
+            (snapshot.autoFix || (snapshot.fixRounds && snapshot.fixRounds.length) || snapshot.maxRounds) ? h('div', {
+              style: { fontSize: 11.5, lineHeight: 1.55, opacity: 0.78 },
+            }, snapshot.autoFix
+              ? `修复轮次：已执行 ${(snapshot.fixRounds || []).length} / ${snapshot.maxRounds ?? 0} 轮 · 已推送修复提交 ${(snapshot.pushed || 0)} 个`
+              : '本次为只读审查，不产生修复提交') : null,
+            (snapshot.phase === 'fixing' && blockingFindings.length > 0) ? h('div', {
+              style: { fontSize: 11.5, lineHeight: 1.55, opacity: 0.82, color: '#2563eb' },
+            }, `本轮修复目标：${blockingFindings.map((f) => f.title || '未命名问题').slice(0, 3).join(' · ')}${blockingFindings.length > 3 ? '…' : ''}`) : null,
+            snapshot.contextTruncated ? h('div', {
+              style: {
+                fontSize: 11.5, lineHeight: 1.5, color: '#d97706', background: 'color-mix(in srgb, #d97706 10%, transparent)',
+                borderRadius: 7, padding: '5px 8px',
+              },
+            }, 'PR 描述或差异超过长度上限，审查仅覆盖已提供的部分。') : null,
+            snapshot.error ? h('div', {
+              style: { fontSize: 12, lineHeight: 1.55, color: '#ef4444', whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+            }, '错误：' + snapshot.error) : null,
+          ));
+
+          const commentStatus = snapshot.commentStatus;
+          if (commentStatus && commentStatus !== 'none') {
+            const commentMeta = {
+              pending: { label: '正在发布审查说明…', color: '#2563eb' },
+              published: { label: '审查说明已发布到评论区', color: '#10b981' },
+              failed: { label: '审查说明发布失败', color: '#ef4444' },
+              unknown: { label: '审查说明发布状态未知', color: '#d97706' },
+              disabled: { label: '审查说明评论已关闭', color: '#6b7280' },
+            }[commentStatus] || { label: '审查说明状态：' + commentStatus, color: '#6b7280' };
+            statusBlocks.push(h('div', {
+              key: 'pr-comment',
+              style: {
+                border: softBorder, borderRadius: 10, padding: '9px 11px', background: softBg,
+                display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, lineHeight: 1.55,
+              },
+            },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', fontWeight: 600 } },
+                h('span', { style: { width: 7, height: 7, borderRadius: '50%', background: commentMeta.color, flex: 'none' } }),
+                commentMeta.label,
+                snapshot.commentUrl ? h('a', {
+                  href: snapshot.commentUrl, target: '_blank', rel: 'noreferrer',
+                  style: { color: '#2563eb', fontWeight: 500, textDecoration: 'underline', textUnderlineOffset: 2 },
+                }, '查看评论 ↗') : null,
+              ),
+              snapshot.commentError ? h('div', { style: { color: '#ef4444', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 11.5 } }, snapshot.commentError) : null,
+              (commentStatus === 'pending' || commentStatus === 'failed' || commentStatus === 'unknown') ? h('div', { style: { opacity: 0.7, fontSize: 11.5 } },
+                '审查说明包含结论、总结、修复轮次与问题清单；评论失败不会改变审查结果。') : null,
+              snapshot.commentBody ? h('details', { style: { fontSize: 11.5 } },
+                h('summary', { style: { cursor: 'pointer', opacity: 0.75, userSelect: 'none', outline: 'none' } }, '预览审查说明'),
+                h('div', {
+                  style: {
+                    marginTop: 6, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 190, overflowY: 'auto',
+                    background: 'color-mix(in srgb, currentColor 4%, transparent)', border: softBorder, borderRadius: 7, padding: '7px 9px',
+                    fontSize: 11.5, lineHeight: 1.55, opacity: 0.86,
+                  },
+                }, snapshot.commentBody),
+              ) : null,
+            ));
+          }
+
+          if (findings.length > 0) {
+            statusBlocks.push(h('div', {
+              key: 'findings',
+              style: { display: 'flex', flexDirection: 'column', gap: 7 },
+            },
+              h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 7, fontSize: 12, fontWeight: 650 } },
+                h('span', null, '审查发现'),
+                h('span', { style: { fontWeight: 400, opacity: 0.65 } }, `${blockingFindings.length} 个阻塞 · ${Math.max(0, findings.length - blockingFindings.length)} 条建议`),
+              ),
+              findings.map((item, index) => {
+                const key = `${item.severity}|${item.file}|${item.line}|${item.title}`;
+                const blocking = blockingKeys.has(key);
+                return h('div', {
+                  key: 'finding-' + index,
+                  style: {
+                    border: softBorder, borderRadius: 9, padding: '8px 10px', background: softBg,
+                    display: 'flex', flexDirection: 'column', gap: 4,
+                  },
+                },
+                  h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                    h(Chip, { color: SEVERITY_COLOR[item.severity] || '#6b7280' }, String(item.severity || 'medium').toUpperCase()),
+                    h(Chip, { color: blocking ? '#ef4444' : '#6b7280' }, blocking ? '阻塞' : '建议'),
+                    (snapshot.phase === 'fixing' && blocking) ? h(Chip, { color: '#2563eb' }, '正在修复') : null,
+                    h('span', { style: { fontWeight: 600, fontSize: 12.5, lineHeight: 1.45, wordBreak: 'break-word' } }, item.title || '未命名问题'),
+                    item.file ? h('span', {
+                      style: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11, opacity: 0.65, wordBreak: 'break-all' },
+                    }, `${item.file}${item.line ? ':' + item.line : ''}`) : null,
+                  ),
+                  item.description ? h('div', {
+                    style: { fontSize: 12, lineHeight: 1.55, opacity: 0.88, whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+                  }, item.description) : null,
+                  item.suggestion ? h('div', {
+                    style: { fontSize: 12, lineHeight: 1.55, opacity: 0.74, whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+                  }, '建议：' + item.suggestion) : null,
+                );
+              }),
+            ));
+          } else if (!running) {
+            statusBlocks.push(h('div', {
+              key: 'no-findings',
+              style: { fontSize: 12, lineHeight: 1.55, opacity: 0.78, padding: '2px 1px' },
+            }, status === 'clean' ? '✓ 未发现需要阻塞合并的问题。' : '没有可展示的问题详情。'));
+          }
+
+          if (logs.length > 0) {
+            statusBlocks.push(h('details', { key: 'logs', style: { fontSize: 11.5 } },
+              h('summary', { style: { cursor: 'pointer', opacity: 0.75, userSelect: 'none', outline: 'none' } }, `运行日志（${logs.length}）`),
+              h('div', {
+                style: {
+                  marginTop: 6, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11, lineHeight: 1.55,
+                  background: softBg, border: softBorder, borderRadius: 8, padding: '7px 9px',
+                  maxHeight: 170, overflowY: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', opacity: 0.85,
+                },
+              }, logs.slice(-80).join('\n')),
+            ));
+          }
+        } else if (busy) {
+          statusBlocks.push(h('div', {
+            key: 'auto-starting',
+            style: {
+              border: softBorder, borderRadius: 10, padding: '14px 12px', background: softBg,
+              fontSize: 12, lineHeight: 1.6, opacity: 0.82, textAlign: 'center',
+            },
+          }, autoMode ? '已识别当前 PR，正在按所选模式发起审查…' : '正在发起审查…'));
+        } else if (loaded) {
+          statusBlocks.push(h('div', {
+            key: 'empty',
+            style: {
+              border: softBorder, borderRadius: 10, padding: '14px 12px', background: softBg,
+              fontSize: 12, lineHeight: 1.6, opacity: 0.78, textAlign: 'center',
+            },
+          }, url.trim() ? '尚未审查此 PR。点击「开始审查」发起审查；开启「自动审查」后，选中 PR 即自动开始。' : '请先在代码审查页选择一个 PR，或在上方粘贴 PR 链接后点击「开始审查」。'));
+        }
+          return statusBlocks;
+        }
+
+        const statusBlocks = buildStatusBlocks(snapshot, { busy, loaded, autoMode, url });
+
+        const historyBlocks = [];
+        if (historyOpen) {
+          historyBlocks.push(h('div', {
+            key: 'history-nav',
+            style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+          },
+            h('button', {
+              type: 'button',
+              style: Object.assign({}, ghostButtonStyle(false), { padding: '5px 11px', fontSize: 12.5 }),
+              onClick: backToCurrent,
+            }, '返回当前审查'),
+            h('span', { style: { fontSize: 11.5, opacity: 0.62 } }, historyDetailId ? '历史详情' : '历次 PR 审查记录'),
+          ));
+          if (historyDetailId) {
+            historyBlocks.push(h('button', {
+              key: 'history-back-list', type: 'button',
+              style: Object.assign({}, ghostButtonStyle(false), { padding: '4px 10px', fontSize: 12, alignSelf: 'flex-start' }),
+              onClick: () => { setHistoryDetailId(''); setHistorySnapshot(null); setHistoryError(''); },
+            }, '← 返回历史列表'));
+            if (historyLoading) {
+              historyBlocks.push(h('div', { key: 'history-loading', style: { fontSize: 12, opacity: 0.7, padding: '12px 2px' } }, '正在读取审查历史…'));
+            } else if (!historySnapshot) {
+              historyBlocks.push(h('div', { key: 'history-missing', style: { fontSize: 12, opacity: 0.74, padding: '12px 2px' } }, '没有找到该审查记录，可能已被清理。'));
+            } else {
+              buildStatusBlocks(historySnapshot, {
+                busy: historyLoading, loaded: true, autoMode,
+                url: historySnapshot.prUrl || '',
+              }).forEach((block, index) => historyBlocks.push(block));
+            }
+          } else {
+            historyBlocks.push(h('div', {
+              key: 'history-toolbar',
+              style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+            },
+              h('button', {
+                type: 'button', disabled: historyLoading,
+                style: Object.assign({}, ghostButtonStyle(false), { padding: '4px 10px', fontSize: 12 }, historyLoading ? { opacity: 0.5, cursor: 'default' } : null),
+                onClick: loadHistory,
+              }, historyLoading ? '加载中…' : '刷新历史'),
+              h('span', { style: { fontSize: 11.5, opacity: 0.6 } }, `共 ${historyItems.length} 条记录`),
+            ));
+            if (historyError) {
+              historyBlocks.push(h('div', {
+                key: 'history-error', role: 'alert',
+                style: {
+                  fontSize: 12, lineHeight: 1.55, color: '#ef4444', background: 'color-mix(in srgb, #ef4444 10%, transparent)',
+                  borderRadius: 8, padding: '7px 9px', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                },
+              }, historyError));
+            }
+            if (historyItems.length === 0 && !historyLoading) {
+              historyBlocks.push(h('div', {
+                key: 'history-empty',
+                style: {
+                  border: softBorder, borderRadius: 10, padding: '18px 12px', background: softBg,
+                  fontSize: 12, lineHeight: 1.6, opacity: 0.76, textAlign: 'center',
+                },
+              }, '还没有历史审查记录。发起一次 PR 审查后，这里会保留每次审查的 PR、结论与问题清单。'));
+            }
+            historyItems.forEach((item) => {
+              const itemMeta = STATUS_META[item.status] || { label: item.status || '未知状态', color: '#9ca3af' };
+              const label = item.title || item.prUrl || 'PR';
+              const when = item.startedAt ? new Date(item.startedAt).toLocaleString('zh-CN', { hour12: false }) : '';
+              historyBlocks.push(h('button', {
+                key: 'history-' + item.jobId,
+                type: 'button',
+                onClick: () => openHistoryDetail(item.jobId),
+                style: {
+                  appearance: 'none', border: softBorder, borderRadius: 10, background: softBg, color: 'inherit',
+                  padding: '9px 11px', display: 'flex', flexDirection: 'column', gap: 5, textAlign: 'left',
+                  cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, lineHeight: 1.5,
+                },
+              },
+                h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                  h('span', { style: { width: 7, height: 7, borderRadius: '50%', background: itemMeta.color, flex: 'none' } }),
+                  h(Chip, { color: itemMeta.color }, itemMeta.label),
+                  item.number ? h(Chip, { color: '#6366f1' }, '#' + item.number) : null,
+                  item.repository ? h('span', { style: { opacity: 0.64, fontSize: 11 } }, item.repository) : null,
+                ),
+                h('span', { style: { fontWeight: 600, fontSize: 12.5, lineHeight: 1.45, wordBreak: 'break-word' } }, label),
+                item.summary ? h('span', { style: { opacity: 0.74, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, item.summary) : null,
+                h('span', { style: { display: 'flex', gap: '4px 10px', flexWrap: 'wrap', opacity: 0.62, fontSize: 11 } },
+                  when ? h('span', null, when) : null,
+                  h('span', null, `${item.blockingCount || 0} 个阻塞 · ${Math.max(0, (item.findingsCount || 0) - (item.blockingCount || 0))} 条建议`),
+                  h('span', null, `修复 ${item.fixRounds || 0} 轮`),
+                  item.commentStatus && item.commentStatus !== 'none' ? h('span', null, '评论：' + item.commentStatus) : null,
+                  item.engineLabel ? h('span', null, item.engineLabel) : null,
+                ),
+              ));
+            });
+          }
+        }
+
+        const card = h('div', {
+          key: 'drawer',
+          role: 'dialog',
+          'aria-modal': 'false',
+          'aria-label': '代码审查',
+          style: {
+            width: embedded ? '100%' : 'min(430px, calc(100vw - 24px))',
+            maxHeight: embedded ? '100%' : 'min(640px, calc(100vh - 96px))',
+            overflow: 'hidden',
+            borderRadius: embedded ? 0 : 14,
+            border: embedded ? 'none' : '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 16%, transparent))',
+            background: embedded ? 'transparent' : 'var(--dsw-alias-bg-layer-2, #1f1f1f)',
+            color: 'var(--dsw-alias-label-primary, inherit)',
+            boxShadow: embedded ? 'none' : '0 18px 52px rgba(0, 0, 0, 0.42)',
+            display: 'flex', flexDirection: 'column',
+            fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.45,
+          },
+        },
+          h('div', {
+            style: { display: 'flex', alignItems: 'flex-start', gap: 10, padding: '14px 16px 10px', flex: 'none' },
+          },
+            h('div', {
+              style: {
+                width: 30, height: 30, borderRadius: 9, display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                background: 'color-mix(in srgb, #2563eb 16%, transparent)', color: '#60a5fa', flex: 'none',
+              },
+            }, h(Icon)),
+            h('div', { style: { flex: 1, minWidth: 0 } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' } },
+                h('span', { style: { fontSize: 14, fontWeight: 700, letterSpacing: '0.01em' } }, '代码审查'),
+                h(Chip, { color: '#2563eb' }, '代码审查页'),
+                h(Chip, { color: '#f59e0b' }, autoMode ? '自动模式' : '手动模式'),
+                h(Chip, { color: autoFixMode ? '#d97706' : '#10b981' }, autoFixMode ? '发现问题自动修复' : '只读'),
+              ),
+              h('div', { style: { marginTop: 2, fontSize: 11.5, lineHeight: 1.5, opacity: 0.64 } },
+                '选择 PR 后可手动发起或开启自动审查 · '
+                  + (reviewConfig.engine === 'dsh' ? '仅 DSH 模型' : reviewConfig.engine === 'codex' ? '仅 Codex CLI' : 'Codex 优先，DSH 回退')
+                  + ' · '
+                  + (reviewConfig.reviewModelSelection && reviewConfig.reviewModelSelection.provider
+                    ? `${reviewConfig.reviewModelSelection.provider}/${reviewConfig.reviewModelSelection.model}`
+                    : '模型跟随当前会话')),
+            ),
+            !embedded ? h('button', {
+              type: 'button', title: '收起（Esc）', 'aria-label': '收起代码审查', onClick: () => setOpen(false),
+              style: Object.assign({}, ghostButtonStyle(false), { border: '1px solid transparent', padding: '3px 7px', fontSize: 14, lineHeight: '18px' }),
+            }, '✕') : null,
+          ),
+          h('div', {
+            style: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: '0 16px 14px', display: 'flex', flexDirection: 'column', gap: 9 },
+          },
+            ...(historyOpen ? historyBlocks : [
+              urlRow,
+              modeRow,
+              h(ModelSettings, {
+                key: 'pr-model-settings',
+                config: reviewConfig,
+                options: modelOptions,
+                saving: configSaving,
+                error: configError,
+                onChange: setReviewConfig,
+                onSave: saveReviewConfig,
+              }),
+              h('div', {
+                key: 'review-hint',
+                style: {
+                  display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 11.5, lineHeight: 1.55, opacity: 0.7,
+                  padding: '0 1px',
+                },
+              }, h('span', { style: { flex: 'none', marginTop: 1 } }, 'ℹ'), h('span', null,
+                autoFixMode
+                  ? '审查说明会发布到 PR 评论区。开启自动修复时，仅在远程 PR 的隔离工作副本中修复并推送修复提交到 PR 源分支，不会修改本地仓库，也不会合并 PR。'
+                  : '审查说明会发布到 PR 评论区。当前为只读审查：不会修改本地仓库，也不会提交、推送或合并 PR。')),
+              h('div', { key: 'review-buttons', style: { display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' } }, buttons),
+              feedback.length > 0 ? h('div', { key: 'review-feedback', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, feedback) : null,
+              statusBlocks.length > 0 ? h('div', { key: 'review-status', style: { display: 'flex', flexDirection: 'column', gap: 9 } }, statusBlocks) : null,
+              h('div', { key: 'review-footer', style: { fontSize: 11.5, lineHeight: 1.5, opacity: 0.55, paddingTop: 1 } },
+                embedded
+                  ? '切换 PR 时本面板会随会话重新载入；审查结果会自动刷新。'
+                  : '收起后审查仍在后台运行；结果会自动刷新，可在右下角重新展开。'),
+            ]),
+          ),
+        );
+
+        if (embedded) {
+          return h('div', {
+            key: 'pr-embedded-pane',
+            'data-codex-review-embedded': 'true',
+            style: { width: '100%', height: '100%', maxHeight: '100%', display: 'flex', flexDirection: 'column' },
+          }, card);
+        }
+        return h('div', {
+          key: 'pr-drawer-layer',
+          'data-codex-review-overlay': 'true',
+          style: { position: 'fixed', right: 16, bottom: 16, zIndex: 2101, pointerEvents: 'none' },
+        }, h('div', { style: { pointerEvents: 'auto' } }, card));
+      };
+
+      class CodexReviewPrOverlayBoundary extends React.Component {
+        constructor(props) {
+          super(props);
+          this.state = { error: null };
+        }
+
+        static getDerivedStateFromError(error) {
+          return { error };
+        }
+
+        componentDidCatch(error, info) {
+          try {
+            console.error('[codex-review] PR overlay render error', error, info);
+          } catch {
+            // Ignore unavailable console.
+          }
+        }
+
+        render() {
+          if (this.state.error) {
+            const detail = String((this.state.error && this.state.error.stack) || this.state.error);
+            return h('div', {
+              style: {
+                position: 'fixed', right: 16, bottom: 16, zIndex: 2101, maxWidth: 440,
+                padding: 12, borderRadius: 10, background: '#3b0d0d', color: '#fff',
+                fontSize: 12, lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                pointerEvents: 'auto',
+              },
+            }, '代码审查浮层渲染失败：' + detail);
+          }
+          return this.props.children;
+        }
+      }
+
+      // `PrOverlay` is the floating/drawer form; `PrPanel` is the very same
+      // component embedded in the right sidebar tab. Both share every state,
+      // action and host RPC — only the shell differs.
+      function CodexReviewPrPanel(props) {
+        return h(CodexReviewPrOverlayBoundary, null,
+          h(CodexReviewPrOverlayInner, Object.assign({}, props || {}, { embedded: true })));
+      }
+
+      // Prototype-faithful dock panel. The legacy PrPanel is a settings-heavy
+      // overlay; inside a 372px permanent column it collapses into a cramped
+      // form. This compact view follows docs/PR审查面板内嵌原型.html: status
+      // header, source, four-step progress, issue list, actions and real logs.
+      // Theme-adaptive palette. Every surface, border, text and state color is
+      // derived from DSH's light/dark aliases so the embedded card follows the
+      // active app theme instead of painting a fixed dark rectangle.
+      const DOCK_C = {
+        bg: 'var(--dsw-alias-bg-layer-1, Canvas)',
+        base: 'var(--dsw-alias-bg-base, Canvas)',
+        panel: 'var(--dsw-alias-bg-layer-2, Canvas)',
+        button: 'var(--dsw-alias-bg-layer-1, Canvas)',
+        line: 'var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 16%, transparent))',
+        lineSoft: 'var(--dsw-alias-border-l1, color-mix(in srgb, CanvasText 10%, transparent))',
+        text: 'var(--dsw-alias-label-primary, CanvasText)',
+        muted: 'var(--dsw-alias-label-secondary, color-mix(in srgb, CanvasText 68%, transparent))',
+        dim: 'var(--dsw-alias-label-secondary, color-mix(in srgb, CanvasText 68%, transparent))',
+        accent: 'var(--dsw-alias-brand-primary, #2563eb)',
+        onAccent: '#ffffff',
+        green: 'var(--dsw-alias-state-success-primary, #16a34a)',
+        greenText: 'var(--dsw-alias-state-success-primary, #16a34a)',
+        amber: 'var(--dsw-alias-state-warn-primary, #d97706)',
+        amberText: 'var(--dsw-alias-state-warn-primary, #d97706)',
+        red: 'var(--dsw-alias-state-error-primary, #dc2626)',
+        redText: 'var(--dsw-alias-state-error-primary, #dc2626)',
+        blueText: 'var(--dsw-alias-brand-primary, #2563eb)',
+        runText: 'var(--dsw-alias-brand-primary, #2563eb)',
+        idle: 'var(--dsw-alias-state-idle-primary, color-mix(in srgb, CanvasText 35%, transparent))',
+      };
+      const dockTint = (color, percent, base) => `color-mix(in srgb, ${color} ${percent}%, ${base})`;
+      const DOCK_BADGE = {
+        blue: { bg: dockTint(DOCK_C.accent, 14, DOCK_C.panel), fg: DOCK_C.blueText },
+        amber: { bg: dockTint(DOCK_C.amber, 14, DOCK_C.panel), fg: DOCK_C.amberText },
+        green: { bg: dockTint(DOCK_C.green, 14, DOCK_C.panel), fg: DOCK_C.greenText },
+        red: { bg: dockTint(DOCK_C.red, 12, DOCK_C.panel), fg: DOCK_C.redText },
+        gray: { bg: 'var(--dsw-alias-bg-layer-3, color-mix(in srgb, CanvasText 6%, Canvas))', fg: DOCK_C.muted },
+      };
+      const DOCK_FIX_PHASES = ['fixing', 'preparing', 'testing', 'committing', 'pushing'];
+      function dockFindingKey(item) {
+        const value = item && typeof item === 'object' ? item : {};
+        return `${value.severity || ''}|${value.file || ''}|${value.line || ''}|${value.title || ''}`;
+      }
+      function dockPrLabel(snapshot, prUrl) {
+        const pr = (snapshot && snapshot.pr) || {};
+        let repo = pr.repo || pr.repository || pr.repoName || '';
+        let num = pr.number ? String(pr.number) : '';
+        const raw = String((snapshot && snapshot.prUrl) || prUrl || '');
+        if (!repo || !num) {
+          try {
+            const parsed = new URL(raw);
+            const parts = parsed.pathname.split('/').filter(Boolean);
+            if (!repo && parts.length >= 2) repo = parts[1];
+            if (!num) {
+              const match = /\/(?:pull|merge_requests|pulls)\/(\d+)/.exec(parsed.pathname);
+              if (match) num = match[1];
+            }
+          } catch { /* keep fallbacks */ }
+        }
+        return { repo: repo || 'PR', num };
+      }
+      function dockErrorText(err) {
+        return err && err.message ? err.message : String(err);
+      }
+
+      function CodexReviewDockPanel(props) {
+        const prUrl = String((props && props.prUrl) || '');
+        const [snapshot, setSnapshot] = useState(null);
+        const [loaded, setLoaded] = useState(false);
+        const [busy, setBusy] = useState(false);
+        const [refreshing, setRefreshing] = useState(false);
+        const [actionBusy, setActionBusy] = useState('');
+        const [error, setError] = useState('');
+        const [activeTab, setActiveTab] = useState('review');
+        const [reviewConfig, setReviewConfig] = useState(REVIEW_CONFIG_DEFAULT);
+        const [modelOptions, setModelOptions] = useState([]);
+        const [configSaving, setConfigSaving] = useState(false);
+        const [configError, setConfigError] = useState('');
+        const [configNotice, setConfigNotice] = useState('');
+        const [settingsOpen, setSettingsOpen] = useState(false);
+        const aliveRef = useRef(true);
+        const pollingRef = useRef(false);
+        const autoProbeRef = useRef(null);
+        const logRef = useRef(null);
+        // `state` returns the review snapshot with an attached `checkFix`
+        // snapshot. Other review actions return only the review snapshot, so
+        // keep the latest check-fix slice until the next state poll.
+        const applySnapshot = (result) => {
+          if (!result) return;
+          setSnapshot((prev) => {
+            const next = Object.assign({}, prev || {}, result);
+            if (prev && prev.checkFix !== undefined && result.checkFix === undefined) next.checkFix = prev.checkFix;
+            return next;
+          });
+        };
+        const applyCheckFixSnapshot = (task) => {
+          if (!task) return;
+          setSnapshot((prev) => Object.assign({}, prev || { prUrl }, { checkFix: task.checkFix !== undefined ? task.checkFix : task }));
+        };
+        let sessionId = '';
+        try {
+          const current = ctx.uiSession && ctx.uiSession.current;
+          const binding = current && current.getSnapshot ? current.getSnapshot() : current;
+          if (binding) {
+            sessionId = String((binding.props && binding.props.sessionId) || binding.sessionId || binding.key || '');
+          }
+        } catch { sessionId = ''; }
+
+        useEffect(() => {
+          aliveRef.current = true;
+          return () => { aliveRef.current = false; };
+        }, []);
+
+        useEffect(() => {
+          if (!sessionId) return undefined;
+          let stale = false;
+          Promise.all([
+            reviewConfigApi({}),
+            loadReviewModelOptions(ctx, sessionId),
+          ]).then(([config, options]) => {
+            if (stale || !aliveRef.current) return;
+            setReviewConfig(normalizeReviewConfig(config));
+            setModelOptions(options);
+            setConfigError('');
+          }).catch((err) => {
+            if (!stale && aliveRef.current) setConfigError(dockErrorText(err));
+          });
+          return () => { stale = true; };
+        }, [sessionId, ctx]);
+
+        useEffect(() => {
+          if (!prUrl) return undefined;
+          let stale = false;
+          aliveRef.current = true;
+          setSnapshot(null);
+          setLoaded(false);
+          setBusy(false);
+          setRefreshing(false);
+          setActionBusy('');
+          setError('');
+          setActiveTab('review');
+          setSettingsOpen(false);
+          setConfigNotice('');
+          let autoMode = true;
+          try { autoMode = window.localStorage.getItem('codex-review:prAuto') !== '0'; } catch { /* default on */ }
+          let autoProbeBusy = false;
+          let lastAutoProbeAt = Date.now();
+          const probeForNewHead = async (force = false) => {
+            if (!autoMode || autoProbeBusy || stale || !aliveRef.current) return null;
+            const now = Date.now();
+            if (!force && now - lastAutoProbeAt < 12000) return null;
+            lastAutoProbeAt = now;
+            autoProbeBusy = true;
+            try {
+              const config = await reviewConfigApi({});
+              if (stale || !aliveRef.current) return null;
+              const selection = await resolveModelSelection(sessionId);
+              if (stale || !aliveRef.current) return null;
+              let autoFix = false;
+              try { autoFix = window.localStorage.getItem('codex-review:prAutoFix') === '1'; } catch { /* opt-in only */ }
+              return await prApi('auto', prUrl, selection, {
+                autoFix, engine: config.engine, model: config.model,
+              });
+            } catch (err) {
+              if (!stale && aliveRef.current) setError(dockErrorText(err));
+              return null;
+            } finally {
+              autoProbeBusy = false;
+            }
+          };
+          autoProbeRef.current = probeForNewHead;
+          const poll = async () => {
+            if (pollingRef.current) return;
+            pollingRef.current = true;
+            try {
+              const result = await prApi('state', prUrl);
+              if (!stale && aliveRef.current) {
+                applySnapshot(result);
+                setLoaded(true);
+              }
+              // A new commit can arrive while this PR page stays open. The old
+              // terminal snapshot is bound to the old head, so periodically ask
+              // `auto` to compare the remote head and start a fresh review.
+              if (autoMode && result && ['clean', 'issues_found', 'max_rounds', 'cancelled', 'blocked', 'interrupted'].includes(result.status)) {
+                const refreshed = await probeForNewHead(false);
+                if (refreshed && !stale && aliveRef.current) {
+                  applySnapshot(refreshed);
+                  setLoaded(true);
+                }
+              }
+            } catch (err) {
+              if (!stale && aliveRef.current) setError(dockErrorText(err));
+            } finally {
+              pollingRef.current = false;
+            }
+          };
+          (async () => {
+            if (!autoMode) { await poll(); return; }
+            if (stale || !aliveRef.current) return;
+            setBusy(true);
+            try {
+              const config = await reviewConfigApi({});
+              if (stale || !aliveRef.current) return;
+              const selection = await resolveModelSelection(sessionId);
+              if (stale || !aliveRef.current) return;
+              let autoFix = false;
+              try { autoFix = window.localStorage.getItem('codex-review:prAutoFix') === '1'; } catch { /* opt-in only */ }
+              const result = await prApi('auto', prUrl, selection, {
+                autoFix, engine: config.engine, model: config.model,
+              });
+              if (stale || !aliveRef.current) return;
+              applySnapshot(result);
+              setLoaded(true);
+              lastAutoProbeAt = Date.now();
+            } catch (err) {
+              if (!stale && aliveRef.current) {
+                setError(dockErrorText(err));
+                setLoaded(true);
+              }
+            } finally {
+              if (!stale && aliveRef.current) setBusy(false);
+            }
+          })();
+          const onWindowFocus = () => { probeForNewHead(false); };
+          window.addEventListener('focus', onWindowFocus);
+          const timer = setInterval(poll, 1500);
+          return () => {
+            stale = true;
+            clearInterval(timer);
+            window.removeEventListener('focus', onWindowFocus);
+            if (autoProbeRef.current === probeForNewHead) autoProbeRef.current = null;
+          };
+        }, [prUrl, sessionId]);
+
+        const startReview = async () => {
+          if (!prUrl || busy) return;
+          setBusy(true);
+          setError('');
+          try {
+            const config = await reviewConfigApi({});
+            const selection = await resolveModelSelection(sessionId);
+            let autoFix = false;
+            try { autoFix = window.localStorage.getItem('codex-review:prAutoFix') === '1'; } catch { /* opt-in only */ }
+            const result = await prApi('start', prUrl, selection, {
+              autoFix, engine: config.engine, model: config.model,
+            });
+            if (!aliveRef.current) return;
+            applySnapshot(result);
+          } catch (err) {
+            if (aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setBusy(false);
+          }
+        };
+
+        const refreshState = async () => {
+          if (!prUrl || refreshing) return;
+          setRefreshing(true);
+          setError('');
+          try {
+            let result = autoProbeRef.current ? await autoProbeRef.current(true) : null;
+            if (!result) result = await prApi('state', prUrl);
+            if (!aliveRef.current) return;
+            applySnapshot(result);
+          } catch (err) {
+            if (aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setRefreshing(false);
+          }
+        };
+
+        const controlReview = async (action) => {
+          if (!prUrl || busy || actionBusy) return;
+          if (action === 'cancel') {
+            let confirmed = true;
+            try {
+              if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+                confirmed = window.confirm('终止本次审查？\n\n将立即停止当前修复进程；已推送的修复和审查记录会保留，尚未完成的本轮改动不会保留，之后不会自动继续。');
+              }
+            } catch { confirmed = true; }
+            if (!confirmed) return;
+          }
+          setActionBusy(action);
+          setError('');
+          try {
+            const result = await prApi(action, prUrl);
+            if (!aliveRef.current) return;
+            applySnapshot(result);
+          } catch (err) {
+            if (aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setActionBusy('');
+          }
+        };
+
+        const controlCheckFix = async (action) => {
+          if (!prUrl || busy || actionBusy) return;
+          if (action === 'stop') {
+            let confirmed = true;
+            try {
+              if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+                confirmed = window.confirm('终止检查修复？\n\n将停止本地修复任务，不再等待检查结果或自动继续。已推送的提交不会回滚，远端 CI 可能仍会完成；本轮尚未推送的改动会被丢弃。');
+              }
+            } catch { confirmed = true; }
+            if (!confirmed) return;
+          }
+          setActionBusy(`auto-${action}`);
+          setError('');
+          try {
+            const result = await prApi(`auto-${action}`, prUrl);
+            if (!aliveRef.current) return;
+            applyCheckFixSnapshot(result);
+          } catch (err) {
+            if (aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setActionBusy('');
+          }
+        };
+
+        const saveReviewConfig = async (next) => {
+          if (configSaving) return;
+          setConfigSaving(true);
+          setConfigError('');
+          setConfigNotice('');
+          try {
+            const saved = await reviewConfigApi(next);
+            if (!aliveRef.current) return;
+            setReviewConfig(saved);
+            setConfigNotice(`审查设置已保存：自动修复最多 ${saved.maxRounds} 轮，下次审查即生效。`);
+          } catch (err) {
+            if (aliveRef.current) setConfigError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setConfigSaving(false);
+          }
+        };
+
+        const status = snapshot && snapshot.status;
+        const running = status === 'running';
+        const meta = STATUS_META[status] || null;
+        const pr = (snapshot && snapshot.pr) || {};
+        const findings = snapshot && Array.isArray(snapshot.findings) ? snapshot.findings : [];
+        const blocking = snapshot && Array.isArray(snapshot.blockingFindings) ? snapshot.blockingFindings : [];
+        const rounds = snapshot && Array.isArray(snapshot.reviewRounds) ? snapshot.reviewRounds : [];
+        const checkFix = snapshot && snapshot.checkFix && typeof snapshot.checkFix === 'object' ? snapshot.checkFix : null;
+        const reviewLogs = snapshot && Array.isArray(snapshot.logs) ? snapshot.logs : [];
+        const fixLogs = checkFix && Array.isArray(checkFix.logs) ? checkFix.logs : [];
+        const logs = reviewLogs.concat(fixLogs).sort((a, b) => String(a).localeCompare(String(b), 'zh-CN'));
+        const doneStatus = ['clean', 'awaiting_merge', 'merged', 'merged_local'].includes(status);
+        const badStatus = ['issues_found', 'max_rounds', 'blocked', 'push_failed'].includes(status);
+        const stoppedStatus = ['cancelled', 'interrupted'].includes(status);
+        const pausedStatus = status === 'paused';
+        const resumableStatus = pausedStatus || status === 'interrupted';
+        const pausing = running && Boolean(snapshot && snapshot.pausing);
+        const fixRounds = snapshot && Array.isArray(snapshot.fixRounds) ? snapshot.fixRounds : [];
+        const pushedFixCount = fixRounds.filter((item) => item && item.pushed === true).length;
+        const label = dockPrLabel(snapshot, prUrl);
+
+        let badge = { tone: 'gray', label: '尚未审查', dot: DOCK_C.dim };
+        if (snapshot) {
+          if (running && pausing) {
+            badge = { tone: 'amber', label: '正在暂停…', dot: DOCK_C.amber };
+          } else if (running) {
+            const fixing = DOCK_FIX_PHASES.includes(snapshot.phase);
+            const roundText = snapshot.round ? ` · 第 ${snapshot.round} 轮` : '';
+            badge = fixing
+              ? { tone: 'blue', label: `修复中${roundText}`, dot: DOCK_C.accent }
+              : { tone: 'blue', label: `审查中${roundText}`, dot: DOCK_C.accent };
+          } else if (doneStatus) {
+            const text = status === 'clean' ? '审查通过'
+              : status === 'awaiting_merge' ? '等待确认合并'
+                : status === 'merged' ? '已合并' : '已本地合并';
+            badge = { tone: 'green', label: text, dot: DOCK_C.green };
+          } else if (badStatus) {
+            const count = blocking.length || (status === 'issues_found' ? findings.length : 0);
+            if (count > 0 && (status === 'issues_found' || status === 'max_rounds' || status === 'blocked')) {
+              badge = { tone: 'amber', label: `待修复 ${count} 项`, dot: DOCK_C.amber };
+            } else {
+              badge = { tone: 'red', label: meta ? meta.label : '审查未通过', dot: DOCK_C.red };
+            }
+          } else if (pausedStatus || status === 'interrupted') {
+            const count = blocking.length || findings.length;
+            if (pausedStatus) {
+              const roundText = snapshot.round
+                ? ` · 第 ${snapshot.round} 轮`
+                : count > 0 ? ` · 待修复 ${count} 项` : '';
+              badge = { tone: 'amber', label: `已暂停${roundText}`, dot: DOCK_C.amber };
+            } else {
+              badge = { tone: 'amber', label: count > 0 ? `已中断 · 待修复 ${count} 项` : '已中断', dot: DOCK_C.amber };
+            }
+          } else if (stoppedStatus) {
+            badge = { tone: 'gray', label: meta ? meta.label : '已停止', dot: DOCK_C.muted };
+          } else if (meta) {
+            badge = { tone: 'gray', label: meta.label, dot: meta.color };
+          }
+        }
+        const badgeStyle = DOCK_BADGE[badge.tone] || DOCK_BADGE.gray;
+
+        const stepNames = ['等待', '检查中', '修复中', '完成'];
+        let curStep = 0;
+        if (snapshot) {
+          if (running) {
+            if (DOCK_FIX_PHASES.includes(snapshot.phase)) curStep = 2;
+            else if (snapshot.phase === 'done') curStep = 3;
+            else curStep = 1;
+          } else {
+            curStep = -1;
+          }
+        }
+        const stepStates = stepNames.map((name, index) => {
+          if (doneStatus) return 'done';
+          if (running) return index < curStep ? 'done' : index === curStep ? 'cur' : 'idle';
+          if (!snapshot) return index === 0 ? 'cur' : 'idle';
+          if (resumableStatus) {
+            if (index === 0) return 'done';
+            if (index === 3) return 'idle';
+            if (index === 1) return rounds.length > 0 ? 'done' : 'paused';
+            if (rounds.length === 0) return 'idle';
+            if (snapshot.autoFix === false) return 'done';
+            return 'paused';
+          }
+          // 非成功终态绝不能把未完成的步骤标成绿色：达到轮次上限、中止、
+          // 推送失败、取消等只把真正完成的审查步骤标 done，修复步骤明确标红/
+          // 警示，完成步骤保持未完成。
+          if (badStatus) {
+            if (index < 2) return rounds.length > 0 ? 'done' : 'idle';
+            if (index === 2) return snapshot.autoFix === false ? 'warn' : 'failed';
+            return 'idle';
+          }
+          if (stoppedStatus) {
+            if (index < 2) return rounds.length > 0 ? 'done' : 'idle';
+            if (index === 2) return fixRounds.length > 0 ? 'paused' : 'idle';
+            return 'idle';
+          }
+          if (index < 2) return rounds.length > 0 ? 'done' : 'idle';
+          return 'idle';
+        });
+
+        const issueItems = [];
+        const seen = new Set();
+        const addItem = (item, fixed) => {
+          if (!item || typeof item !== 'object') return;
+          const key = dockFindingKey(item);
+          if (seen.has(key)) return;
+          seen.add(key);
+          issueItems.push({ key, item, fixed });
+        };
+        if (doneStatus) {
+          for (let index = rounds.length - 1; index >= 0; index -= 1) {
+            const list = rounds[index] && Array.isArray(rounds[index].findings) ? rounds[index].findings : [];
+            if (list.length > 0) {
+              list.forEach((item) => addItem(item, true));
+              break;
+            }
+          }
+        } else {
+          const latest = findings.length > 0
+            ? findings
+            : (rounds.length > 0 && rounds[rounds.length - 1] && Array.isArray(rounds[rounds.length - 1].findings)
+              ? rounds[rounds.length - 1].findings : []);
+          latest.forEach((item) => addItem(item, false));
+        }
+        const pendingCount = doneStatus ? 0 : blocking.length;
+        let emptyText = '';
+        if (!loaded) emptyText = busy ? '正在开始审查…' : '正在加载审查状态…';
+        else if (!snapshot) emptyText = busy ? '正在开始审查…' : '尚未审查，点击「重新审查」开始。';
+        else if (doneStatus) emptyText = '未发现阻塞问题。';
+        else if (running) emptyText = '正在检查，暂无待修复问题。';
+        else if (pausedStatus) emptyText = '审查已暂停，暂无待修复问题。';
+        else if (status === 'interrupted') emptyText = '审查已中断，暂无待修复问题。';
+        else if (stoppedStatus) emptyText = '审查未完成，暂无待修复问题。';
+        else emptyText = '暂无待修复问题。';
+
+        useEffect(() => {
+          const el = logRef.current;
+          if (el) {
+            try { el.scrollTop = el.scrollHeight; } catch { /* ignore */ }
+          }
+        }, [logs.length, prUrl, activeTab]);
+
+        const blockStyle = {
+          background: DOCK_C.panel, border: `1px solid ${DOCK_C.line}`,
+          borderRadius: 8, padding: 12, marginBottom: 12,
+        };
+        const buttonBase = {
+          flex: '1 1 0', appearance: 'none', border: `1px solid ${DOCK_C.line}`,
+          background: DOCK_C.button, color: DOCK_C.text, padding: '7px 0', borderRadius: 6,
+          fontSize: 11.5, fontWeight: 500, lineHeight: 1.5, cursor: 'pointer', fontFamily: 'inherit',
+        };
+        const actionDisabled = busy || Boolean(actionBusy);
+        const actionStyle = (variant, disabled) => {
+          const tone = variant === 'primary'
+            ? { background: DOCK_C.accent, borderColor: DOCK_C.accent, color: DOCK_C.onAccent, fontWeight: 600 }
+            : variant === 'warn'
+              ? { background: dockTint(DOCK_C.amber, 12, DOCK_C.bg), borderColor: dockTint(DOCK_C.amber, 42, DOCK_C.line), color: DOCK_C.amberText, fontWeight: 600 }
+              : variant === 'danger'
+                ? { background: dockTint(DOCK_C.red, 10, DOCK_C.bg), borderColor: dockTint(DOCK_C.red, 38, DOCK_C.line), color: DOCK_C.redText, fontWeight: 500 }
+                : {};
+          return Object.assign({}, buttonBase, tone, {
+            opacity: disabled ? 0.6 : 1, cursor: disabled ? 'default' : 'pointer',
+          });
+        };
+
+        // 「检查修复」卡片：与 docs/PR审查面板双Tab原型.html 中 ci-card 对齐。
+        // 它只在原生检查失败或本 PR 存在修复任务时出现；所有高度都用内容/弹性
+        // 布局自适应，不写死像素高度。
+        const CF_BADGE = {
+          blue: { bg: DOCK_BADGE.blue.bg, fg: DOCK_BADGE.blue.fg, dot: DOCK_C.accent },
+          amber: { bg: DOCK_BADGE.amber.bg, fg: DOCK_BADGE.amber.fg, dot: DOCK_C.amber },
+          green: { bg: DOCK_BADGE.green.bg, fg: DOCK_BADGE.green.fg, dot: DOCK_C.green },
+          red: { bg: DOCK_BADGE.red.bg, fg: DOCK_BADGE.red.fg, dot: DOCK_C.red },
+          gray: { bg: DOCK_BADGE.gray.bg, fg: DOCK_BADGE.gray.fg, dot: DOCK_C.idle },
+        };
+        let checkFixCard = null;
+        let checkFixActions = null;
+        if (checkFix) {
+          const cfPhase = checkFix.phase || 'failed';
+          const cfMax = Number(checkFix.maxRounds) || Number(reviewConfig.maxRounds) || 3;
+          const cfRound = Number(checkFix.round) || 0;
+          const cfCommits = Array.isArray(checkFix.commits) ? checkFix.commits : [];
+          const cfLastSha = String((cfCommits.length && cfCommits[cfCommits.length - 1].sha) || checkFix.targetHeadSha || '');
+          const cfFailed = (Array.isArray(checkFix.failedChecks) ? checkFix.failedChecks : [])
+            .map((item) => (typeof item === 'string' ? item : item && item.name) || '')
+            .filter(Boolean);
+          const cfFailedText = cfFailed.join('、') || '检查项';
+          const cfReason = checkFix.reason && typeof checkFix.reason === 'object'
+            ? checkFix.reason
+            : { code: '', message: String(checkFix.reason || '') };
+          const cfAnalysis = checkFix.analysis && typeof checkFix.analysis === 'object' ? checkFix.analysis : null;
+          const cfPausedFrom = checkFix.pausedFrom || 'analyzing';
+          const cfRunning = ['analyzing', 'fixing', 'waiting'].includes(cfPhase);
+          const cfPausing = cfRunning && checkFix.pausing === true;
+          const cfStopping = cfRunning && checkFix.stopping === true;
+          const cfDisabled = actionDisabled || cfPausing || cfStopping;
+          let cfTone = 'blue';
+          let cfLabel = '检查修复';
+          let cfTitle = '检查修复';
+          let cfDesc = '';
+          let cfMeta = '';
+          let cfProgress = 0;
+          let cfNote = '';
+          let cfOkLine = '';
+          if (cfPhase === 'analyzing') {
+            cfLabel = cfPausing ? '检查修复 · 正在暂停…' : '检查修复 · 分析日志';
+            cfDesc = '正在读取失败检查的日志与注解，判断失败是否属于可自动修复的代码缺陷…';
+            cfProgress = 22;
+          } else if (cfPhase === 'fixing') {
+            cfTone = 'blue';
+            cfLabel = cfPausing ? '检查修复 · 正在暂停…' : `检查修复中 · 第 ${cfRound}/${cfMax} 轮`;
+            cfDesc = '正在隔离的工作副本中修复代码并验证；不会放宽测试断言，也不会改动 CI 配置。';
+            cfProgress = 52;
+          } else if (cfPhase === 'waiting') {
+            cfLabel = cfPausing ? '检查修复 · 正在暂停…' : '检查修复 · 等待新检查';
+            cfDesc = `已推送修复提交 ${cfLastSha.slice(0, 10) || '（等待回执）'}，正在等待该提交的新检查结果…`;
+            cfProgress = 82;
+          } else if (cfPhase === 'paused') {
+            cfTone = 'amber';
+            cfLabel = '检查修复已暂停';
+            cfProgress = cfPausedFrom === 'waiting' ? 82 : cfPausedFrom === 'fixing' ? 52 : 22;
+            if (cfPausedFrom === 'waiting') {
+              cfTitle = `已暂停在第 ${cfRound} 轮，等待新检查`;
+              cfDesc = `已推送的提交 ${cfLastSha.slice(0, 10)} 保留；继续后只恢复等待新检查结果，不会重复修复或推送。`;
+            } else if (cfPausedFrom === 'fixing') {
+              cfTitle = `已暂停在第 ${cfRound} 轮修复`;
+              cfDesc = '修复进程已停止，本轮尚未推送的改动已丢弃；继续后从本轮起点重做修复，之前已推送的修复保留。';
+            } else {
+              cfTitle = `已暂停在第 ${cfRound} 轮分析`;
+              cfDesc = '日志分析已停止，尚未修改代码；继续后重新分析本轮失败日志。';
+            }
+            cfNote = '暂停只停止本地修复流程，不会回滚已推送的提交，也不会取消远端 CI。';
+          } else if (cfPhase === 'passed') {
+            cfTone = 'green';
+            cfLabel = '检查已通过 · 待复审';
+            cfProgress = 100;
+            cfOkLine = `✓ ${cfFailedText || '检查项'} 已通过，新提交的检查全部通过。`;
+            cfMeta = `共修复 ${cfCommits.length} 轮${cfLastSha ? ` · 修复提交 ${cfLastSha.slice(0, 10)}` : ''}`;
+            cfNote = '新提交待复审：旧审查结论不适用于新 head，请重新审查。';
+          } else if (cfPhase === 'exhausted') {
+            cfTone = 'amber';
+            cfLabel = '已停止 · 达到轮次上限';
+            cfProgress = 100;
+            cfDesc = `已自动修复 ${cfCommits.length} 轮，${cfFailedText} 仍失败。`;
+            cfMeta = `最大修复轮次 ${cfMax}${cfLastSha ? ` · 最近修复提交 ${cfLastSha.slice(0, 10)}` : ''}`;
+            cfNote = '已停止自动修复并保留所有已推送的提交；请手动处理后重新分析。';
+          } else if (cfPhase === 'blocked') {
+            cfTone = 'red';
+            cfLabel = '无法自动修复 · 需手动处理';
+            cfDesc = cfReason.message || '当前失败无法安全地自动修复，已停止并等待手动处理。';
+            cfMeta = cfCommits.length > 0
+              ? `已推送 ${cfCommits.length} 轮${cfLastSha ? ` · 最近提交 ${cfLastSha.slice(0, 10)}` : ''}`
+              : '未修改代码、未提交或推送';
+            cfNote = '已停止自动修复；已推送的提交保留，未提交的本轮改动已丢弃。';
+          } else if (cfPhase === 'stopped') {
+            cfTone = 'gray';
+            cfLabel = '已终止检查修复';
+            cfDesc = cfReason.message || '已停止本地检查修复任务，不再等待结果或自动继续。';
+            cfMeta = cfCommits.length > 0
+              ? `已推送 ${cfCommits.length} 轮${cfLastSha ? ` · 最近提交 ${cfLastSha.slice(0, 10)}` : ''}`
+              : '尚未产生修复提交';
+            cfNote = '已推送的提交不会回滚，远端 CI 可能仍会完成。';
+          } else if (cfPhase === 'failed') {
+            cfTone = 'red';
+            cfLabel = `${cfFailed.length || 1} 项检查失败`;
+            cfDesc = '当前 PR 的检查未通过。可读取失败日志，仅修复可确认的代码缺陷；每个修复任务独立计算轮次。';
+          }
+          if (!cfMeta && cfRound > 0) cfMeta = `第 ${cfRound}/${cfMax} 轮 · 已推送 ${cfCommits.length} 轮修复`;
+          const cfBadgeStyle = CF_BADGE[cfTone] || CF_BADGE.gray;
+          const cfBorder = cfTone === 'blue' ? dockTint(DOCK_C.accent, 40, DOCK_C.line)
+            : cfTone === 'green' ? dockTint(DOCK_C.green, 42, DOCK_C.line)
+              : cfTone === 'amber' ? dockTint(DOCK_C.amber, 42, DOCK_C.line)
+                : cfTone === 'red' ? dockTint(DOCK_C.red, 42, DOCK_C.line) : DOCK_C.line;
+          const cfBtn = (key, text, action, variant) => h('button', {
+            key, type: 'button',
+            disabled: action === 'refresh' ? (refreshing || cfDisabled) : cfDisabled,
+            'data-codex-review-action': `check-fix-${key}`,
+            style: Object.assign({}, actionStyle(variant, action === 'refresh' ? (refreshing || cfDisabled) : cfDisabled), { padding: '7px 10px' }),
+            onClick: () => {
+              if (action === 'refresh') refreshState();
+              else if (action === 'review') startReview();
+              else controlCheckFix(action);
+            },
+          }, action === 'refresh' && refreshing ? '刷新中…' : text);
+          const cfButtons = [];
+          if (cfRunning) {
+            const pauseBusy = actionBusy === 'auto-pause' || cfPausing;
+            cfButtons.push(h('button', {
+              key: 'pause', type: 'button',
+              disabled: cfDisabled || cfPausing || cfStopping,
+              'data-codex-review-action': 'check-fix-pause',
+              style: Object.assign({}, actionStyle('warn', cfDisabled || cfPausing || cfStopping), { padding: '7px 10px' }),
+              onClick: () => controlCheckFix('pause'),
+            }, pauseBusy ? '正在暂停…' : '暂停修复'));
+            cfButtons.push(cfBtn('stop', actionBusy === 'auto-stop' || cfStopping ? '正在终止…' : '终止修复', 'stop', 'danger'));
+          } else if (cfPhase === 'paused') {
+            cfButtons.push(cfBtn('resume', actionBusy === 'auto-resume' ? '正在继续…' : '继续修复', 'resume', 'primary'));
+            cfButtons.push(cfBtn('stop', actionBusy === 'auto-stop' ? '正在终止…' : '终止修复', 'stop', 'danger'));
+          } else if (cfPhase === 'passed') {
+            cfButtons.push(cfBtn('review', busy ? '正在审查…' : '重新审查', 'review', 'primary'));
+          } else {
+            cfButtons.push(cfBtn('start', actionBusy === 'auto-start' ? '正在启动…' : (cfPhase === 'failed' ? '修复检查失败' : '重新分析'), 'start', 'primary'));
+          }
+          cfButtons.push(cfBtn('refresh', '刷新状态', 'refresh', 'secondary'));
+          checkFixActions = cfButtons;
+          checkFixCard = h('div', {
+            'data-codex-review-check-fix': cfPhase,
+            role: 'status', 'aria-label': '检查修复',
+            style: {
+              background: DOCK_C.panel, border: `1px solid ${cfBorder}`, borderRadius: 8,
+              padding: '10px 12px', marginBottom: 12, fontSize: 11.5, lineHeight: 1.55,
+            },
+          },
+            h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 } },
+              h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 650, color: DOCK_C.text, minWidth: 0 } },
+                h('span', { style: { color: cfTone === 'red' ? DOCK_C.redText : cfTone === 'green' ? DOCK_C.greenText : cfTone === 'amber' ? DOCK_C.amberText : DOCK_C.blueText } }, '⚙'),
+                cfTitle),
+              h('span', {
+                style: {
+                  display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 7px', borderRadius: 10,
+                  background: cfBadgeStyle.bg, color: cfBadgeStyle.fg, fontSize: 10, fontWeight: 600,
+                  whiteSpace: 'nowrap', flex: 'none',
+                },
+              },
+                h('span', { style: { width: 5, height: 5, borderRadius: '50%', background: cfBadgeStyle.dot, flex: 'none' } }),
+                cfLabel)),
+            cfDesc ? h('div', { style: { color: cfTone === 'red' ? DOCK_C.redText : cfTone === 'amber' ? DOCK_C.amberText : DOCK_C.muted, marginBottom: 5 } }, cfDesc) : null,
+            cfAnalysis && cfAnalysis.summary && ['analyzing', 'fixing', 'paused'].includes(cfPhase)
+              ? h('div', { style: { color: DOCK_C.muted, marginBottom: 5, wordBreak: 'break-word' } }, `分析：${cfAnalysis.summary}`) : null,
+            cfOkLine ? h('div', { style: { color: DOCK_C.greenText, marginBottom: 4 } }, cfOkLine) : null,
+            cfProgress > 0 ? h('div', {
+              'aria-hidden': 'true',
+              style: { height: 4, borderRadius: 2, background: DOCK_C.lineSoft, overflow: 'hidden', margin: '6px 0' },
+            }, h('div', { style: { width: `${cfProgress}%`, height: '100%', background: cfTone === 'green' ? DOCK_C.green : cfTone === 'amber' ? DOCK_C.amber : cfTone === 'red' ? DOCK_C.red : DOCK_C.accent, borderRadius: 2 } })) : null,
+            cfMeta ? h('div', { style: { color: DOCK_C.dim, fontSize: 10.5, marginTop: 4 } }, cfMeta) : null,
+            cfNote ? h('div', { style: { color: DOCK_C.dim, fontSize: 10.5, marginTop: 3 } }, cfNote) : null,
+          );
+        }
+
+        const pausedPhase = (snapshot && (snapshot.pausedPhase || snapshot.phase)) || 'fetching';
+        const pausedPhaseLabel = PHASE_LABEL[pausedPhase] || '当前';
+        const maxRounds = Number(snapshot && snapshot.maxRounds) || 0;
+        const fixProgress = maxRounds > 0
+          ? `修复 ${pushedFixCount}/${maxRounds} 轮已推送`
+          : `已推送 ${pushedFixCount} 轮修复`;
+        let resumeInfo = null;
+        if (resumableStatus && snapshot) {
+          const round = Number(snapshot.round) || 0;
+          const lastFix = fixRounds.length ? fixRounds[fixRounds.length - 1] : null;
+          const unpushedFix = Boolean(lastFix && lastFix.pushed === false && Number(lastFix.round) === round);
+          const fixInProgress = round > 0 && ['fixing', 'preparing', 'testing'].includes(pausedPhase);
+          const pushedAtBoundary = pausedPhase === 'pushing' && pushedFixCount > 0;
+          if (unpushedFix) {
+            resumeInfo = {
+              title: `第 ${round} 轮修复已提交到本地，可继续推送`,
+              note: '本地修复提交已保留。继续审查时会先核对远端 head，补推该提交后再进入复审；若远端已有他人新提交，则不会强行覆盖。',
+              meta: `检查点：第 ${round} 轮修复待推送 · ${fixProgress}`,
+            };
+          } else if (pushedAtBoundary) {
+            resumeInfo = {
+              title: `第 ${round} 轮修复已推送，可继续复审`,
+              note: '本轮修复已完整推送并保留。继续审查会核对远端 head 后，从这一轮的复审继续。',
+              meta: `检查点：第 ${round} 轮修复已推送 · 阻塞 ${blocking.length} 项待复审`,
+            };
+          } else if (fixInProgress) {
+            resumeInfo = pausedStatus
+              ? {
+                title: `已暂停在第 ${round} 轮修复，进度已保留`,
+                note: `当前修复进程已停止，本轮尚未提交的改动不会保留；继续时从第 ${round} 轮起点重做修复。前 ${pushedFixCount} 轮已推送的修复和审查结果不受影响。`,
+                meta: `检查点：第 ${round} 轮审查完成 · ${fixProgress} · 阻塞 ${blocking.length} 项未解决`,
+              }
+              : {
+                title: `第 ${round} 轮审查已完成，可从这里接着修复`,
+                note: `发现 ${blocking.length} 项阻塞问题，进程在${pausedPhaseLabel}时中断；尚未产生新的修复提交。继续审查会沿用本轮审查结果，直接从第 ${round} 轮修复继续，不重复跑已完成的审查。`,
+                meta: `检查点：第 ${round} 轮审查完成 · ${fixProgress} · 阻塞 ${blocking.length} 项未解决`,
+              };
+          } else {
+            resumeInfo = {
+              title: pausedStatus ? '审查已暂停，已保存的进度会保留' : '审查已中断，可继续审查',
+              note: `继续审查会先核对检查点与 PR head，再从${pausedPhaseLabel}阶段继续；已保存的审查结果和已推送的修复不会重复执行。`,
+              meta: `检查点：已保存 ${rounds.length} 轮审查 · ${fixProgress}`,
+            };
+          }
+        }
+
+        const severityLabel = (severity) => {
+          const value = String(severity || 'medium').toLowerCase();
+          if (value === 'blocker') return '严重';
+          if (value === 'high') return '高';
+          if (value === 'low') return '低';
+          return '中';
+        };
+
+        const tabButton = (key, label, count) => {
+          const active = activeTab === key;
+          return h('button', {
+            type: 'button', role: 'tab', 'aria-selected': active,
+            'data-codex-review-tab': key,
+            onClick: () => { setActiveTab(key); setSettingsOpen(false); setConfigNotice(''); },
+            style: {
+              appearance: 'none', border: 'none', background: 'transparent', padding: '0 2px', margin: '0 0 -1px',
+              display: 'inline-flex', alignItems: 'center', gap: 6, height: 38, boxSizing: 'border-box',
+              borderBottom: `2px solid ${active ? DOCK_C.accent : 'transparent'}`,
+              color: active ? DOCK_C.text : DOCK_C.muted,
+              fontSize: 12, fontWeight: active ? 600 : 500, lineHeight: 1.2,
+              cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap',
+            },
+          },
+            h('span', {
+              style: {
+                width: 6, height: 6, borderRadius: '50%', flex: 'none', display: 'inline-block',
+                background: active ? DOCK_C.accent : DOCK_C.idle,
+              },
+            }),
+            label,
+            count !== undefined ? h('span', {
+              style: {
+                fontSize: 10, fontWeight: 600, lineHeight: '16px', minWidth: 19, padding: '0 5px', borderRadius: 8,
+                background: active ? DOCK_BADGE.blue.bg : DOCK_BADGE.gray.bg, color: active ? DOCK_C.blueText : DOCK_C.muted, textAlign: 'center',
+              },
+            }, String(count)) : null,
+          );
+        };
+
+        const reviewPane = h('div', {
+          role: 'tabpanel', 'aria-label': '代码审查', 'data-codex-review-pane': 'review',
+          style: {
+            flex: '1 1 0', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column',
+            overflow: 'hidden', padding: '16px 16px 14px', boxSizing: 'border-box', fontSize: 12, lineHeight: 1.5,
+          },
+        },
+          h('div', {
+            'data-codex-review-scroll': 'true',
+            style: { flex: '1 1 auto', minHeight: 0, minWidth: 0, overflowY: 'auto' },
+          },
+            h('div', {
+              style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, minWidth: 0 },
+            },
+              h('div', {
+                title: pr.title || prUrl,
+                style: {
+                  display: 'flex', alignItems: 'baseline', gap: 5, minWidth: 0, fontSize: 12,
+                  color: DOCK_C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                },
+              },
+                '当前 PR：',
+                h('b', { style: { color: DOCK_C.text, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis' } }, label.repo),
+                label.num ? h('span', { style: { color: DOCK_C.muted, fontWeight: 600 } }, '#' + label.num) : null,
+              ),
+              h('span', {
+                style: {
+                  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px',
+                  borderRadius: 10, fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap', lineHeight: 1.6,
+                  background: badgeStyle.bg, color: badgeStyle.fg, flex: 'none',
+                },
+              },
+                h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: badge.dot, flex: 'none' } }),
+                badge.label,
+              ),
+            ),
+            h('div', {
+              style: {
+                border: `1px dashed ${DOCK_C.line}`, background: DOCK_C.base, borderRadius: 5, padding: '5px 8px',
+                fontSize: 10.5, color: DOCK_C.dim, lineHeight: 1.6, marginBottom: 14,
+              },
+            },
+              h('div', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, '来源：当前页面 PR · 随 PR 切换自动重载'),
+              h('div', { title: prUrl, style: { color: DOCK_C.runText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, prUrl),
+            ),
+            h('div', { style: { display: 'flex', gap: 4, marginBottom: 16 } },
+              stepNames.map((name, index) => {
+                const state = stepStates[index];
+                const barColor = state === 'done' ? DOCK_C.green
+                  : state === 'cur' ? DOCK_C.accent
+                    : state === 'paused' || state === 'warn' ? DOCK_C.amber
+                      : state === 'failed' ? DOCK_C.red : DOCK_C.lineSoft;
+                const textColor = state === 'done' ? DOCK_C.greenText
+                  : state === 'cur' ? DOCK_C.blueText
+                    : state === 'paused' || state === 'warn' ? DOCK_C.amberText
+                      : state === 'failed' ? DOCK_C.redText : DOCK_C.dim;
+                return h('div', { key: name, style: { flex: '1 1 0', textAlign: 'center' } },
+                  h('div', { style: { height: 6, borderRadius: 3, background: barColor, marginBottom: 5 } }),
+                  h('div', { style: { fontSize: 10, color: textColor } }, name),
+                );
+              }),
+            ),
+            h('div', { style: blockStyle },
+              h('div', {
+                style: {
+                  display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8,
+                  marginBottom: issueItems.length > 0 ? 4 : 0, fontSize: 12, fontWeight: 600, color: DOCK_C.muted,
+                },
+              },
+                h('span', null, '审查问题'),
+                h('span', { style: { fontWeight: 500, color: pendingCount > 0 ? DOCK_C.amberText : DOCK_C.dim } }, `${pendingCount} 项待修复`),
+              ),
+              issueItems.length > 0
+                ? issueItems.map((entry, index) => {
+                  const item = entry.item;
+                  const tooltip = [item.title || '未命名问题', item.file ? `${item.file}${item.line ? ':' + item.line : ''}` : '', item.description || '']
+                    .filter(Boolean).join('\n');
+                  return h('div', {
+                    key: entry.key,
+                    title: tooltip,
+                    style: {
+                      display: 'flex', alignItems: 'flex-start', gap: 8, padding: '6px 0',
+                      borderTop: index > 0 ? `1px solid ${DOCK_C.lineSoft}` : 'none', fontSize: 11.5, lineHeight: 1.5,
+                    },
+                  },
+                    h('span', {
+                      style: {
+                        width: 18, flex: 'none', fontWeight: 700, fontSize: 11,
+                        color: entry.fixed ? DOCK_C.green : DOCK_C.amber,
+                      },
+                    }, entry.fixed ? '✓' : '#' + (issueItems.length - index)),
+                    h('span', {
+                      style: { flex: '1 1 auto', minWidth: 0, color: entry.fixed ? DOCK_C.greenText : DOCK_C.text, wordBreak: 'break-word' },
+                    }, item.title || '未命名问题'),
+                    h('span', {
+                      style: {
+                        flex: 'none', fontSize: 9.5, padding: '1px 6px', borderRadius: 8,
+                        background: DOCK_BADGE.gray.bg, color: DOCK_C.muted,
+                      },
+                    }, severityLabel(item.severity)),
+                  );
+                })
+                : h('div', { style: { fontSize: 11.5, color: DOCK_C.dim, padding: '4px 0 2px' } }, emptyText),
+            ),
+            resumeInfo ? h('div', {
+              role: 'status', 'data-codex-review-resume-note': 'true',
+              style: {
+                display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 10, padding: '8px 10px',
+                borderRadius: 7, background: dockTint(DOCK_C.amber, 10, DOCK_C.bg), border: `1px solid ${dockTint(DOCK_C.amber, 30, DOCK_C.line)}`,
+                color: DOCK_C.amberText, fontSize: 11, lineHeight: 1.55,
+              },
+            },
+              h('span', { style: { flex: 'none', color: DOCK_C.amberText, fontSize: 13, lineHeight: 1.35 } }, '↻'),
+              h('div', { style: { minWidth: 0 } },
+                h('b', { style: { display: 'block', color: DOCK_C.amberText, fontSize: 11.5, fontWeight: 650, marginBottom: 1 } }, resumeInfo.title),
+                resumeInfo.note,
+                h('span', { style: { display: 'block', marginTop: 2, color: DOCK_C.muted } }, resumeInfo.meta),
+              ),
+            ) : null,
+            checkFixCard,
+          ),
+          (() => {
+            if (checkFixActions) {
+              return h('div', {
+                style: { flex: 'none', display: 'flex', gap: 8, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${DOCK_C.lineSoft}` },
+              }, checkFixActions);
+            }
+            const buttons = [];
+            const resumeButton = () => h('button', {
+              key: 'resume', type: 'button', style: actionStyle('primary', actionDisabled), disabled: actionDisabled,
+              onClick: () => controlReview('resume'), 'data-codex-review-action': 'resume',
+            }, actionBusy === 'resume' ? '正在继续…' : '继续审查');
+            const stopButton = () => h('button', {
+              key: 'stop', type: 'button', style: actionStyle('danger', actionDisabled), disabled: actionDisabled,
+              onClick: () => controlReview('cancel'), 'data-codex-review-action': 'stop',
+            }, actionBusy === 'cancel' ? '正在终止…' : '终止审查');
+            if (running) {
+              const pauseDisabled = actionDisabled || pausing;
+              buttons.push(h('button', {
+                key: 'pause', type: 'button', style: actionStyle('warn', pauseDisabled), disabled: pauseDisabled,
+                onClick: () => controlReview('pause'), 'data-codex-review-action': 'pause',
+              }, actionBusy === 'pause' || pausing ? '正在暂停…' : '暂停审查'));
+              buttons.push(stopButton());
+            } else if (pausedStatus) {
+              buttons.push(resumeButton());
+              buttons.push(stopButton());
+            } else if (status === 'interrupted') {
+              buttons.push(resumeButton());
+              buttons.push(h('button', {
+                key: 'restart', type: 'button', style: actionStyle('secondary', actionDisabled), disabled: actionDisabled,
+                onClick: startReview, 'data-codex-review-action': 'restart',
+              }, busy ? '处理中…' : '重新审查'));
+            } else {
+              buttons.push(h('button', {
+                key: 'restart', type: 'button', style: actionStyle('primary', actionDisabled), disabled: actionDisabled,
+                onClick: startReview, 'data-codex-review-action': 'restart',
+              }, busy ? (snapshot ? '处理中…' : '正在审查…') : '重新审查'));
+            }
+            const refreshDisabled = refreshing || actionDisabled;
+            buttons.push(h('button', {
+              key: 'refresh', type: 'button', style: actionStyle('secondary', refreshDisabled), disabled: refreshDisabled,
+              onClick: refreshState, 'data-codex-review-action': 'refresh',
+            }, refreshing ? '刷新中…' : '刷新状态'));
+            return h('div', {
+              style: { flex: 'none', display: 'flex', gap: 8, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${DOCK_C.lineSoft}` },
+            }, buttons);
+          })(),
+        );
+
+        const logsPane = h('div', {
+          role: 'tabpanel', 'aria-label': '审查日志', 'data-codex-review-pane': 'logs',
+          style: {
+            flex: '1 1 0', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column',
+            overflow: 'hidden', padding: 14, boxSizing: 'border-box',
+          },
+        },
+          h('div', {
+            ref: logRef, role: 'log', 'data-codex-review-log': 'true',
+            style: {
+              flex: '1 1 auto', minHeight: 0, overflowY: 'auto',
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 10.5,
+              color: DOCK_C.muted, background: DOCK_C.base, border: `1px solid ${DOCK_C.line}`,
+              borderRadius: 6, padding: '10px 11px', lineHeight: 1.7, wordBreak: 'break-word',
+            },
+          },
+            logs.length > 0
+              ? logs.slice(-60).map((line, index, list) => {
+                const text = String(line);
+                const isError = /失败|错误|异常|中止|✗|error|failed/i.test(text);
+                const isOk = /通过|完成|成功|已发布|已修复|✓/i.test(text);
+                const isActive = running && index === list.length - 1;
+                const color = isError ? DOCK_C.redText : isActive ? DOCK_C.runText : isOk ? DOCK_C.greenText : DOCK_C.muted;
+                const prefix = isError ? '✗ ' : isActive ? '▶ ' : isOk ? '✓ ' : '· ';
+                return h('div', { key: index, style: { color, whiteSpace: 'pre-wrap' } }, prefix + text);
+              })
+              : h('div', { style: { color: DOCK_C.dim } }, '暂无运行日志'),
+            snapshot && snapshot.error ? h('div', { style: { color: DOCK_C.redText, whiteSpace: 'pre-wrap' } }, '✗ ' + snapshot.error) : null,
+            error ? h('div', { style: { color: DOCK_C.redText, whiteSpace: 'pre-wrap' } }, '✗ ' + error) : null,
+          ),
+        );
+
+        const settingsPane = h('div', {
+          'data-codex-review-settings': 'true',
+          style: {
+            flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: 14,
+            boxSizing: 'border-box', fontSize: 12, lineHeight: 1.5,
+          },
+        },
+          h(ModelSettings, {
+            config: reviewConfig,
+            options: modelOptions,
+            saving: configSaving,
+            error: configError,
+            onChange: (next) => { setReviewConfig(next); setConfigNotice(''); },
+            onSave: saveReviewConfig,
+          }),
+          configNotice ? h('div', {
+            role: 'status',
+            style: {
+              marginTop: 10, padding: '6px 9px', borderRadius: 7, fontSize: 11.5, lineHeight: 1.5,
+              color: DOCK_C.greenText, background: dockTint(DOCK_C.green, 12, DOCK_C.bg),
+            },
+          }, configNotice) : null,
+        );
+
+        let pane = reviewPane;
+        if (settingsOpen) pane = settingsPane;
+        else if (activeTab === 'logs') pane = logsPane;
+
+        return h('div', {
+          'data-codex-review-panel': 'true',
+          style: {
+            display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, minWidth: 0,
+            background: DOCK_C.bg, color: DOCK_C.text, fontFamily: 'inherit', fontSize: 12, lineHeight: 1.5, overflow: 'hidden',
+          },
+        },
+          h('div', {
+            role: 'tablist', 'aria-label': '代码审查面板',
+            style: {
+              display: 'flex', alignItems: 'stretch', gap: 20, height: 38, padding: '0 14px',
+              borderBottom: `1px solid ${DOCK_C.line}`, flex: 'none', boxSizing: 'border-box',
+            },
+          },
+            tabButton('review', '代码审查'),
+            tabButton('logs', '审查日志', logs.length),
+            h('button', {
+              type: 'button',
+              onClick: () => { setSettingsOpen((open) => !open); setConfigNotice(''); },
+              'aria-expanded': settingsOpen,
+              'data-codex-review-action': 'model-settings',
+              title: '审查模型设置（只影响代码审查）',
+              style: {
+                marginLeft: 'auto', alignSelf: 'center', display: 'inline-flex', alignItems: 'center', gap: 5,
+                padding: '3px 8px', borderRadius: 6, fontSize: 11, lineHeight: 1.5, cursor: 'pointer',
+                fontFamily: 'inherit', whiteSpace: 'nowrap',
+                border: `1px solid ${settingsOpen ? DOCK_C.accent : DOCK_C.line}`,
+                background: settingsOpen ? DOCK_BADGE.blue.bg : DOCK_C.button,
+                color: settingsOpen ? DOCK_C.blueText : DOCK_C.muted,
+              },
+            }, '⚙ 模型设置'),
+          ),
+          pane,
+        );
+      }
+      return {
+        Overlay: function CodexReviewPrOverlay() {
+          return h(CodexReviewPrOverlayBoundary, null, h(CodexReviewPrOverlayInner));
+        },
+        Panel: CodexReviewPrPanel,
+        DockPanel: CodexReviewDockPanel,
+      };
+    }
+
+    // Right sidebar tab identity. This mirrors forge's own resource-tab
+    // contract (REVIEW_KIND / REVIEW_ID / reviewAddress in forge):
+    //   - `kind` names the tab type, `id` is the registry id AND the key its
+    //     body/title register under in the keyed seats.
+    //   - each PR is a resource address `dsh-resource://codex-review/<url>`,
+    //     so switching PRs opens a distinct tab and the body receives the URL
+    //     in its navigation params — no DOM sniffing, no shared-selected-PR.
+    const REVIEW_KIND = 'codex-review';
+  const REVIEW_ID = 'dsh-plugin-codex-review/review';
+    const REVIEW_PREFIX = 'dsh-resource://codex-review/';
+    function reviewAddress(url) {
+      return REVIEW_PREFIX + encodeURIComponent(url || '');
+    }
+    function parseReviewAddress(address) {
+      if (typeof address !== 'string' || !address.startsWith(REVIEW_PREFIX)) return undefined;
+      const encoded = address.slice(REVIEW_PREFIX.length);
+      if (encoded === '' || encoded.includes('/')) return undefined;
+      try { return decodeURIComponent(encoded); } catch (error) { return undefined; }
+    }
+
+    // Cached sidebarRight service. It is registered via reflect.provide, so
+    // on a context that injects it `ctx.get` works but it is not inject-tracked;
+    // probe lazily on first click and reuse. openResource(address) claims the
+    // resource through the tab registry, which requires the type to be
+    // registered with matching patterns/canOpen (see registerPrReviewTab).
+    let cachedSidebarRight = null;
+    function openRightReviewTab(ctx, url) {
+      let sidebar = cachedSidebarRight;
+      if (!sidebar || typeof sidebar.openResource !== 'function') {
+        try { sidebar = typeof ctx.get === 'function' ? ctx.get('sidebarRight') : undefined; }
+        catch (error) { sidebar = undefined; }
+        if (sidebar && typeof sidebar.openResource === 'function') cachedSidebarRight = sidebar;
+      }
+      if (!sidebar || typeof sidebar.openResource !== 'function') {
+        try { console.warn('codex-review: sidebarRight.openResource unavailable'); } catch (ignored) { /* ignore */ }
+        return false;
+      }
+      try { sidebar.openResource(reviewAddress(url)); return true; }
+      catch (error) {
+        try { console.warn('codex-review: openResource failed', error); } catch (ignored) { /* ignore */ }
+        return false;
+      }
+    }
+
+    function createPrCardAction(ctx) {
+      return function CodexPrCardAction(props) {
+        const url = normalizePrUrl((props && props.url) || '');
+        // Badge reflects the shared review state for this exact PR. The store
+        // is keyed by URL, so multiple PR cards can coexist without clobbering
+        // one another; clicking one simply marks it as the selected PR.
+        const [state, setState] = useState(() => (url ? prUiStore.get(url) : null));
+        // 这张卡片是当前 PR 的权威入口。挂载或 url 变化时自动把它登记为
+        // 「选中的 PR」，右栏「代码审查」tab 据此加载状态。切 PR = 旧卡片卸载、
+        // 新卡片挂载写入新 url —— 不再依赖 DOM 嗅探（设计 §4.2）。
+        useEffect(() => {
+          if (!url) return undefined;
+          prUiStore.register(url);
+          prUiStore.select(url);
+          return undefined;
+        }, [url]);
+        useEffect(() => {
+          if (!url) { setState(null); return undefined; }
+          setState(prUiStore.get(url));
+          return prUiStore.subscribe(() => setState(prUiStore.get(url)));
+        }, [url]);
+        const onClick = (event) => {
+          if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+          if (!url) return;
+          prUiStore.register(url);
+          prUiStore.select(url);
+          writeStoredPrUrl(url);
+          openRightReviewTab(ctx, url);
+        };
+        const status = state && state.status;
+        const meta = status && STATUS_META[status];
+        const color = meta ? meta.color : '#6b7280';
+        const rounds = state && state.round ? ' · ' + state.round + ' 轮' : '';
+        const label = meta ? (meta.label + rounds) : '用 Codex 审查';
+        return h('button', {
+          type: 'button',
+          title: '在右侧栏打开代码审查 · ' + label,
+          'aria-label': '在右侧栏打开代码审查 · ' + label,
+          disabled: !url,
+          onClick,
+          style: {
+            display: 'inline-flex', alignItems: 'center', gap: 5, height: 24,
+            padding: '0 8px', borderRadius: 6, border: softBorder, background: softBg,
+            color: 'inherit', cursor: url ? 'pointer' : 'default', fontFamily: 'inherit',
+            fontSize: 11.5, opacity: url ? 1 : 0.5,
+          },
+        },
+          h('span', {
+            style: {
+              width: 7, height: 7, borderRadius: '50%', background: color, flex: 'none',
+            },
+          }),
+          h(Icon, { size: 14 }),
+          label,
+        );
+      };
+    }
+
+    if (typeof globalThis !== 'undefined') {
+      globalThis.__CODEX_REVIEW_PR_DETECT__ = {
+        elementText, inferForgeBase, normalizePrUrl,
+        mergePrUrls, summarizePrForList,
+        detectCurrentPrUrl, codeReviewNavIsActive, computeReviewActive,
+        detectReviewListPrUrls, prUiStore, PR_UI_SELECT_EVENT,
+      };
+    }
+
+    // Right sidebar tab: the embedded review panel lives here instead of the
+    // floating window. Registration mirrors forge's own review/changes tabs:
+    // stage one registers the tab *type* into `ctx.sidebarRightTabs` with a
+    // resource address contract; stage two registers its body/title into the
+    // keyed `sidebar.right.pane.tab(.title)` seats under the same id.
+    // `sidebarRightTabs` / `sidebarRight` are declared in this client's inject
+    // array below, so they are already resolved when apply() runs.
+    function registerPrReviewTab(ctx, PrPanel) {
+      const disposers = [];
+      let disposed = false;
+      let retryTimer = null;
+
+      function TabIcon() {
+        return h('span', {
+          style: { display: 'inline-flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center' },
+        }, h(Icon, { size: 15 }));
+      }
+      function TabTitle(props) {
+        const url = props && parseReviewAddress(props.address || '');
+        const number = url ? (String(url).match(/(\d+)(?:\/)?$/) || [])[1] : '';
+        return h('span', { title: url || '代码审查' }, number ? ('代码审查 #' + number) : '代码审查');
+      }
+
+      // `sidebarRightTabs` is published through `ctx.reflect.provide` by the
+      // sidebar-owner plugin, so it is NOT part of cordis inject tracking:
+      // `ctx.inject([...])` callbacks never fire for it and — critically —
+      // reading the `ctx.sidebarRightTabs` property throws
+      // `cannot get property "..." without inject` on this restricted client
+      // context, which aborts the whole apply().  Mirror the proven workbuddy
+      // pattern: only ever read it through `ctx.get()`, wrapped in try/catch,
+      // and poll until the owner publishes it (plugin apply order is random).
+      const TAB_RETRY_MS = 250;
+      const TAB_RETRIES = 60; // ≈15s, enough to cross ui-sidebar-right's apply
+      let tabDispose = null;
+      let tabTries = 0;
+      let registered = false;
+
+      const tryRegisterTab = () => {
+        if (registered) return true;
+        let tabs;
+        try {
+          tabs = typeof ctx.get === 'function' ? ctx.get('sidebarRightTabs') : undefined;
+        } catch (error) {
+          tabs = undefined;
+        }
+        if (!tabs || typeof tabs.register !== 'function') return false;
+        try {
+          const dispose = tabs.register({
+            id: REVIEW_ID,
+            kind: REVIEW_KIND,
+            priority: 'extension',
+            title: () => '代码审查',
+            // `order` must be present: guide sorting is `left.order - right.order`;
+            // omitting it produces NaN and a non-deterministic position.
+            guide: [{
+              id: REVIEW_ID,
+              kind: REVIEW_KIND,
+              order: 55,
+              title: () => '代码审查',
+              description: () => '查看当前 PR 的 Codex 审查状态与结果',
+              icon: TabIcon,
+            }],
+          });
+          registered = true;
+          tabDispose = typeof dispose === 'function' ? dispose : () => {};
+          disposers.push(tabDispose);
+          return true;
+        } catch (error) {
+          try { console.warn('codex-review: right sidebar tab type not registered', error); } catch (ignored) { /* ignore */ }
+          return false;
+        }
+      };
+      const pollRegisterTab = () => {
+        retryTimer = null;
+        if (disposed || tryRegisterTab()) return;
+        tabTries += 1;
+        if (tabTries >= TAB_RETRIES) {
+          try { console.warn('codex-review: sidebarRightTabs never appeared; the right sidebar page stays hidden'); } catch (ignored) { /* ignore */ }
+          return;
+        }
+        if (typeof setTimeout !== 'function') return;
+        retryTimer = setTimeout(pollRegisterTab, TAB_RETRY_MS);
+        if (retryTimer && typeof retryTimer.unref === 'function') retryTimer.unref();
+      };
+      if (!tryRegisterTab()) pollRegisterTab();
+
+      const slots = ctx.slots || (typeof ctx.get === 'function' ? ctx.get('slots') : undefined);
+      if (slots && typeof slots.register === 'function') {
+        const registrations = [
+          ['sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab', key: REVIEW_ID }, PrPanel)],
+          ['sidebar.right.pane.tab.title', () => slots.register({ name: 'sidebar.right.pane.tab.title', key: REVIEW_ID }, TabTitle)],
+        ];
+        for (const [name, register] of registrations) {
+          try {
+            const dispose = slots.inject(name, () => {
+              try { return register(); }
+              catch (error) {
+                try { console.warn('codex-review: rail slot registration failed', name, error); } catch (ignored) { /* ignore */ }
+                return () => {};
+              }
+            });
+            if (typeof dispose === 'function') disposers.push(dispose);
+          } catch (error) {
+            try { console.warn('codex-review: rail slot unavailable', name, error); } catch (ignored) { /* ignore */ }
+          }
+        }
+      }
+      return () => {
+        disposed = true;
+        if (retryTimer) {
+          try { clearTimeout(retryTimer); } catch (ignored) { /* ignore */ }
+          retryTimer = null;
+        }
+        for (const dispose of disposers) {
+          try { dispose(); } catch (ignored) { /* ignore */ }
+        }
+      };
+    }
+
+    // Docked review panel: rendered through a portal into the forge page's own
+    // right-hand status rail (`aside.facts`), directly below the native merge /
+    // checks / review cards. It is a normal card in that rail, not a fixed
+    // popup, so it never covers or replaces native forge functionality.
+    function createPrDock(ctx, DockPanel) {
+      return function CodexReviewPrDock() {
+        const [host, setHost] = useState(null);
+        const [prUrl, setPrUrl] = useState('');
+        useEffect(() => {
+          if (typeof document === 'undefined' || !document.body) return undefined;
+          const el = document.createElement('div');
+          el.id = 'codex-review-dock-host';
+          el.setAttribute('data-codex-review-dock-host', 'true');
+          el.style.cssText = 'display:flex;flex-direction:column;min-width:0;width:100%;flex:1 1 0;min-height:0;';
+          setHost(el);
+          let last = '';
+          let trailing = null;
+          let lastRun = 0;
+          let mountedRail = null;
+          let railStyleBackup = null;
+          const restoreRail = () => {
+            if (mountedRail && railStyleBackup) {
+              try { mountedRail.style.height = railStyleBackup.height; } catch { /* ignore */ }
+            }
+            railStyleBackup = null;
+          };
+          const detach = () => {
+            restoreRail();
+            try { if (el.parentNode) el.parentNode.removeChild(el); } catch { /* ignore */ }
+            mountedRail = null;
+          };
+          // The native rail is sticky with height:auto (only the merge/checks/
+          // review cards). Give the rail a viewport-relative height so its last
+          // child (our host) can take exactly the space left below those cards.
+          // Nothing here is a fixed pixel height: it is recomputed from the
+          // current viewport height and rail top on resize and every refresh.
+          const fitRail = (rail) => {
+            try {
+              const rect = rail.getBoundingClientRect();
+              const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+              const bottomGap = 24;
+              const railHeight = Math.floor(viewportHeight - rect.top - bottomGap);
+              if (railHeight > 0) rail.style.height = railHeight + 'px';
+            } catch { /* ignore */ }
+          };
+          const run = () => {
+            lastRun = Date.now();
+            let next = '';
+            let rail = null;
+            try {
+              // Only the forge code-review page renders a PR detail root.
+              // Other pages may mention PR links in text or anchors; never let
+              // those mount the review column outside the code-review page.
+              const detailRoot = document.querySelector('[data-forge-review-detail]');
+              if (detailRoot) {
+                // Native status rail: <aside id=... class="...facts"> holding
+                // the merge/checks/review cards. Append our host as its last
+                // child so the review panel sits below the review card.
+                rail = detailRoot.querySelector('aside[id]') || detailRoot.querySelector('aside');
+                if (rail) next = detectCurrentPrUrl() || '';
+              }
+            } catch { next = ''; rail = null; }
+            if (next && rail) {
+              try {
+                if (mountedRail !== rail || el.parentNode !== rail) {
+                  detach();
+                  railStyleBackup = { height: rail.style.height };
+                  rail.appendChild(el);
+                  mountedRail = rail;
+                } else if (rail.lastElementChild !== el) {
+                  // Keep our host after the React-managed native cards even if
+                  // React appended a new card during an update.
+                  rail.appendChild(el);
+                }
+                fitRail(rail);
+              } catch { next = ''; }
+            } else {
+              detach();
+              next = '';
+            }
+            if (next !== last) { last = next; setPrUrl(next); }
+          };
+          run();
+          let observer = null;
+          const schedule = () => {
+            if (trailing) return;
+            const wait = Math.max(120, 600 - (Date.now() - lastRun));
+            trailing = setTimeout(() => { trailing = null; run(); }, wait);
+          };
+          try {
+            if (typeof MutationObserver !== 'undefined') {
+              observer = new MutationObserver(schedule);
+              observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+            }
+          } catch {
+            // The interval below is the fallback when observation is unavailable.
+          }
+          const timer = setInterval(run, 1000);
+          window.addEventListener('resize', schedule);
+          return () => {
+            if (observer) {
+              try { observer.disconnect(); } catch { /* ignore */ }
+            }
+            if (trailing) clearTimeout(trailing);
+            clearInterval(timer);
+            window.removeEventListener('resize', schedule);
+            detach();
+          };
+        }, []);
+        if (!host || !prUrl) return null;
+        return ReactDOM.createPortal(h('div', {
+          'data-codex-review-docked': 'true',
+          style: {
+            position: 'relative', width: '100%', minWidth: 0, boxSizing: 'border-box',
+            flex: '1 1 0', minHeight: 0,
+            display: 'flex', flexDirection: 'column',
+            background: 'var(--dsw-alias-bg-layer-1, Canvas)', color: 'var(--dsw-alias-label-primary, CanvasText)',
+            border: '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 16%, transparent))', borderRadius: 8, overflow: 'hidden',
+          },
+        }, h('div', { style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' } },
+          h(DockPanel, { prUrl }))), host);
+      };
+    }
+
+    return {
+      // Do NOT declare `sidebarRightTabs` / `sidebarRight` here: they are
+      // reflect.provide'd (not inject-tracked), so a declaration either
+      // resolves to undefined or makes the restricted ctx proxy throw on
+      // property access. registerPrReviewTab() reads them via ctx.get() only.
+      inject: ['slots', 'locale', 'layout', 'uiSession', 'modelDirectories'],
+      apply(ctx) {
+        installReviewWording(ctx);
+        const Panel = createPanel(ctx);
+        const Trigger = createTrigger(Panel);
+        const { Overlay: PrOverlay, Panel: PrPanel, DockPanel } = createPrOverlay(ctx);
+        const PrCardAction = createPrCardAction(ctx);
+        ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+          name: 'conversation.session.header.utilities',
+          id: 'codex-review-trigger',
+          order: 30,
+        }, Trigger));
+        // legacyOverlay: default off. The floating overlay is root-scope and
+        // cannot follow PR changes; keep it only as a documented fallback.
+        let legacyOverlay = false;
+        try {
+          legacyOverlay = window.localStorage.getItem('codex-review:legacyOverlay') === '1';
+        } catch (ignored) { /* ignore */ }
+        if (legacyOverlay) {
+          ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+            name: 'shell.overlay',
+            id: 'codex-review-pr-overlay',
+            order: 40,
+          }, PrOverlay));
+        } else {
+          const PrDock = createPrDock(ctx, DockPanel);
+          ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+            name: 'shell.overlay',
+            id: 'codex-review-pr-dock',
+            order: 41,
+          }, PrDock));
+        }
+        ctx.slots.inject('forge.change-request.card.actions', () => ctx.slots.register({
+          name: 'forge.change-request.card.actions',
+          id: 'codex-review-pr-card-action',
+          order: 10,
+          label: '用 Codex 审查',
+        }, PrCardAction));
+        // Register the tab type at apply top-level, NOT inside an effect.
+        // SidebarRightTabRegistry.register() calls this.ctx.effect() on the
+        // registry's host fiber; doing that while another plugin's effect is the
+        // active scope silently stalls registration (see sidebar index.ts:110-117).
+        registerPrReviewTab(ctx, PrPanel);
+      },
+    };
+  },
+});

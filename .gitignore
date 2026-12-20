@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Local backups and test output
+*.bak
+*.bak-*
+.tmp/
+.tmp-test-output.txt
+test-output.txt
+*.tgz
+
+# Local GUI/prototype screenshots are not part of the source release.
+# Curated documentation images may be added explicitly later.
+docs/*.png
+docs/assets/*.png
+
+# OS/editor noise
+.DS_Store
+Thumbs.db

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Code Review",
+    "description": "Adds an embedded review panel to the PR detail sidebar on the Code Review page. Supports Codex CLI or DSH models, automatic fixes for blocking findings, pause/resume/stop, review logs, and failing-check repair. Reviews are read-only by default; automatic fixing and pushing must be enabled explicitly. PR contents and relevant code are sent to the selected model service; GitHub Actions failure logs are read through the local gh CLI and the plugin stores no platform credentials. Disable with enabled: false or uninstall the plugin."
+  }
+}

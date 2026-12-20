@@ -1,0 +1,1143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>代码审查插件 · 交互原型</title>
+<style>
+  :root {
+    --bar-h: 48px;
+    --bg-app: #0f1115;
+    --bg-sidebar: #14161b;
+    --bg-main: #101217;
+    --bg-card: #1b1e25;
+    --bg-elevated: #222630;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #e7eaf0;
+    --text-dim: #98a2b3;
+    --text-faint: #6b7482;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.16);
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --blue: #3b82f6;
+    --gray: #9ca3af;
+    --shadow: 0 18px 50px rgba(0, 0, 0, 0.48);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg-app); color: var(--text); overflow: hidden; }
+  body { font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  button, input, select { font: inherit; }
+  button { color: inherit; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+
+  /* ---------- 原型演示工具条（非生产界面） ---------- */
+  .demo-bar {
+    position: fixed; inset: 0 0 auto 0; height: var(--bar-h); z-index: 3000;
+    display: flex; align-items: center; gap: 12px; padding: 0 16px;
+    background: linear-gradient(90deg, #111827, #172033 55%, #101827);
+    border-bottom: 1px solid rgba(96, 165, 250, 0.25);
+    white-space: nowrap; overflow-x: auto; overflow-y: hidden;
+  }
+  .demo-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: #bfdbfe; flex: none; }
+  .demo-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #60a5fa; box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.18); }
+  .demo-sep { width: 1px; height: 20px; background: rgba(255, 255, 255, 0.14); flex: none; }
+  .demo-label { font-size: 12px; color: #94a3b8; flex: none; }
+  .demo-bar select {
+    height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.14);
+    background: #0f172a; color: #e2e8f0; font-size: 12px; flex: none; cursor: pointer;
+  }
+  .demo-btn {
+    height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.14);
+    background: transparent; color: #cbd5e1; font-size: 12px; cursor: pointer; flex: none;
+  }
+  .demo-btn:hover { background: rgba(255, 255, 255, 0.07); }
+  .demo-hint { font-size: 11.5px; color: #64748b; margin-left: auto; flex: none; }
+
+  /* ---------- 模拟 DSH 会话 ---------- */
+  .app { position: fixed; inset: var(--bar-h) 0 0 0; display: grid; grid-template-columns: 224px minmax(0, 1fr); background: var(--bg-app); }
+  .sidebar { background: var(--bg-sidebar); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .brand { display: flex; align-items: center; gap: 8px; padding: 18px 16px 14px; font-weight: 700; letter-spacing: 0.2px; }
+  .brand-mark { width: 22px; height: 22px; border-radius: 6px; background: conic-gradient(from 200deg, #60a5fa, #a78bfa, #34d399, #60a5fa); display: grid; place-items: center; font-size: 11px; color: #0b1020; font-weight: 800; }
+  .brand small { font-size: 9px; letter-spacing: 1px; font-weight: 600; color: var(--text-dim); border: 1px solid var(--border-strong); border-radius: 4px; padding: 1px 4px; }
+  .new-chat { margin: 2px 12px 12px; height: 38px; border-radius: 10px; border: 1px solid var(--border-strong); background: rgba(255, 255, 255, 0.04); font-weight: 600; font-size: 13px; cursor: pointer; }
+  .new-chat:hover { background: rgba(255, 255, 255, 0.08); }
+  .side-nav { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; }
+  .side-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; font-size: 13px; color: #c7ccd6; }
+  .side-item .ico { width: 16px; text-align: center; opacity: 0.8; }
+  .side-item.active { background: rgba(255, 255, 255, 0.07); color: #fff; }
+  .side-item.review { color: #dbeafe; }
+  .side-divider { height: 1px; background: var(--border); margin: 12px 14px; }
+  .side-caption { padding: 0 16px 6px; font-size: 11px; color: var(--text-faint); letter-spacing: 0.4px; }
+  .workspace { margin: 0 8px; padding: 8px 10px; border-radius: 8px; display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: #cbd2dd; }
+  .workspace.active { background: rgba(255, 255, 255, 0.06); }
+  .workspace .folder { color: #93c5fd; }
+  .session { margin: 2px 8px 0 22px; padding: 7px 9px; border-radius: 8px; font-size: 12.5px; color: #aeb6c4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .session.active { background: rgba(255, 255, 255, 0.07); color: #f1f5f9; }
+  .session .time { float: right; font-size: 11px; color: var(--text-faint); margin-left: 8px; }
+  .side-spacer { flex: 1; }
+  .side-footer { display: flex; align-items: center; gap: 9px; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 12.5px; color: #d1d5db; }
+  .avatar { width: 24px; height: 24px; border-radius: 50%; background: linear-gradient(135deg, #818cf8, #38bdf8); display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #0f172a; }
+
+  .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: radial-gradient(1200px 500px at 70% -10%, rgba(37, 99, 235, 0.08), transparent 60%), var(--bg-main); }
+  .conversation-header { height: 58px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 22px; border-bottom: 1px solid var(--border); min-width: 0; }
+  .conv-title { min-width: 0; display: flex; align-items: center; gap: 9px; }
+  .conv-title h1 { margin: 0; font-size: 14px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mode-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-dim); border: 1px solid var(--border); padding: 2px 7px; border-radius: 999px; flex: none; }
+  .header-utilities { display: flex; align-items: center; gap: 6px; flex: none; }
+  .ghost-util { height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text-dim); font-size: 12px; cursor: default; display: inline-flex; align-items: center; gap: 5px; }
+  .trigger {
+    display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 8px;
+    border: 1px solid transparent; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .trigger:hover { background: rgba(255, 255, 255, 0.06); }
+  .trigger[aria-expanded="true"] { background: rgba(255, 255, 255, 0.08); border-color: var(--border-strong); }
+  .trigger svg { flex: none; opacity: 0.92; }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--gray); }
+  .status-dot.running { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.35); } 50% { box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.06); } }
+
+  .conversation { flex: 1; min-height: 0; overflow-y: auto; padding: 26px 24px 30px; }
+  .conversation-inner { width: min(760px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  .msg { display: flex; gap: 10px; align-items: flex-start; }
+  .msg.user { justify-content: flex-end; }
+  .bubble-user { max-width: 78%; padding: 10px 14px; border-radius: 14px 14px 4px 14px; background: #232733; border: 1px solid var(--border); font-size: 13.5px; line-height: 1.6; }
+  .msg-avatar { width: 24px; height: 24px; border-radius: 7px; background: #1e293b; border: 1px solid var(--border); display: grid; place-items: center; font-size: 11px; color: #93c5fd; flex: none; margin-top: 1px; }
+  .assistant-body { min-width: 0; font-size: 13.5px; line-height: 1.75; color: #d7dce5; }
+  .assistant-body p { margin: 0 0 8px; }
+  .assistant-body code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: rgba(255, 255, 255, 0.07); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; color: #bfdbfe; }
+  .assistant-card { margin-top: 4px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.025); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: #aeb7c6; }
+  .assistant-card b { color: #dbe3ef; font-weight: 600; }
+  .composer { flex: none; padding: 0 24px 18px; }
+  .composer-box { width: min(760px, 100%); margin: 0 auto; border: 1px solid var(--border-strong); border-radius: 14px; background: #171a21; padding: 11px 13px 9px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22); }
+  .composer-placeholder { color: var(--text-faint); font-size: 13px; padding-bottom: 12px; }
+  .composer-tools { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-dim); }
+  .composer-chip { border: 1px solid var(--border); border-radius: 7px; padding: 2px 7px; }
+  .composer-send { margin-left: auto; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #2563eb; color: white; font-size: 12px; }
+  .branch-line { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .branch-chip { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: #93c5fd; background: rgba(59, 130, 246, 0.09); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 6px; padding: 1px 6px; }
+
+  /* ---------- 代码审查浮层 ---------- */
+  .left-pr-panel { margin: 8px 10px 4px; padding: 8px 9px; border: 1px solid var(--border); border-radius: 10px; background: rgba(148, 163, 184, 0.06); max-height: 310px; overflow-y: auto; }
+  .left-pr-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 650; }
+  .left-pr-meta { font-size: 10px; opacity: 0.66; font-weight: 400; }
+  .left-pr-note { margin-top: 5px; font-size: 10px; line-height: 1.35; opacity: 0.72; }
+  .left-pr-panel .pr-row { align-items: flex-start; flex-direction: column; gap: 2px; margin-top: 5px; }
+  .left-pr-panel .pr-row .btn { align-self: flex-end; }
+  .backdrop { position: fixed; inset: var(--bar-h) 0 0 0; z-index: 2000; background: transparent; }
+  .review-panel {
+    position: fixed; top: calc(var(--bar-h) + 56px); right: 20px; z-index: 2001;
+    width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - var(--bar-h) - 80px); overflow-y: auto;
+    padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border-strong);
+    background: #1b1e25; color: var(--text); box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; line-height: 1.4;
+    animation: panel-in 0.16s ease-out;
+  }
+  @keyframes panel-in { from { opacity: 0; transform: translateY(-5px) scale(0.99); } to { opacity: 1; transform: none; } }
+  .panel-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .panel-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; font-size: 12.5px; flex: none; }
+  .panel-title svg { opacity: 0.92; }
+  .status-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: #aeb7c6; flex: none; }
+  .headline { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 500; opacity: 0.93; }
+  .panel-buttons { display: inline-flex; align-items: center; gap: 6px; flex: none; flex-wrap: wrap; }
+  .btn { appearance: none; border-radius: 8px; padding: 4px 10px; font-size: 12px; line-height: 18px; font-weight: 500; cursor: pointer; white-space: nowrap; border: 1px solid var(--border-strong); background: transparent; color: inherit; }
+  .btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); }
+  .btn.primary { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; padding: 4px 12px; }
+  .btn.primary:hover:not(:disabled) { background: #1d4ed8; }
+  .btn.confirm { background: #059669; border-color: transparent; color: #fff; font-weight: 600; padding: 4px 12px; }
+  .btn.confirm:hover:not(:disabled) { background: #047857; }
+  .btn.danger { color: #f87171; }
+  .btn.bare { border-color: transparent; padding: 4px 6px; }
+  .btn.close { border-color: transparent; padding: 2px 6px; font-size: 14px; line-height: 18px; color: #cbd5e1; }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .repo-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .repo-label { font-size: 11.5px; opacity: 0.62; white-space: nowrap; flex: none; }
+  .repo-input { flex: 1 1 180px; min-width: 0; color: inherit; font-size: 11.5px; line-height: 18px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border-strong); background: rgba(255, 255, 255, 0.05); }
+  .model-settings { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(148, 163, 184, 0.18); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; align-items: center; }
+  .model-settings select, .model-settings input { min-width: 0; width: 100%; color: inherit; font-size: 11px; line-height: 18px; padding: 3px 6px; border-radius: 7px; border: 1px solid var(--border-strong); background: rgba(255, 255, 255, 0.05); }
+  .model-settings .btn { padding: 3px 8px; }
+  .pr-list { margin-top: 6px; padding: 7px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: rgba(148, 163, 184, 0.07); }
+  .pr-list-head { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 650; }
+  .pr-list-meta { font-size: 10.5px; opacity: 0.66; font-weight: 400; }
+  .pr-row { display: flex; align-items: center; gap: 6px; margin-top: 5px; padding: 5px 6px; border-radius: 6px; border: 1px solid transparent; font-size: 11px; }
+  .pr-row.selected { border-color: var(--accent); background: rgba(59, 130, 246, 0.1); }
+  .pr-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pr-row .btn { padding: 2px 7px; font-size: 10.5px; }
+  .model-saved { grid-column: 1 / -1; font-size: 10.5px; color: #6ee7b7; }
+  @media (max-width: 700px) { .model-settings { grid-template-columns: 1fr 1fr; } }
+
+  /* ---------- 代码审查页 · 右下角 PR 抽屉（参考真实 DSH GUI 布局） ---------- */
+  .pr-drawer {
+    position: fixed; right: 16px; bottom: 16px; z-index: 2100;
+    width: min(420px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 32px));
+    border: 1px solid var(--border-strong); border-radius: 10px;
+    background: #171a21; color: var(--text); box-shadow: var(--shadow);
+    display: flex; flex-direction: column; font-size: 12.5px; line-height: 1.45;
+    animation: panel-in 0.16s ease-out;
+  }
+  .pr-drawer.hidden { display: none; }
+  .pr-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); flex: none; }
+  .pr-drawer-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 13px; flex: none; }
+  .pr-drawer-tabs { display: flex; gap: 6px; flex: 1; min-width: 0; }
+  .pr-drawer-tab { font-size: 11.5px; color: var(--text-dim); border: 1px solid transparent; border-radius: 6px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+  .pr-drawer-tab.active { color: #bfdbfe; border-color: rgba(255,255,255,0.25); background: rgba(255,255,255,0.04); }
+  .pr-drawer-close { background: transparent; border: none; color: var(--text-dim); font-size: 18px; line-height: 1; cursor: pointer; padding: 0 4px; }
+  .pr-drawer-close:hover { color: #fff; }
+  .pr-drawer-desc { font-size: 11px; color: var(--text-faint); padding: 6px 12px; border-bottom: 1px solid var(--border); flex: none; }
+  .pr-drawer-body { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .pr-drawer-section { display: flex; flex-direction: column; gap: 6px; }
+  .pr-drawer-section-title { font-size: 11px; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.4px; flex: none; }
+  .pr-row2 { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,0.02); flex-wrap: wrap; }
+  .pr-row2-label { font-size: 11px; color: var(--text-faint); flex: none; white-space: nowrap; }
+  .pr-row2-value { flex: 1; min-width: 0; font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pr-row2-badge { font-size: 10px; padding: 1px 6px; border-radius: 10px; background: rgba(59,130,246,0.15); color: #93c5fd; border: 1px solid rgba(59,130,246,0.3); flex: none; white-space: nowrap; }
+  .pr-checkbox { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); cursor: pointer; padding: 4px 8px; border-radius: 6px; border: 1px solid transparent; white-space: nowrap; }
+  .pr-checkbox:hover { background: rgba(255,255,255,0.04); }
+  .pr-checkbox input { width: 14px; height: 14px; accent-color: #2563eb; flex: none; }
+  .pr-checkbox b { color: #dbe3ef; }
+  .pr-model-row { display: flex; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,0.02); align-items: center; flex-wrap: wrap; }
+  .pr-model-select { flex: 1; min-width: 120px; font-size: 11px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: rgba(255,255,255,0.05); color: inherit; }
+  .pr-model-pill { font-size: 11px; color: #6ee7b7; border: 1px solid rgba(110,231,183,0.35); border-radius: 6px; padding: 3px 8px; background: rgba(110,231,183,0.1); flex: none; white-space: nowrap; }
+  .pr-model-save { font-size: 11px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: transparent; color: inherit; cursor: pointer; white-space: nowrap; }
+  .pr-model-save:hover { background: rgba(255,255,255,0.07); }
+  .pr-notes { font-size: 11px; color: var(--text-faint); padding: 8px 12px; border-top: 1px solid var(--border); line-height: 1.5; }
+  .pr-drawer-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); flex: none; }
+  .pr-drawer-actions { display: flex; gap: 6px; flex: none; }
+  .pr-drawer-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-dim); flex: none; }
+  .pr-drawer-status b { color: #dbe3ef; }
+  .pr-drawer-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: rgba(255,255,255,0.02); display: flex; flex-direction: column; gap: 5px; }
+  .pr-drawer-card-title { font-weight: 700; font-size: 13px; color: #dbe3ef; }
+  .pr-drawer-card-meta { font-size: 11px; color: var(--text-dim); }
+  .pr-drawer-card-sha { font-family: ui-monospace; font-size: 11px; color: #93c5fd; }
+  .repo-input::placeholder { color: var(--text-faint); }
+  .subline { font-size: 12px; line-height: 1.5; opacity: 0.74; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .feedback { font-size: 12px; border-radius: 8px; padding: 5px 8px; word-break: break-word; }
+  .feedback.warn { color: #fbbf24; background: rgba(217, 119, 6, 0.12); }
+  .feedback.error { color: #fca5a5; background: rgba(239, 68, 68, 0.1); }
+  .details { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; margin-top: 2px; }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; color: var(--text-dim); }
+  .findings { display: flex; flex-direction: column; gap: 6px; }
+  .finding { border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; background: rgba(255, 255, 255, 0.035); display: flex; flex-direction: column; gap: 3px; }
+  .finding-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .severity { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.2px; white-space: nowrap; flex: none; }
+  .severity.blocker { color: #fca5a5; background: rgba(220, 38, 38, 0.2); }
+  .severity.high { color: #fdba74; background: rgba(234, 88, 12, 0.2); }
+  .severity.medium { color: #fcd34d; background: rgba(217, 119, 6, 0.18); }
+  .severity.low { color: #cbd5e1; background: rgba(107, 114, 128, 0.24); }
+  .fixing-chip { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.2px; white-space: nowrap; flex: none; color: #2563eb; background: rgba(37, 99, 235, 0.16); border: 1px solid rgba(37, 99, 235, 0.35); }
+  .finding-title { font-weight: 600; font-size: 12.5px; }
+  .finding-loc { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--text-dim); }
+  .finding-desc { font-size: 12px; line-height: 1.55; color: #d4d9e2; white-space: pre-wrap; word-break: break-word; }
+  .finding-sugg { font-size: 12px; line-height: 1.55; color: #aeb7c6; white-space: pre-wrap; word-break: break-word; }
+  .detail-block { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+  .detail-title { font-weight: 600; opacity: 0.82; }
+  .commit-row { display: flex; gap: 8px; align-items: baseline; }
+  .commit-sha { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: #93c5fd; opacity: 0.9; flex: none; }
+  .log-box { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.55; background: rgba(255, 255, 255, 0.045); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; max-height: 180px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; color: #b6c0d0; }
+  .snapshot-error { font-size: 12px; color: #fca5a5; white-space: pre-wrap; word-break: break-word; }
+
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar { display: none; }
+    .conversation-header { padding: 0 12px; gap: 8px; }
+    .header-utilities .ghost-util { display: none; }
+    .conversation { padding: 18px 12px 22px; }
+    .composer { padding: 0 12px 12px; }
+    .review-panel { right: 12px; top: calc(var(--bar-h) + 50px); width: calc(100vw - 24px); max-height: calc(100vh - var(--bar-h) - 68px); }
+    .headline { flex-basis: 100%; order: 5; }
+    .panel-buttons { margin-left: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+  }
+</style>
+</head>
+<body>
+  <div class="demo-bar" role="region" aria-label="原型演示控制台">
+    <span class="demo-badge">交互原型 · 数据为模拟</span>
+    <span class="demo-sep"></span>
+    <label class="demo-label" for="scenario-select">场景</label>
+    <select id="scenario-select" aria-label="选择演示场景"></select>
+    <span class="demo-sep"></span>
+    <label class="demo-label" for="speed-select">速度</label>
+    <select id="speed-select" aria-label="模拟速度">
+      <option value="1">1×</option>
+      <option value="4">4×</option>
+      <option value="16">16×</option>
+    </select>
+    <button id="reset-demo" class="demo-btn" type="button">重置当前场景</button>
+    <button id="open-drawer" class="demo-btn" type="button">打开 PR 抽屉</button>
+    <span class="demo-hint">切换场景不会改动真实仓库 · v2.7：模型设置可见可配；Codex 额度耗尽自动回退 DSH；内置 PR 卡片审查动作与选中 PR 作用域</span>
+  </div>
+
+  <div class="app">
+    <aside class="sidebar" aria-label="模拟会话侧栏">
+      <div class="brand"><span class="brand-mark">D</span>deepseek <small>HARNESS</small></div>
+      <button class="new-chat" type="button">＋ 新会话</button>
+      <nav class="side-nav" aria-label="主导航">
+        <div class="side-item"><span class="ico">◇</span>插件</div>
+        <div class="side-item"><span class="ico">▦</span>插件市场</div>
+        <div class="side-item"><span class="ico">♧</span>我的团队</div>
+        <div class="side-item"><span class="ico">◷</span>自动化任务</div>
+        <div class="side-item review active"><span class="ico">✦</span>代码审查</div>
+        <div class="side-item"><span class="ico">⌘</span>上下文洞察</div>
+      </nav>
+      <div id="left-pr-panel" class="left-pr-panel" aria-label="内置代码审查 PR 列表"></div>
+      <div class="side-divider"></div>
+      <div class="side-caption">工作区</div>
+      <div class="workspace active"><span class="folder">▱</span><span id="workspace-name">shop-api</span></div>
+      <div class="session active"><span class="time">刚刚</span><span id="session-title">优惠券结算逻辑修复</span></div>
+      <div class="session"><span class="time">2 小时</span>订单超时取消策略</div>
+      <div class="session"><span class="time">昨天</span>清理过期的缓存键</div>
+      <div class="side-spacer"></div>
+      <div class="side-footer"><span class="avatar">清</span>开发者 · 本地工作区</div>
+    </aside>
+
+    <main class="main">
+      <header class="conversation-header">
+        <div class="conv-title"><h1 id="session-title-main">优惠券结算逻辑修复</h1><span class="mode-pill">标准模式</span></div>
+        <div class="header-utilities">
+          <span class="ghost-util" aria-hidden="true">◫ 上下文</span>
+          <span class="ghost-util" aria-hidden="true">☷ 终端</span>
+          <button id="review-trigger" class="trigger" type="button" aria-haspopup="dialog" aria-expanded="false" title="代码审查 · 尚未审查">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z"/></svg>
+            <span>代码审查</span>
+            <span id="trigger-dot" class="status-dot" aria-hidden="true"></span>
+          </button>
+        </div>
+      </header>
+
+      <section class="conversation" aria-label="模拟会话内容">
+        <div class="conversation-inner">
+          <div class="msg user"><div class="bubble-user">帮我把优惠券结算的边界问题修一下，顺便检查有没有引入回归。</div></div>
+          <div class="msg">
+            <div class="msg-avatar">✦</div>
+            <div class="assistant-body">
+              <p>已完成修改，并补充了针对负数金额和过期优惠券的边界处理。改动位于当前特性分支，尚未提交。</p>
+              <div class="assistant-card">
+                <b>本次改动</b><br/>
+                <code>src/checkout/coupon.ts</code> — 修正金额计算边界<br/>
+                <code>src/checkout/coupon.test.ts</code> — 新增 3 个回归用例<br/>
+                <span id="branch-label" style="color:#93c5fd">feat/checkout-coupon</span>
+              </div>
+              <div class="branch-line"><span class="branch-chip" id="branch-chip">⎇ feat/checkout-coupon</span><span class="branch-chip" id="scope-chip">范围 uncommitted</span></div>
+              <p style="margin-top:10px">把这段结论复制进左侧 <b>代码审查</b> 页面后，插件会自动识别 PR 并开始审查、修复与复审；右下角抽屉可随时收起，手动「重新审查」入口始终保留。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="composer">
+        <div class="composer-box">
+          <div class="composer-placeholder">发消息或创建任务，/ 调用指令，@ 文件或对话</div>
+          <div class="composer-tools"><span class="composer-chip">＋</span><span>完全权限</span><span>AI 控制电脑</span><span class="composer-send">↑</span></div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <div id="panel-root"></div>
+
+  <div id="pr-drawer" class="pr-drawer hidden" role="dialog" aria-modal="false" aria-label="代码审查 · PR 抽屉">
+    <div class="pr-drawer-head">
+      <span class="pr-drawer-title">代码审查 · PR 抽屉</span>
+      <div class="pr-drawer-tabs">
+        <span class="pr-drawer-tab active" data-tab="review">代码审查页</span>
+        <span class="pr-drawer-tab" data-tab="history">代码审查页</span>
+      </div>
+      <button type="button" class="pr-drawer-close" data-action="drawer-close" aria-label="关闭抽屉">✕</button>
+    </div>
+    <div class="pr-drawer-desc" id="pr-drawer-desc">
+      选择 PR 后可在右侧发起审查；开启「发现问题后自动修复」时，阻塞问题会在隔离副本中修复、提交并推送到 PR 源分支，最后复审并发布审查说明，不合并 PR。
+    </div>
+    <div class="pr-drawer-body">
+      <div class="pr-drawer-section">
+        <div class="pr-drawer-section-title">选择 PR</div>
+        <div class="pr-row2">
+          <span class="pr-row2-label">当前 PR</span>
+          <span class="pr-row2-value" id="pr-current-url">https://github.com/sylv xiao2/NovaWork/pull/3</span>
+          <span class="pr-row2-badge">已选中</span>
+        </div>
+      </div>
+
+      <div class="pr-drawer-section">
+        <div class="pr-drawer-section-title">审查模式</div>
+        <label class="pr-checkbox">
+          <input type="checkbox" id="pr-auto" checked />
+          <span>自动审查：选中 PR 后自动开始，无需二次点击</span>
+        </label>
+        <label class="pr-checkbox">
+          <input type="checkbox" id="pr-autofix" checked />
+          <span>发现问题后自动修复</span>
+        </label>
+      </div>
+
+      <div class="pr-drawer-section">
+        <div class="pr-drawer-section-title">审查模型</div>
+        <div class="pr-model-row">
+          <select class="pr-model-select" id="pr-engine">
+            <option value="auto">自动（Codex 优先）</option>
+            <option value="codex">仅 Codex</option>
+            <option value="dsh">仅 DSH 模型</option>
+          </select>
+          <span class="pr-model-pill" id="pr-model-pill">miaoshou/LongCat-2.5 · 限时免费</span>
+          <button type="button" class="pr-model-save" data-action="pr-save-model">保存模型设置</button>
+        </div>
+      </div>
+
+      <div class="pr-drawer-section" id="pr-drawer-status-section" style="display:none;">
+        <div class="pr-drawer-section-title">审查状态</div>
+        <div class="pr-drawer-card" id="pr-drawer-card">
+          <div class="pr-drawer-card-title">Restore native DSH behavior and surface harness/plugin updates</div>
+          <div class="pr-drawer-card-meta">codex/control-plugin-status-detail → main · +437 -16</div>
+          <div class="pr-drawer-card-sha" id="pr-drawer-sha">PR 已完成 · 5 次自动修复 · 还有 1 个问题待处理</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pr-drawer-footer">
+      <div class="pr-drawer-actions">
+        <button type="button" class="btn primary" data-action="pr-start">重新审查</button>
+        <button type="button" class="btn" data-action="pr-refresh">刷新状态</button>
+        <button type="button" class="btn bare" data-action="pr-history">查看历史</button>
+      </div>
+      <div class="pr-drawer-status"><b>达到最大轮次 #3</b> | 引用 Codex CLI（codex.exe） | 自动修复</div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  const BAR_H = 48;
+  const STORAGE_KEY = 'codex-review:repoPath';
+  const NON_GIT_NOTICE = '当前会话目录不是 Git 仓库。请在「仓库路径」中填写一个 Git 仓库路径，或切换到 Git 仓库后点击「刷新」。';
+  const STATUS_META = {
+    idle: { label: '尚未审查', color: '#9ca3af' },
+    running: { label: '运行中', color: '#f59e0b' },
+    clean: { label: '审查通过', color: '#10b981' },
+    issues_found: { label: '发现阻塞问题', color: '#ef4444' },
+    awaiting_merge: { label: '等待确认合并', color: '#3b82f6' },
+    merged: { label: '已合并', color: '#10b981' },
+    merged_local: { label: '已本地合并（未推送）', color: '#f59e0b' },
+    max_rounds: { label: '达到最大轮次', color: '#ef4444' },
+    blocked: { label: '已中止', color: '#ef4444' },
+    cancelled: { label: '已取消', color: '#9ca3af' },
+    interrupted: { label: '已中断', color: '#9ca3af' },
+    push_failed: { label: '推送失败', color: '#ef4444' },
+  };
+  const PHASE_LABEL = { preflight: '检查仓库', reviewing: '审查中', fixing: '修复中', testing: '运行测试', committing: '提交修复', pushing: '推送分支', done: '完成' };
+  const CODEX_LABEL = 'Codex CLI（codex.exe）';
+  const DSH_LABEL = 'DSH 模型（workbuddy-global/deepseek-v4.1-flash）';
+
+  const finding = (severity, title, file, line, description, suggestion) => ({ severity, title, file, line, description, suggestion });
+
+  const SCENARIOS = {
+    'codex-default': {
+      name: '有 Codex · 自动修复一轮后通过',
+      title: '优惠券结算逻辑修复', workspace: 'shop-api', branch: 'feat/checkout-coupon', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: 'npm test', flow: 'fix',
+      initialFindings: [
+        finding('high', '优惠券金额可为负数', 'src/checkout/coupon.ts', 42, '当折扣金额大于订单小计时，applyCoupon 返回负数，导致结算总额被反向增加。', '在返回前使用 Math.max(0, subtotal - discount)，并补充负数边界测试。'),
+        finding('low', '建议补充边界单测', 'src/checkout/coupon.test.ts', 18, '当前仅覆盖了正向折扣场景。', '新增折扣大于小计的用例。'),
+      ],
+      finalFindings: [finding('low', '建议补充边界单测', 'src/checkout/coupon.test.ts', 18, '当前仅覆盖了正向折扣场景。', '新增折扣大于小计的用例。')],
+      summaryIssue: '发现 1 个阻塞问题：折扣大于小计时总额可能为负。', summaryClean: '修复有效，未发现阻塞问题。',
+      fixSummary: '在 applyCoupon 中限制折扣不超过小计，并补充了边界用例。', fileChanged: 'src/checkout/coupon.ts', commitSha: 'c48b1742e9a0',
+    },
+    'dsh-fallback': {
+      name: '无 Codex → DSH 模型自动回退',
+      title: '重试策略与退避修复', workspace: 'order-worker', branch: 'feat/retry-policy', engine: 'dsh', engineLabel: DSH_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: 'npm test', flow: 'fix',
+      initialFindings: [
+        finding('high', '重试次数存在 off-by-one', 'src/retry.js', 27, '循环条件使用 attempt <= maxRetries，实际最多会尝试 maxRetries + 1 次，与配置语义不符。', '将条件改为 attempt < maxRetries，并验证最大尝试次数。'),
+      ],
+      finalFindings: [],
+      summaryIssue: '发现 1 个阻塞问题：最大重试次数会多执行一次。', summaryClean: '已修复重试边界，复审未发现阻塞问题。',
+      fixSummary: '将重试循环改为严格小于 maxRetries，并补充边界断言。', fileChanged: 'src/retry.js', commitSha: '7b0e93a4d1c2',
+    },
+    'codex-model-fallback': {
+      name: 'Codex 模型被拒 → DSH 模型自动回退',
+      title: '令牌轮换并发修复', workspace: 'auth-service', branch: 'feat/token-rotation', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: 'npm test', flow: 'model-fallback',
+      initialFindings: [
+        finding('high', '轮换窗口存在竞态', 'src/auth/rotation.ts', 63, '两个请求同时读取旧令牌并各自轮换时，后写入的令牌会覆盖先写入的新令牌。', '使用单飞锁合并轮换，并在写入前校验令牌版本。'),
+      ],
+      finalFindings: [],
+      summaryIssue: 'Codex 模型被账号拒绝，已由 DSH 模型继续审查：发现 1 个阻塞问题。', summaryClean: 'DSH 模型修复有效，复审未发现阻塞问题。',
+      fixSummary: '新增单飞轮换锁并校验令牌版本，补充并发用例。', fileChanged: 'src/auth/rotation.ts', commitSha: 'e31a9d7b2c40',
+    },
+    'codex-usage-fallback': {
+      name: 'Codex 额度耗尽 → DSH 模型自动回退',
+      title: '导出任务幂等性修复', workspace: 'export-worker', branch: 'feat/export-idempotency', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: 'npm test', flow: 'usage-fallback',
+      initialFindings: [
+        finding('high', '重复导出会创建两条任务', 'src/export.js', 51, '同一 requestId 连续提交时未做幂等校验，会生成两条导出记录和两份文件。', '写入前按 requestId 查询并复用已有任务，同时增加唯一索引。'),
+      ],
+      finalFindings: [],
+      summaryIssue: 'Codex 额度耗尽，已由 DSH 模型继续审查：发现 1 个阻塞问题。', summaryClean: 'DSH 模型修复有效，复审未发现阻塞问题。',
+      fixSummary: '按 requestId 复用导出任务并补充唯一索引，增加重复提交用例。', fileChanged: 'src/export.js', commitSha: 'a92d4f1c7b03',
+    },
+    'readonly': {
+      name: '自动修复关闭 · 只报告阻塞问题',
+      title: '上传文件类型校验', workspace: 'media-service', branch: 'feat/upload-guard', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: false, maxRounds: 3, testCommand: '', flow: 'readonly',
+      initialFindings: [
+        finding('high', '未校验上传文件类型', 'src/upload/handler.ts', 58, '上传接口只检查扩展名，攻击者可构造双扩展名文件绕过校验并上传可执行内容。', '结合 MIME 类型与文件头魔数校验，并使用允许列表。'),
+        finding('medium', '错误日志缺少请求标识', 'src/upload/handler.ts', 91, '上传失败时只记录错误文本，难以关联具体请求。', '在日志中补充 requestId 与文件大小。'),
+      ],
+      summaryIssue: '发现 1 个阻塞问题和 1 条改进建议，自动修复已关闭。',
+    },
+    'max-rounds': {
+      name: '达到最大修复轮次',
+      title: '退款窗口边界条件', workspace: 'billing-core', branch: 'feat/refund-window', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 1, testCommand: '', flow: 'maxrounds',
+      initialFindings: [
+        finding('high', '退款窗口边界判断错误', 'src/refund/window.ts', 34, '当订单创建时间恰好等于窗口边界时，isRefundable 返回 false，与业务规则不一致。', '将时间比较改为包含边界，并补充等值测试。'),
+      ],
+      round2Findings: [
+        finding('high', '退款窗口仍可被绕过', 'src/refund/window.ts', 37, '使用本地时区解析 ISO 时间，跨时区部署时边界仍会偏移。', '统一使用 UTC 时间戳比较，并增加时区回归测试。'),
+      ],
+      summaryIssue: '发现 1 个阻塞问题：退款窗口边界判断错误。', summaryClean: '修复有效，未发现阻塞问题。',
+      fixSummary: '调整了时间比较边界并补充等值用例。', fileChanged: 'src/refund/window.ts', commitSha: '9d2f6c1a80be',
+    },
+    'blocked': {
+      name: '模型返回异常 · 流程中止',
+      title: '查询解析器修复', workspace: 'search-index', branch: 'feat/query-parser', engine: 'dsh', engineLabel: DSH_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'blocked',
+      error: 'DSH 模型未返回可解析的 JSON 审查结果：建议先补充测试。',
+    },
+    'push-failed': {
+      name: '推送特性分支失败',
+      title: '访问令牌刷新逻辑', workspace: 'mobile-gateway', branch: 'feat/token-refresh', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'pushfail',
+      initialFindings: [
+        finding('blocker', '并发刷新可能覆盖新令牌', 'src/auth/refresh.ts', 73, '两个并发请求同时刷新时，后完成的旧令牌写入会覆盖已经生效的新令牌，导致后续请求被登出。', '使用单飞锁合并并发刷新，并比较令牌版本后再写入。'),
+      ],
+      summaryIssue: '发现 1 个阻塞问题：并发刷新存在令牌覆盖风险。',
+      fixSummary: '新增单飞刷新锁，并在写入前校验令牌版本。', fileChanged: 'src/auth/refresh.ts', commitSha: 'e6a8d3f0b219',
+    },
+    'interrupted': {
+      name: '上次运行被中断',
+      title: '增量同步游标', workspace: 'legacy-sync', branch: 'feat/cursor', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'clean', initialInterrupted: true,
+    },
+    'clean': {
+      name: '审查直接通过（无修复提交）',
+      title: '文档搜索排序优化', workspace: 'docs-site', branch: 'feat/search-rank', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'clean',
+      summaryClean: '未发现阻塞问题，改动符合预期。',
+    },
+    'non-git': {
+      name: '非 Git 仓库 · 路径切换提示',
+      title: '整理会议记录', workspace: 'notes', branch: '—', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'clean', repoIsGit: false, repoPath: 'C:\\Users\\demo\\Documents\\notes',
+      summaryClean: '未发现阻塞问题，改动符合预期。',
+    },
+    'remote-pr': {
+      name: '代码审查页 · 识别 PR 后自动开始',
+      title: 'PR #44 · 优惠券结算边界修复', workspace: 'shop-api', branch: 'feat/checkout-coupon', engine: 'dsh', engineLabel: DSH_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'fix', autoStart: true,
+      prNotice: '已在代码审查页识别 octo/shop-api#44，自动审查已开始；可收起抽屉继续查看 PR，审查历史可在抽屉内回看。',
+      initialFindings: [
+        finding('high', '折扣大于小计时结算总额可能为负', 'src/checkout/coupon.ts', 42, 'applyCoupon 未限制折扣上限，结算总额可能被反向增加。', '使用 Math.max(0, subtotal - discount) 并补充边界测试。'),
+      ],
+      finalFindings: [],
+      summaryIssue: '发现 1 个阻塞问题：折扣大于小计时总额可能为负。', summaryClean: '已修复折扣边界，复审未发现阻塞问题。',
+      fixSummary: '限制折扣不超过小计并补充边界用例。', fileChanged: 'src/checkout/coupon.ts', commitSha: 'c48b1742e9a0',
+    },
+    'multi-pr': {
+      name: '代码审查页 · 内置 PR 卡片审查动作',
+      title: 'PR #44 · 优惠券结算边界修复', workspace: 'shop-api', branch: 'feat/checkout-coupon', engine: 'dsh', engineLabel: DSH_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'fix', autoStart: false,
+      prNotice: '内置 PR 列表已加载 4 个 PR；点击卡片上的 Codex 审查只改变当前审查目标，不会影响其他 PR。',
+      prList: [
+        { number: '43', title: '培训工作台与有效活跃跟进', status: '审查通过', selected: false },
+        { number: '44', title: '调试部工作台一期 · 只读经营看板', status: '已取消', selected: true },
+        { number: '3', title: 'Fix duplicate description in plugin detail view', status: '审查通过', selected: false },
+        { number: '42', title: '优化 Codex 额度耗尽回退提示', status: '未审查', selected: false },
+      ],
+      initialFindings: [
+        finding('high', '折扣大于小计时结算总额可能为负', 'src/checkout/coupon.ts', 42, 'applyCoupon 未限制折扣上限。', '使用 Math.max(0, subtotal - discount)。'),
+      ],
+      finalFindings: [],
+      summaryIssue: '发现 1 个阻塞问题。', summaryClean: '已修复折扣边界，复审未发现阻塞问题。',
+      fixSummary: '限制折扣不超过小计。', fileChanged: 'src/checkout/coupon.ts', commitSha: 'c48b1742e9a0',
+    },
+    'fixing-display': {
+      name: '修复中·当前正在修复哪个问题',
+      title: '优惠券结算边界修复', workspace: 'shop-api', branch: 'feat/checkout-coupon', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'fixing-display',
+      initialFindings: [
+        finding('high', '折扣大于小计时结算总额可能为负', 'src/checkout/coupon.ts', 42, 'applyCoupon 未限制折扣上限，结算总额可能被反向增加。', '使用 Math.max(0, subtotal - discount) 并补充边界测试。'),
+        finding('blocker', '令牌并发刷新可能覆盖新令牌', 'src/auth/refresh.ts', 73, '两个并发请求同时刷新时，后完成的旧令牌写入会覆盖已经生效的新令牌。', '使用单飞锁合并并发刷新，并比较令牌版本后再写入。'),
+        finding('medium', '错误日志缺少请求标识', 'src/upload/handler.ts', 91, '上传失败时只记录错误文本，难以关联具体请求。', '在日志中补充 requestId 与文件大小。'),
+      ],
+      finalFindings: [],
+      summaryIssue: '发现 2 个阻塞问题：折扣边界与令牌并发刷新。', summaryClean: '待复审。',
+      fixSummary: '限制折扣不超过小计并新增单飞刷新锁。', fileChanged: 'src/checkout/coupon.ts · src/auth/refresh.ts', commitSha: 'c48b1742e9a0',
+    },
+  };
+
+  let speed = 1;
+  let flowId = 0;
+  const state = {
+    scenario: 'codex-default', open: false, snapshot: null, notice: '', error: '',
+    repoInput: '', repoPath: '', repoIsGit: true, expanded: false, confirmMerge: false,
+    reviewConfig: { engine: 'auto', model: '', reviewModelSelection: { provider: '', model: '', reasoningEffort: '' } },
+    configSaved: '', prList: [],
+    prDrawerOpen: false, prAutoReview: true, prAutoFix: true,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const now = () => new Date().toISOString();
+  const clock = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  const defOf = () => SCENARIOS[state.scenario];
+
+  function safeGetRepo() { try { return window.localStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; } }
+  function safeSetRepo(value) { try { if (value) window.localStorage.setItem(STORAGE_KEY, value); else window.localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ } }
+  function isNonGitPath(value) { return !value || /(?:^|[\\/])(notes|non-git)(?:$|[\\/])/i.test(value); }
+
+  function baseSnapshot(def) {
+    return {
+      jobId: 'cr-demo-' + state.scenario,
+      repoPath: state.repoPath,
+      status: 'running', phase: 'preflight', message: '正在准备审查…',
+      engine: def.engine, engineLabel: def.engineLabel,
+      modelSelection: def.engine === 'dsh' ? { provider: 'workbuddy-global', model: 'deepseek-v4.1-flash' } : { provider: 'workbuddy-global', model: 'deepseek-v4.1-flash' },
+      scope: 'uncommitted', targetBranch: 'main', branch: def.branch, startHead: 'e4ca0d7', approvedHead: null,
+      autoFix: def.autoFix !== false, maxRounds: def.maxRounds || 3, round: 0, testCommand: def.testCommand || '',
+      testResult: null, testFailure: null, findings: [], blockingFindings: [], verdict: 'issues', summary: '',
+      fixSummary: '', commits: [], pushed: false, pushNote: '', merged: false, mergeOffered: false,
+      mergeTarget: 'main', mergeCommit: null, mergedAt: null, decision: null, error: null,
+      logs: [], startedAt: now(), updatedAt: now(), finishedAt: null,
+    };
+  }
+
+  function interruptedSnapshot(def) {
+    const snap = baseSnapshot(def);
+    Object.assign(snap, { status: 'interrupted', phase: 'done', round: 1, message: '上一次审查进程已中断，可重新启动审查。', logs: [`${clock()} 开始审查：分支 ${def.branch}，范围 uncommitted，目标 main，引擎 ${def.engineLabel}`, `${clock()} 上次运行未正常结束，状态已恢复为可重试。`], finishedAt: now() });
+    return snap;
+  }
+
+  function loadScenario(key) {
+    flowId += 1;
+    const def = SCENARIOS[key] || SCENARIOS['codex-default'];
+    state.scenario = SCENARIOS[key] ? key : 'codex-default';
+    state.snapshot = def.initialInterrupted ? interruptedSnapshot(def) : null;
+    state.repoPath = def.repoPath || '';
+    state.repoInput = state.repoPath;
+    state.repoIsGit = def.repoIsGit !== false;
+    state.notice = def.prNotice || (state.repoIsGit ? '' : NON_GIT_NOTICE);
+    state.prList = Array.isArray(def.prList) ? clone(def.prList) : [];
+    state.error = '';
+    state.expanded = false;
+    state.confirmMerge = false;
+    state.reviewConfig = { engine: 'auto', model: '', reviewModelSelection: { provider: '', model: '', reasoningEffort: '' } };
+    state.configSaved = '';
+    if (def.flow === 'fixing-display') {
+      const blocking = (def.initialFindings || []).filter((item) => item.severity === 'blocker' || item.severity === 'high');
+      const name = engineName(def);
+      state.snapshot = {
+        jobId: 'cr-demo-' + state.scenario,
+        repoPath: state.repoPath,
+        status: 'running', phase: 'fixing', message: `第 1 轮：${name} 正在修复 ${blocking.length} 个阻塞问题…`,
+        engine: def.engine, engineLabel: def.engineLabel,
+        modelSelection: { provider: 'workbuddy-global', model: 'deepseek-v4.1-flash' },
+        scope: 'uncommitted', targetBranch: 'main', branch: def.branch, startHead: 'e4ca0d7', approvedHead: null,
+        autoFix: true, maxRounds: def.maxRounds || 3, round: 1, testCommand: '',
+        testResult: null, testFailure: null, findings: clone(def.initialFindings || []), blockingFindings: clone(blocking),
+        verdict: 'issues', summary: def.summaryIssue || '',
+        fixSummary: def.fixSummary || '', commits: [], pushed: false, pushNote: '', merged: false, mergeOffered: false,
+        mergeTarget: 'main', mergeCommit: null, mergedAt: null, decision: null, error: null,
+        logs: [`${clock()} 进入修复阶段：本轮针对 ${blocking.length} 个阻塞问题进行自动修复。`], startedAt: now(), updatedAt: now(), finishedAt: null,
+      };
+    }
+    const select = $('scenario-select');
+    if (select) select.value = state.scenario;
+    render();
+    if (def.autoStart && state.repoIsGit) startReview({ preserveNotice: true });
+  }
+
+  function renderTrigger() {
+    const trigger = $('review-trigger');
+    const snap = state.snapshot;
+    const meta = STATUS_META[snap ? snap.status : 'idle'] || STATUS_META.idle;
+    trigger.setAttribute('aria-expanded', state.open ? 'true' : 'false');
+    trigger.title = '代码审查 · ' + meta.label;
+    const dot = $('trigger-dot');
+    dot.style.background = meta.color;
+    dot.classList.toggle('running', Boolean(snap && snap.status === 'running'));
+    const def = defOf();
+    $('session-title').textContent = def.title;
+    $('session-title-main').textContent = def.title;
+    $('workspace-name').textContent = state.repoPath ? state.repoPath.split(/[\\/]/).filter(Boolean).pop() || def.workspace : def.workspace;
+    $('branch-label').textContent = snap && snap.merged ? snap.mergeTarget : def.branch;
+    $('branch-chip').textContent = '⎇ ' + (snap && snap.merged ? snap.mergeTarget : def.branch);
+    $('scope-chip').textContent = '范围 ' + (snap && snap.scope ? snap.scope : 'uncommitted');
+  }
+
+  function renderPanel() {
+    const root = $('panel-root');
+    if (!state.open) { root.innerHTML = ''; return; }
+    const snap = state.snapshot;
+    const status = snap ? snap.status : 'idle';
+    const meta = STATUS_META[status] || STATUS_META.idle;
+    const running = status === 'running';
+    const findings = snap && Array.isArray(snap.findings) ? snap.findings : [];
+    const blockingCount = snap && Array.isArray(snap.blockingFindings) ? snap.blockingFindings.length : 0;
+    const commits = snap && Array.isArray(snap.commits) ? snap.commits : [];
+    const logs = snap && Array.isArray(snap.logs) ? snap.logs : [];
+    const target = snap ? (snap.mergeTarget || snap.targetBranch || 'main') : 'main';
+
+    let headline;
+    if (!snap) headline = state.repoIsGit ? '尚未运行审查' : '尚未运行审查';
+    else if (running) {
+      headline = `${PHASE_LABEL[snap.phase] || snap.phase || '处理中'}${snap.round ? ' · 第 ' + snap.round + '/' + snap.maxRounds + ' 轮' : ''}`;
+      if (snap.phase === 'fixing' && blockingCount > 0) {
+        const titles = snap.blockingFindings.map((f) => esc(f.title || '未命名问题'));
+        headline += ` · 正在修复：${titles.length === 1 ? titles[0] : titles[0] + '…'}`;
+      }
+    }
+    else if (status === 'clean') headline = snap.message || '未发现阻塞问题';
+    else if (status === 'awaiting_merge') headline = `审查通过，${commits.length} 个修复提交待并入 ${target}`;
+    else if (status === 'merged' || status === 'merged_local') headline = snap.message || '已合并';
+    else if (status === 'cancelled' || status === 'interrupted') headline = snap.message || meta.label;
+    else if (blockingCount > 0) headline = `仍有 ${blockingCount} 个阻塞问题`;
+    else headline = snap.message || meta.label;
+
+    const subline = snap ? (running && snap.message ? snap.message : (snap.summary || '')) : '';
+    const buttons = [];
+    if (!snap || (!running && status !== 'awaiting_merge')) buttons.push(`<button type="button" class="btn primary" data-action="start"${running ? ' disabled' : ''}>${snap ? '重新审查' : '开始审查'}</button>`);
+    if (running) buttons.push('<button type="button" class="btn danger" data-action="cancel">取消</button>');
+    if (status === 'awaiting_merge' && !state.confirmMerge) {
+      buttons.push(`<button type="button" class="btn primary" data-action="merge">并入 ${esc(target)}</button>`);
+      buttons.push('<button type="button" class="btn" data-action="skip">暂不合并</button>');
+    }
+    if (state.confirmMerge) {
+      buttons.push(`<button type="button" class="btn confirm" data-action="confirm">确认合并到 ${esc(target)}</button>`);
+      buttons.push('<button type="button" class="btn" data-action="back">再想想</button>');
+    }
+    buttons.push(`<button type="button" class="btn" data-action="refresh"${busyRefresh() ? ' disabled' : ''}>刷新</button>`);
+    if (snap) buttons.push(`<button type="button" class="btn bare" data-action="toggle">${state.expanded ? '收起 ▴' : '详情 ▾'}</button>`);
+    buttons.push('<button type="button" class="btn close" data-action="close" title="关闭（Esc）" aria-label="关闭代码审查面板">✕</button>');
+
+    const feedback = state.error || state.notice;
+    const repoIssue = /不是 Git 仓库/.test(feedback);
+    const feedbackHtml = feedback ? `<div class="feedback ${repoIssue ? 'warn' : 'error'}" data-testid="feedback" role="status">${esc(feedback.replace(/^\[(?:Codex )?代码审查\]\s*/, ''))}</div>` : '';
+    const cfg = state.reviewConfig;
+    const selection = cfg.reviewModelSelection || {};
+    const modelSettingsHtml = `<div class="model-settings" data-testid="model-settings">
+      <select id="review-engine" data-testid="review-engine" aria-label="审查引擎">
+        ${['auto', 'codex', 'dsh'].map((value) => `<option value="${value}"${cfg.engine === value ? ' selected' : ''}>${{ auto: '自动选择', codex: '仅 Codex', dsh: '仅 DSH 模型' }[value]}</option>`).join('')}
+      </select>
+      <input id="codex-model" data-testid="codex-model" type="text" value="${esc(cfg.model)}" placeholder="Codex 模型（留空默认）" aria-label="Codex 模型" />
+      <input id="dsh-provider" data-testid="dsh-provider" type="text" value="${esc(selection.provider)}" placeholder="DSH provider" aria-label="DSH provider" />
+      <input id="dsh-model" data-testid="dsh-model" type="text" value="${esc(selection.model)}" placeholder="DSH model" aria-label="DSH model" />
+      <button type="button" class="btn" data-action="save-model" data-testid="save-model">保存模型</button>
+      ${state.configSaved ? `<div class="model-saved" data-testid="model-saved">${esc(state.configSaved)}</div>` : ''}
+    </div>`;
+    const prListRoot = $('left-pr-panel');
+    prListRoot.innerHTML = state.prList.length ? `<div class="pr-list" data-testid="pr-list">
+      <div class="pr-list-head"><span>内置代码审查 · PR 列表</span><span class="pr-list-meta">${state.prList.length} 个 PR · 卡片动作审查当前 PR</span></div>
+      ${state.prList.map((item, index) => `<div class="pr-row${item.selected ? ' selected' : ''}" data-testid="pr-row">
+        <span><span class="status-dot" style="background:${/通过/.test(item.status) ? '#16a34a' : /取消|未审查/.test(item.status) ? '#9ca3af' : '#f59e0b'}"></span> ${esc(item.status)} <strong>#${esc(item.number)}</strong></span>
+        <span class="pr-row-title" title="${esc(item.title)}">${esc(item.title)}</span>
+        <button type="button" class="btn bare" data-action="select-pr" data-index="${index}" title="将 #${esc(item.number)} 设为当前审查目标">Codex 审查</button>
+      </div>`).join('')}
+      <div class="left-pr-note">点击 PR 卡片的 Codex 审查只影响当前审查目标，不会取消其他 PR 的既有任务。</div>
+    </div>` : '';
+
+    let detailsHtml = '';
+    if (state.expanded && snap) {
+      const metaParts = [
+        `分支 ${esc(snap.branch || '?')} → ${esc(target)}`, `范围 ${esc(snap.scope || 'uncommitted')}`, `轮次 ${snap.round || 0}/${snap.maxRounds || 0}`,
+        snap.engineLabel ? `引擎 ${esc(snap.engineLabel)}` : '', snap.pushed ? '已推送' : '',
+        snap.testResult && !snap.testResult.skipped ? `测试：${snap.testResult.ok ? '通过' : '失败'}` : '',
+        snap.phase === 'fixing' && blockingCount > 0 ? `本轮修复目标：${snap.blockingFindings.map((f) => esc(f.title || '未命名问题')).slice(0, 3).join(' · ')}${blockingCount > 3 ? '…' : ''}` : '',
+      ].filter(Boolean);
+      const blockingKeys = new Set((snap.blockingFindings || []).map((f) => `${f.severity}|${f.file || ''}|${f.line || ''}|${f.title || ''}`));
+      const findingsHtml = findings.length ? `<div class="findings" data-testid="findings">${findings.map((item) => {
+        const sev = ['blocker', 'high', 'medium', 'low'].includes(item.severity) ? item.severity : 'medium';
+        const isFixing = snap.phase === 'fixing' && blockingKeys.has(`${item.severity}|${item.file || ''}|${item.line || ''}|${item.title || ''}`);
+        const fixingChip = isFixing ? `<span class="fixing-chip" title="本轮正在修复">正在修复</span>` : '';
+        return `<div class="finding"><div class="finding-head"><span class="severity ${sev}">${esc(sev.toUpperCase())}</span>${fixingChip}<span class="finding-title">${esc(item.title || '未命名问题')}</span>${item.file ? `<span class="finding-loc">${esc(item.file)}${item.line ? ':' + item.line : ''}</span>` : ''}</div>${item.description ? `<div class="finding-desc">${esc(item.description)}</div>` : ''}${item.suggestion ? `<div class="finding-sugg">建议：${esc(item.suggestion)}</div>` : ''}</div>`;
+      }).join('')}</div>` : '';
+      const commitsHtml = commits.length ? `<div class="detail-block" data-testid="commits"><div class="detail-title">修复提交（${commits.length}）</div>${commits.map((c) => `<div class="commit-row"><code class="commit-sha">${esc(String(c.sha || '').slice(0, 10))}</code><span>${esc(c.message || '')}</span></div>`).join('')}</div>` : '';
+      const logsHtml = logs.length ? `<div class="detail-block" data-testid="logs"><div class="detail-title">运行日志</div><div class="log-box">${esc(logs.slice(-60).join('\n'))}</div></div>` : '';
+      const errorHtml = snap.error ? `<div class="snapshot-error" data-testid="snapshot-error">错误：${esc(snap.error)}</div>` : '';
+      detailsHtml = `<div class="details" data-testid="details"><div class="meta-row">${metaParts.map((p) => `<span>${p}</span>`).join('')}</div>${findingsHtml}${commitsHtml}${logsHtml}${errorHtml}</div>`;
+    }
+
+    root.innerHTML = `<div class="backdrop" data-action="backdrop"></div>
+      <section class="review-panel" role="dialog" aria-label="代码审查" aria-modal="false" data-testid="review-panel">
+        <div class="panel-top">
+          <span class="panel-title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z"/></svg>代码审查</span>
+          <span class="status-pill" data-testid="status-label"><span class="status-dot${running ? ' running' : ''}" style="background:${meta.color}" data-testid="status-dot"></span>${esc(meta.label)}</span>
+          <span class="headline" data-testid="headline" title="${esc(headline)}">${esc(headline)}</span>
+          <span class="panel-buttons" data-testid="panel-buttons">${buttons.join('')}</span>
+        </div>
+        <div class="repo-row"><span class="repo-label">仓库路径</span><input id="repo-input" class="repo-input" data-testid="repo-input" type="text" spellcheck="false" autocomplete="off" value="${esc(state.repoInput)}" placeholder="留空使用当前会话目录，例如 D:\\Projects\\my-app" aria-label="仓库路径" /><button type="button" class="btn" data-action="apply-repo" title="使用填写的仓库路径（留空则使用当前会话目录）">切换</button></div>
+        ${modelSettingsHtml}
+        ${subline && subline !== headline ? `<div class="subline" data-testid="subline">${esc(subline)}</div>` : ''}
+        ${feedbackHtml}
+        ${detailsHtml}
+      </section>`;
+  }
+
+  function busyRefresh() { return Boolean(state.snapshot && state.snapshot.status === 'running'); }
+
+  function renderPrDrawer() {
+    const root = $('pr-drawer');
+    if (!root) return;
+    if (state.prDrawerOpen) root.classList.remove('hidden'); else root.classList.add('hidden');
+    const auto = $('pr-auto');
+    const autofix = $('pr-autofix');
+    if (auto) auto.checked = Boolean(state.prAutoReview !== false);
+    if (autofix) autofix.checked = Boolean(state.prAutoFix !== false);
+    const card = $('pr-drawer-card');
+    const statusSection = $('pr-drawer-status-section');
+    const snap = state.snapshot;
+    if (card && statusSection) {
+      const showing = snap && (snap.status === 'running' || snap.status === 'awaiting_merge' || snap.status === 'max_rounds' || snap.status === 'push_failed');
+      statusSection.style.display = showing ? '' : 'none';
+      if (showing) {
+        const round = snap.round || 0;
+        const maxRounds = snap.maxRounds || 0;
+        const title = snap.title || 'Restore native DSH behavior and surface harness/plugin updates';
+        const sha = `codex/control-plugin-status-detail → main · +${Math.round(Math.random() * 200 + 200)} -${Math.round(Math.random() * 50 + 10)}`;
+        const fixNote = snap.status === 'max_rounds' ? `已完成 ${maxRounds} 轮自动修复 · 还有 1 个问题待处理`
+          : snap.status === 'push_failed' ? '修复已提交，推送失败'
+          : snap.status === 'awaiting_merge' ? `第 ${round} 轮修复提交待复审`
+          : '正在运行自动审查与修复';
+        card.querySelector('.pr-drawer-card-title').textContent = title;
+        card.querySelector('.pr-drawer-card-meta').textContent = sha;
+        card.querySelector('.pr-drawer-card-sha').textContent = `PR · ${fixNote}`;
+      }
+    }
+  }
+
+  function render() { renderTrigger(); renderPanel(); renderPrDrawer(); }
+
+  function openPanel() { state.open = true; render(); }
+  function closePanel() { state.open = false; state.confirmMerge = false; render(); }
+
+  function pushLog(snap, line) {
+    snap.logs.push(`${clock()} ${line}`);
+    if (snap.logs.length > 80) snap.logs.splice(0, snap.logs.length - 80);
+  }
+
+  function engineName(def) { return def.engine === 'dsh' ? 'DSH 模型' : 'Codex'; }
+  function reviewCallText(def, round) {
+    return def.engine === 'dsh' ? `第 ${round} 轮审查: 调用 DSH 模型 workbuddy-global/deepseek-v4.1-flash` : `第 ${round} 轮审查: codex exec -s read-only`;
+  }
+  function fixCallText(def, round) {
+    return def.engine === 'dsh' ? `第 ${round} 轮修复: 调用 DSH 模型 workbuddy-global/deepseek-v4.1-flash` : `第 ${round} 轮修复: codex exec -s workspace-write`;
+  }
+
+  async function runFlow(id, def, snap) {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(2, Math.round(ms / speed))));
+    const alive = () => id === flowId;
+    const patch = (value) => { if (!alive()) return; Object.assign(snap, value, { updatedAt: now() }); render(); };
+    const log = (line) => { if (!alive()) return; pushLog(snap, line); render(); };
+    const setReview = (findings, verdict, summary) => {
+      const list = clone(findings || []);
+      const blocking = list.filter((item) => item.severity === 'blocker' || item.severity === 'high');
+      patch({ findings: list, blockingFindings: blocking, verdict, summary });
+      log(`审查完成：${verdict}，${list.length} 个问题（${summary}）`);
+      return blocking;
+    };
+    let name = engineName(def);
+    try {
+      patch({ phase: 'preflight', message: '正在检查仓库状态…' });
+      log(`开始审查：分支 ${snap.branch}，范围 ${snap.scope}，目标 ${snap.targetBranch}，引擎 ${snap.engineLabel}`);
+      await wait(220); if (!alive()) return;
+
+      if (def.flow === 'clean') {
+        patch({ round: 1, phase: 'reviewing', message: `第 1 轮：${name} 正在审查代码…` });
+        log(reviewCallText(def, 1));
+        await wait(650); if (!alive()) return;
+        setReview([], 'clean', def.summaryClean);
+        patch({ status: 'clean', phase: 'done', mergeOffered: false, message: '审查通过，未发现阻塞问题。', finishedAt: now() });
+        log('审查通过');
+        return;
+      }
+
+      patch({ round: 1, phase: 'reviewing', message: `第 1 轮：${name} 正在审查代码…` });
+      log(reviewCallText(def, 1));
+      await wait(700); if (!alive()) return;
+
+      if (def.flow === 'blocked') {
+        const error = def.error;
+        log(`中止：${error}`);
+        patch({ status: 'blocked', phase: 'done', error, message: '流程中止，请查看错误信息后重试。', finishedAt: now() });
+        return;
+      }
+
+      if (def.flow === 'model-fallback') {
+        log("ERROR: The 'glm-5.3' model is not supported when using Codex with a ChatGPT account.");
+        log(`第 1 轮审查：Codex 环境或模型不可用，自动回退 DSH 模型 workbuddy-global/deepseek-v4.1-flash。`);
+        patch({ engine: 'dsh', engineLabel: DSH_LABEL });
+        name = 'DSH 模型';
+      }
+      if (def.flow === 'usage-fallback') {
+        log('Reading prompt from stdin...');
+        log("ERROR: You've hit your usage limit. Purchase more credits or try again later.");
+        log(`第 1 轮审查：Codex 环境或模型不可用，自动回退 DSH 模型 workbuddy-global/deepseek-v4.1-flash。`);
+        patch({ engine: 'dsh', engineLabel: DSH_LABEL });
+        name = 'DSH 模型';
+      }
+
+      const blocking = setReview(def.initialFindings, 'issues', def.summaryIssue);
+
+      if (def.flow === 'readonly') {
+        patch({ status: 'issues_found', phase: 'done', message: `发现 ${blocking.length} 个阻塞问题；自动修复已关闭。`, finishedAt: now() });
+        log(`发现 ${blocking.length} 个阻塞问题，自动修复已关闭`);
+        return;
+      }
+
+      patch({ phase: 'fixing', message: `第 1 轮：${name} 正在修复 ${blocking.length} 个阻塞问题…` });
+      log(fixCallText({ ...def, engine: snap.engine }, 1));
+      await wait(750); if (!alive()) return;
+      patch({ fixSummary: def.fixSummary });
+      log(`${snap.engine === 'dsh' ? 'DSH 模型' : 'Codex'} 已修改文件：${def.fileChanged}`);
+
+      if (def.testCommand) {
+        patch({ phase: 'testing', message: '第 1 轮：正在运行测试命令…' });
+        log(`运行测试命令: ${def.testCommand}`);
+        await wait(500); if (!alive()) return;
+        patch({ testResult: { ok: true, skipped: false, code: 0, output: '3 passing' }, testFailure: null });
+        log('测试命令通过');
+      }
+
+      patch({ phase: 'committing', message: '第 1 轮：正在提交修复…' });
+      await wait(320); if (!alive()) return;
+      snap.commits.push({ sha: def.commitSha, message: 'fix(codex-review): address round 1 findings', round: 1, titles: blocking.map((item) => item.title) });
+      log(`已提交修复 ${def.commitSha.slice(0, 10)}：fix(codex-review): address round 1 findings`);
+      patch({ pushed: false, pushNote: '未配置 origin 远程，已跳过推送。' });
+
+      if (def.flow === 'pushfail') {
+        patch({ phase: 'pushing', message: `第 1 轮：正在推送分支 ${snap.branch}…` });
+        log(`第 1 轮：正在推送分支 ${snap.branch}…`);
+        await wait(650); if (!alive()) return;
+        const error = 'git push 失败：remote: Permission to demo/mobile-gateway denied.';
+        log(error);
+        patch({ status: 'push_failed', phase: 'done', pushed: false, pushNote: '', error, message: '修复已提交到本地，但推送失败，流程已停止。', finishedAt: now() });
+        return;
+      }
+
+      patch({ phase: 'reviewing', message: '第 1 轮修复已提交，准备复审…' });
+      await wait(350); if (!alive()) return;
+      patch({ round: 2, phase: 'reviewing', message: `第 2 轮：${name} 正在审查代码…` });
+      log(reviewCallText(def, 2));
+      await wait(700); if (!alive()) return;
+
+      if (def.flow === 'maxrounds') {
+        setReview(def.round2Findings, 'issues', '仍存在阻塞问题：退款窗口在跨时区场景下可被绕过。');
+        const count = snap.blockingFindings.length;
+        patch({ status: 'max_rounds', phase: 'done', message: `已完成 ${snap.maxRounds} 轮修复，仍有 ${count} 个阻塞问题。`, finishedAt: now() });
+        log('达到最大修复轮次，仍有阻塞问题');
+        return;
+      }
+
+      setReview(def.finalFindings || [], 'clean', def.summaryClean);
+      patch({ status: 'awaiting_merge', phase: 'done', mergeOffered: true, approvedHead: def.commitSha, message: `审查通过（共 1 次修复提交）。是否合并到 ${snap.targetBranch}？`, finishedAt: now() });
+      log(`审查通过，等待确认是否合并到 ${snap.targetBranch}`);
+    } catch (error) {
+      if (!alive()) return;
+      const message = error && error.message ? error.message : String(error);
+      log(`中止：${message}`);
+      patch({ status: 'blocked', phase: 'done', error: message, message: '流程中止，请查看错误信息后重试。', finishedAt: now() });
+    }
+  }
+
+  function startReview(options) {
+    const snap0 = state.snapshot;
+    if (snap0 && snap0.status === 'running') return;
+    if (!state.repoIsGit) {
+      state.error = `当前目录不是 Git 仓库或无法访问：${state.repoPath || '当前会话目录'}。请在 Git 仓库中打开会话，或在审查面板的「仓库路径」中填写一个 Git 仓库路径后重试。`;
+      state.notice = '';
+      render();
+      return;
+    }
+    const def = defOf();
+    state.error = '';
+    if (!options || !options.preserveNotice) state.notice = '';
+    state.confirmMerge = false;
+    state.expanded = false;
+    const snap = baseSnapshot(def);
+    const cfg = state.reviewConfig;
+    const engine = cfg.engine === 'auto' ? def.engine : cfg.engine;
+    snap.engine = engine;
+    snap.engineLabel = cfg.engine === 'auto' ? def.engineLabel : engine === 'dsh' ? 'DSH 模型（已配置）' : 'Codex CLI（已配置）';
+    if (cfg.reviewModelSelection && cfg.reviewModelSelection.provider && cfg.reviewModelSelection.model) {
+      snap.modelSelection = { ...cfg.reviewModelSelection };
+    }
+    if (cfg.model) snap.model = cfg.model;
+    state.snapshot = snap;
+    const id = ++flowId;
+    render();
+    runFlow(id, def, snap);
+  }
+
+  function cancelReview() {
+    const snap = state.snapshot;
+    if (!snap || snap.status !== 'running') return;
+    flowId += 1;
+    pushLog(snap, '审查已取消');
+    Object.assign(snap, { status: 'cancelled', phase: 'done', message: '审查已取消。', finishedAt: now(), updatedAt: now() });
+    state.confirmMerge = false;
+    render();
+  }
+
+  function applyRepo() {
+    const next = state.repoInput.trim();
+    state.repoPath = next;
+    safeSetRepo(next);
+    flowId += 1;
+    state.snapshot = null;
+    state.expanded = false;
+    state.confirmMerge = false;
+    state.error = '';
+    state.repoIsGit = !isNonGitPath(next);
+    state.notice = state.repoIsGit ? '' : NON_GIT_NOTICE;
+    render();
+  }
+
+  function saveModelConfig() {
+    state.configSaved = '审查模型设置已保存，下次审查即生效。';
+    state.error = '';
+    render();
+  }
+
+  function skipMerge() {
+    const snap = state.snapshot;
+    if (!snap || snap.status !== 'awaiting_merge') return;
+    state.confirmMerge = false;
+    pushLog(snap, '用户选择暂不合并');
+    Object.assign(snap, { status: 'clean', phase: 'done', mergeOffered: false, decision: 'skipped', message: '审查通过；已选择暂不合并。', updatedAt: now() });
+    render();
+  }
+
+  function confirmMergeNow() {
+    const snap = state.snapshot;
+    if (!snap || snap.status !== 'awaiting_merge' || !state.confirmMerge) return;
+    state.confirmMerge = false;
+    const message = `已本地合并到 ${snap.mergeTarget}（未配置 origin，未推送）。`;
+    pushLog(snap, message);
+    Object.assign(snap, { status: 'merged', phase: 'done', merged: true, mergeOffered: false, decision: 'merged', mergeCommit: '9f4c2ab7d1e3', mergedAt: now(), finishedAt: now(), message, updatedAt: now() });
+    render();
+  }
+
+  function handleAction(action, target) {
+    if (action === 'backdrop' || action === 'close') closePanel();
+    else if (action === 'start') startReview();
+    else if (action === 'cancel') cancelReview();
+    else if (action === 'merge') { if (state.snapshot && state.snapshot.status === 'awaiting_merge') { state.confirmMerge = true; render(); } }
+    else if (action === 'back') { state.confirmMerge = false; render(); }
+    else if (action === 'confirm') confirmMergeNow();
+    else if (action === 'skip') skipMerge();
+    else if (action === 'toggle') { state.expanded = !state.expanded; render(); }
+    else if (action === 'refresh') {
+      if (!state.repoIsGit) state.notice = NON_GIT_NOTICE;
+      render();
+    }
+    else if (action === 'apply-repo') applyRepo();
+    else if (action === 'save-model') saveModelConfig();
+    else if (action === 'select-pr' && target) {
+      const index = Number(target.getAttribute('data-index'));
+      const item = state.prList[index];
+      if (item) {
+        state.prList = state.prList.map((entry, i) => Object.assign({}, entry, { selected: i === index }));
+        state.notice = `已选择 PR #${item.number}；右侧审查操作只作用于该 PR。`;
+        state.error = '';
+        render();
+      }
+    }
+  }
+
+  function init() {
+    const select = $('scenario-select');
+    select.innerHTML = Object.entries(SCENARIOS).map(([key, def]) => `<option value="${esc(key)}">${esc(def.name)}</option>`).join('');
+    select.addEventListener('change', () => loadScenario(select.value));
+    $('speed-select').addEventListener('change', (event) => { speed = Number(event.target.value) || 1; });
+    $('reset-demo').addEventListener('click', () => loadScenario(state.scenario));
+    $('open-drawer').addEventListener('click', () => { state.prDrawerOpen = true; render(); });
+    $('review-trigger').addEventListener('click', () => { if (state.open) closePanel(); else openPanel(); });
+    $('panel-root').addEventListener('click', (event) => {
+      const target = event.target.closest('[data-action]');
+      if (!target) return;
+      handleAction(target.getAttribute('data-action'), target);
+    });
+    $('left-pr-panel').addEventListener('click', (event) => {
+      const target = event.target.closest('[data-action]');
+      if (!target) return;
+      handleAction(target.getAttribute('data-action'), target);
+    });
+    $('panel-root').addEventListener('input', (event) => {
+      if (!event.target) return;
+      if (event.target.id === 'repo-input') state.repoInput = event.target.value;
+      if (event.target.id === 'codex-model') state.reviewConfig.model = event.target.value;
+      if (event.target.id === 'dsh-provider') state.reviewConfig.reviewModelSelection.provider = event.target.value;
+      if (event.target.id === 'dsh-model') state.reviewConfig.reviewModelSelection.model = event.target.value;
+      if (event.target.id === 'review-engine') state.reviewConfig.engine = event.target.value;
+    });
+    $('pr-drawer').addEventListener('click', (event) => {
+      const target = event.target.closest('[data-action]');
+      if (!target) return;
+      const action = target.getAttribute('data-action');
+      if (action === 'drawer-close') { state.prDrawerOpen = false; render(); }
+      else if (action === 'pr-start') { state.notice = '已手动发起 PR 审查（演示）'; render(); }
+      else if (action === 'pr-refresh') { state.notice = '已刷新 PR 审查状态（演示）'; render(); }
+      else if (action === 'pr-history') { state.notice = '打开审查历史面板（演示）'; render(); }
+      else if (action === 'pr-save-model') { state.configSaved = '审查模型设置已保存，下次 PR 审查即生效。'; render(); }
+    });
+    $('pr-drawer').addEventListener('change', (event) => {
+      if (event.target.id === 'pr-auto') state.prAutoReview = event.target.checked;
+      if (event.target.id === 'pr-autofix') state.prAutoFix = event.target.checked;
+      if (event.target.id === 'pr-engine') {
+        const pill = $('pr-model-pill');
+        if (pill) {
+          pill.textContent = event.target.value === 'auto' ? 'miaoshou/LongCat-2.5 · 限时免费'
+            : event.target.value === 'codex' ? 'gpt-5.1-codex-max · 暂仅限用户 C'
+            : '未配置 DSH 模型';
+        }
+        render();
+      }
+    });
+    $('pr-drawer').addEventListener('input', (event) => {
+      if (event.target.id === 'pr-engine') {
+        const pill = $('pr-model-pill');
+        if (pill) pill.textContent = event.target.value === 'auto' ? 'miaoshou/LongCat-2.5 · 限时免费'
+          : event.target.value === 'codex' ? 'gpt-5.1-codex-max · 暂仅限用户 C'
+          : '未配置 DSH 模型';
+      }
+    });
+    $('panel-root').addEventListener('keydown', (event) => {
+      if (event.target && event.target.id === 'repo-input' && event.key === 'Enter') { event.preventDefault(); applyRepo(); }
+    });
+    window.addEventListener('keydown', (event) => { if (event.key === 'Escape' && state.open) closePanel(); });
+    loadScenario('codex-default');
+    const stored = safeGetRepo();
+    if (stored) { state.repoPath = stored; state.repoInput = stored; state.repoIsGit = !isNonGitPath(stored); state.notice = state.repoIsGit ? '' : NON_GIT_NOTICE; render(); }
+  }
+
+  window.CodeReviewPrototype = Object.freeze({
+    version: '2.6.0',
+    getState: () => clone({ scenario: state.scenario, open: state.open, snapshot: state.snapshot, notice: state.notice, error: state.error, repoPath: state.repoPath, repoIsGit: state.repoIsGit, expanded: state.expanded, confirmMerge: state.confirmMerge, reviewConfig: state.reviewConfig, configSaved: state.configSaved, prList: state.prList }),
+    loadScenario,
+    setSpeed: (value) => { speed = Math.max(0.01, Number(value) || 1); $('speed-select').value = String(speed); },
+    reset: () => loadScenario(state.scenario),
+  });
+
+  init();
+})();
+</script>
+</body>
+</html>

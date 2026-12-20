@@ -1,0 +1,373 @@
+# 代码审查插件 PRD
+
+> 产品：DSH 代码审查（`dsh-plugin-codex-review`）  
+> 文档版本：v3.3（发布版 1.0.0） ｜ 状态：已实现基线（代码审查页 PR 自动识别与自动开始 + 手动入口保留 + 自动修复闭环 + 审查历史 + 内置 PR 卡片审查动作 + 完整 URL 去重 + 本地审查 Host API + PR 面板渲染隔离 + 审查模型可见可配 + Codex 额度耗尽自动回退 + 检查失败自动修复 + 暂停/续审/终止 + 面板主题自适应 + **PR 详情原生右栏内嵌双 Tab 面板；自动修复默认关闭、需显式开启；模型工具始终只读；发布包契约测试**） ｜ 更新日期：2026-12-20  
+> 关联材料：[测试用例集](./TEST_CASES.md) · [交互原型](./prototype.html) · [测试报告](./TEST_REPORT.md)
+
+## 1. 背景与问题
+
+研发在提交前需要快速发现并修复本次改动引入的缺陷，但常见流程存在四个断点：
+
+1. **审查入口分散**：开发者需要离开当前会话去运行 CLI、复制 diff、整理问题。
+2. **环境不统一**：部分开发者安装了 Codex CLI，部分人只有 DSH 已配置的模型；强制依赖 Codex 会让审查能力不可用。
+3. **审查与修复脱节**：发现问题后仍要手动修复、运行测试、提交、复审，容易遗漏。
+4. **自动化边界不清**：自动修复可以改代码，甚至合并分支；若缺少明确门禁，误改、误合并和代码外泄的风险很高。
+
+本插件把“审查 → 修复 → 测试 → 提交 → 复审 → 用户确认合并”做成 DSH 原生能力，并根据本机环境自动选择审查引擎。
+
+## 2. 产品定位与目标
+
+### 2.1 一句话定位
+
+**在 DSH 会话内完成可信、可追踪、可回退的 AI 代码审查闭环：有 Codex CLI 用 Codex，没有就用当前会话的 DSH 模型。**
+
+### 2.2 产品目标
+
+| 编号 | 目标 | 可验证结果 |
+| --- | --- | --- |
+| G1 | 降低启动成本 | 用户在会话顶部两次点击内可启动审查；模型默认不通过工具启动，必要时可配置 `exposeChatControls:true` 开放 |
+| G2 | 不绑定单一引擎 | `auto` 模式在无 Codex 时使用当前会话的 DSH 模型，不要求用户额外配置密钥 |
+| G3 | 自动闭环但可控 | 阻塞问题自动修复并复审；通过后必须用户确认才合并；任意阶段可取消 |
+| G4 | 过程可信 | 界面与状态展示实际引擎、轮次、问题、修复提交、测试与日志 |
+| G5 | 安全边界清晰 | 路径穿越、`.git`、符号链接逃逸被拦截；合并前校验审查快照；失败状态不会伪装成通过 |
+| G6 | 审查模型可见可配 | 本地浮层与 PR 详情内嵌审查面板都提供引擎、模型与自动修复轮次设置；可保存 Codex 模型、DSH provider/model/reasoningEffort；未配置时沿用当前会话模型 |
+| G7 | 内置 PR 卡片审查动作与选中 PR 作用域 | 复用代码审查页自带 PR 列表；点击某个卡片上的「Codex 审查」只把该 PR 设为当前审查目标，切换不取消其他 PR 的已有后台任务 |
+| G8 | 审查面板只在代码审查页显示 | PR 审查面板内嵌在 PR 详情原生右栏，并配合卡片动作/徽标；普通对话页不渲染 PR 面板，后台任务不中断 |
+| G9 | 切 PR / 切平台后状态不串 | PR 身份取自 Forge 卡片 `ownerProps.url`（规范化）而非 DOM 嗅探；切 PR 时旧卡片卸载、新卡片登记，面板随会话重新载入，不再卡在旧 PR；旧浮窗默认不注册，仅保留回退开关 |
+
+### 2.3 非目标（本期不做）
+
+- 不接入 OpenAI 托管的 Codex Code Review 服务，不替代通用 PR 机器人；远程 PR 审查由插件自身驱动引擎完成。v1.4 起可发布审查说明评论，并可在用户开启自动修复时向 PR 源分支推送修复提交；仍不合并 PR。
+- 不做非 Git 仓库审查、自动建分支、自动解决合并冲突。
+- 不自动生成项目测试；`testCommand` 仅执行用户配置的已有命令。
+- 不在未经用户确认时合并到目标分支；`commit` 范围只审查，不自动修复或合并。
+- 不承诺对所有语言/框架给出无漏报的审查结论；结果仍需开发者判断。
+
+### 2.4 成功指标（验收目标）
+
+| 指标 | 目标 |
+| --- | --- |
+| 自动引擎选择 | 有可用 Codex 时选 Codex；无 Codex 且有模型选择时选 DSH；无可用引擎时明确报错 |
+| 自动化回归通过率 | P0/P1 自动化用例 100% 通过；环境相关跳过项需记录原因 |
+| 闭环正确性 | 阻塞问题经修复并复审后进入 `awaiting_merge`；未通过不得出现合并按钮或合并成功 |
+| 安全门禁 | 越界/`.git`/符号链接写入拒绝率 100%；未确认、脏工作区、分支漂移的合并拒绝率 100% |
+| 状态一致性 | 终态 `verdict`、`status`、`blockingFindings` 一致；无“有阻塞却显示通过”或反之 |
+| 交互可用性 | 非 Git、运行中、通过、等待确认、失败状态均有明确反馈；关闭面板不中断任务 |
+
+## 3. 用户与典型场景
+
+| 角色 | 诉求 | 典型场景 |
+| --- | --- | --- |
+| 功能开发者 | 提交前发现 bug 并快速修掉 | 在特性分支改完代码，点击“开始审查”，自动修复阻塞问题后确认合并 |
+| 无 Codex 的团队成员 | 不安装/不登录 Codex 也能使用 | 当前会话已选择 DSH 模型，`auto` 自动回退并显示实际模型 |
+| Tech Lead / 评审者 | 知道改了什么、谁改的、是否可信 | 展开详情查看引擎、问题、提交列表、测试结果与日志 |
+| 安全/合规人员 | 自动修复不越权、代码不误发 | 模型只能提出仓库内精确文本替换；合并需确认且校验审查快照 |
+
+## 4. 范围与优先级
+
+### 4.1 P0（本期必须）
+
+- 会话顶部“代码审查”入口与浮层面板；状态圆点、轮次、错误提示、详情展开。
+- Git 仓库识别、仓库路径切换与持久化；非 Git 仓库明确提示。
+- 三种范围：`uncommitted`（默认）、`branch`、`commit`。
+- 引擎 `auto / codex / dsh`；真实引擎标识 `engineLabel`。
+- 审查结构化结果、严重级别归一化、仅 `blocker/high` 阻塞。
+- 自动修复循环、最大轮次、无改动停止、可选测试命令、提交与推送当前分支。
+- 通过后等待用户确认；二次确认合并；暂不合并；取消；状态持久化与中断恢复。
+- 工具与 slash command 默认关闭（`exposeChatControls:false`）；审查面板通过同源认证 `/codex-review/api` 工作；路径/符号链接/`.git` 防护。
+- 代码审查页（Forge 评审页）PR 审查：插件不新增侧栏，复用 Forge 自带 PR 列表，并在每个 PR 卡片的 head 区域注册「Codex 审查」动作。点击动作按规范化 URL 登记并选中该 PR，只把该 PR 设为当前审查目标并展开右下角非模态抽屉，抽屉不再包含并行评审列表；切换当前 PR 不会取消其他 PR 的已有后台任务，也不会影响其他 PR 的操作目标。默认自动开始审查，无需二次点击；手动「开始审查 / 重新审查」入口始终保留，取消勾选「自动审查」可回到纯手动模式。浏览器只调用同源 `/codex-review/pr-api`，Host 负责读取 PR 元数据与 diff、复用结果与并发去重；沿用 Codex→DSH 自动回退。支持「审查历史」列表与详情回看。开启「发现问题后自动修复」（默认）时在隔离副本中修复、提交、推送源分支并复审；无论只读或修复，结束时向 PR 评论区发布包含修复轮次、问题清单和总结的审查说明。支持取消、显式重审与持久化。
+
+### 4.2 P1（本期完善）
+
+- 完整自动化测试、PRD、用例、可交互原型、测试报告。
+- 大 diff 截断提示、日志行数限制、修复文件数量/大小上限。
+- 合并前校验当前分支、已审查分支 HEAD 快照、工作区干净。
+
+### 4.3 后续候选（不在本期承诺）
+
+- PRD 中可选择范围/轮次的图形化高级选项；审查历史对比；通知中心；多人并发仓库锁；DSH 回退的多模型自动重试；审查规则自定义。
+
+## 5. 核心用户流程
+
+### 5.1 主流程：自动引擎审查与修复
+
+1. 用户在特性分支准备好改动，点击顶部“代码审查”，面板打开。
+2. 面板读取仓库状态；首次显示“尚未运行审查”。
+3. 点击“开始审查”（默认 `uncommitted`）。服务校验：插件启用、仓库可访问、无运行中任务、非目标分支、非 detached HEAD、有可审查改动。
+4. `resolveEngine` 选择引擎：
+   - `engine=codex`：必须找到 Codex CLI，否则报错。
+   - `engine=dsh`：直接使用当前会话模型选择；缺失则报错。
+   - `engine=auto`：先探测 Codex；找到则用 Codex；未找到则要求 `ctx.llm.stream` 与 `{provider, model}`，用 DSH 模型。
+5. 后台运行循环：审查（reviewing）→ 阻塞问题？→ 修复（fixing）→ 可选测试（testing）→ 提交（committing）→ 有 origin 则推送（pushing）→ 下一轮复审。
+6. 复审无阻塞：无修复提交为 `clean`；有修复提交为 `awaiting_merge`，记录 `approvedHead`。
+7. 用户点击“并入 main”后按钮变为“确认合并到 main”；确认后服务校验并合并；如有 origin 则推送目标分支。用户也可“暂不合并”。
+
+### 5.2 分支/提交范围
+
+- `branch`：要求工作区干净；基准为目标分支本地或 `origin/<target>`；审查 `base...HEAD` 的提交差异；无提交则拒绝。
+- `commit <sha>`：只审查指定提交，强制 `autoFix=false`，不产生合并邀约。
+
+### 5.3 异常流程
+
+- 模型返回无法解析的 JSON / 调用失败 / 进程非零退出：进入 `blocked`，展示错误。
+- 修复未改动文件：进入 `blocked`（“未产生任何文件改动”）。
+- 修复后工作区恢复到与 HEAD 一致：`clean`，无待合并提交。
+- 测试失败：作为 high 阻塞问题进入下一轮修复；达到轮次上限仍未解决 → `max_rounds`。
+- 推送当前分支失败：保留本地提交，状态 `push_failed`。
+- 用户取消：终止当前任务的子进程或中断模型流，状态 `cancelled`。
+- 合并冲突/脏工作区/分支漂移：拒绝并尽量恢复合并前分支与状态；原 `awaiting_merge` 可重新处理。
+
+### 5.4 代码审查页的 PR 审查（v1.2 引入；v3.1 增加检查失败自动修复；v3.3 主题自适应；当前实现为 PR 详情原生右栏内嵌面板，不再注册独立右侧栏 tab）
+
+1. **自动识别，自动开始，手动兜底**：用户在 DSH 左侧打开「代码审查」页面并点开 PR 详情，插件把审查面板挂载到该详情原生右栏 `<aside>` 的末尾（原生合并 / 检查 / 评审卡片下方），默认显示「代码审查 / 审查日志」两个 Tab，随原生右栏高度弹性填充剩余空间。PR 身份取自当前 Forge 详情与内置卡片 `ownerProps.url`（规范化），切 PR / 切平台时随当前 PR 重新载入，不靠 DOM 嗅探当前 PR、也不卡在旧 PR。默认自动调用 `auto` 发起审查；取消勾选「自动审查」后仅展示状态，需点击「开始审查 / 重新审查」手动发起；偏好保存在浏览器 `localStorage`（默认开启）。无论开关状态如何，手动按钮始终可用；「审查历史」可回看此前 PR。旧浮窗默认不注册，仅保留回退开关（`localStorage.codex-review:legacyOverlay='1'`）。
+2. **自动修复默认关闭，需显式开启**：内嵌面板中的「发现问题后自动修复」默认**不勾选**，Host 配置 `autoFix` / `prAutoFix` 默认均为 `false`。显式开启后，发现 `blocker/high` 阻塞问题才进入修复、提交、推送、复审闭环；关闭时只做只读审查，但仍发布审查说明。自动与手动入口使用同一开关值。模型发起的 `codex_review_pr_start` 工具始终只读，不提供 `autoFix` 参数，只支持可选的 `maxRounds`。本地审查（非 PR）的 `autoFix` 同样默认 `false`，模型发起的 `codex_review_start` 始终只读。
+3. **隔离修复与防漂移**：PR 自动修复把源分支克隆到插件状态目录下的独立工作副本 `pr-<hash>/workspace`，不修改用户本地工作仓库。修改前校验远端源分支 head 与已审查的 `headSha` 一致；不一致（如 fork PR、分支刚更新）立即停止。每轮由同一引擎修复，校验有实际文件改动后提交，可选运行 `prTestCommand`，以普通 push（不使用 force）只向 PR 源分支推送修复提交，再以本地 `baseSha...HEAD` 复审。达到 `maxRounds` 仍有阻塞为 `max_rounds`；修复无有效改动为 `blocked`；推送失败为 `push_failed` 并保留本地提交。插件**不合并 PR**。
+4. **审查说明评论**：无论手动/自动、只读/自动修复，任务结束（`clean / issues_found / max_rounds / push_failed / blocked`）都通过 Forge `submitReview(ref, { headSha, kind: 'review', event: 'comment', body, comments: [] })` 发布审查说明到评论区，绑定最终审查提交。Markdown 包含结论、实际引擎、修复轮次（已执行/上限/修复提交数）、分支、总结、逐轮修复记录、问题清单（级别、文件位置、问题、已修复/未解决/建议状态，复审新问题单列）及署名。评论结果 `published / failed / unknown / disabled`，发布失败不改变代码审查结论；发布期间快照 `commenting: true`，状态查询等待发布完成。`prComment: false` 时不发布，结果为 `disabled`。
+5. **引擎、上下文与安全**：沿用 `engine=auto`，有 Codex CLI 用 Codex，否则用当前会话 DSH 模型。Codex 审查以只读沙箱、独立状态目录、stdin prompt 运行，PR 审查不允许 bypass；DSH 仅调用 `ctx.llm.stream`，不授予工具。PR 标题、描述、diff 视为不可信数据并用边界包裹；diff 超过 80,000 字符或描述超过 8,000 字符时截断并明确提示。PR 描述读取失败只记日志。模型/引擎/修复能力沿用本地审查的路径与文本替换安全校验。
+6. **Host API**：浏览器通过同源、需认证的 `POST /codex-review/pr-api` 提交 `auto/start/state/cancel`、PR 链接、模型选择及自动修复参数。模型选择由客户端从当前会话解析 `provider/model/reasoningEffort`，Host 校验结构、长度并转发；不携带密钥或任意端点。Host 通过 `ctx.forge.changeRequestFromUrl` / `latest` 解析变更请求并读取 `fetchChecks`、`diff`、`readDescription`；不执行本地 `git fetch`、不切换用户分支。
+7. **幂等与恢复**：同一 PR 同一 head 运行中复用任务，已完成直接复用结果；同一 head 已取消/阻塞/中断不自动重试，需显式「重新审查」。head 变化时，即使上一任务是 `cancelled / blocked / interrupted`，`auto` 也会比较最新 head 并启动新任务；`paused / push_failed` 保持原状态。面板保持打开时每 12 秒节流探测新 head（窗口重新获得焦点也会探测）。自动修复推送后 head 变化时，复审基于该次修复的最终提交，不重复触发新任务。状态持久化到 `~/.dsh/codex-review/pr-<hash>/state.json`，重启后未完成任务标记为 `interrupted`；运行中可取消，取消会中断 Forge 读取、Codex 子进程、DSH 模型流或 Git 操作。
+8. **PR 面板渲染隔离（v1.9，v3.0 沿用）**：内嵌面板与会话侧栏面板是两个独立组件；PR 面板必须自行持有审查历史 `historyOpen/historyItems/historyDetailId/historySnapshot/historyLoading/historyError` 等状态，不能引用侧栏组件内部的 state。面板外层设置渲染错误边界，组件异常时显示可读错误堆栈，避免被 DSH slot 静默 abdicate；错误只在代码审查页展示，不进入普通对话。
+9. **面板内嵌与身份传递（当前实现）**：PR 面板通过 `shell.overlay` 插槽 + `ReactDOM.createPortal` 挂载到 Forge PR 详情原生右栏 `<aside>` 内的 `#codex-review-dock-host`，不是固定浮层，也不再注册独立右侧栏 tab；仅当代码审查 PR 详情存在时渲染，离开页面即卸载、后台任务不中断。卡片头部保留「用 Codex 审查」动作与状态徽标，卡片挂载时把其 `ownerProps.url` 登记为当前审查目标并写入 `prUiStore`（按 URL 分桶）。旧 `PrOverlay` 浮窗仅在 `localStorage.codex-review:legacyOverlay='1'` 时作为回退注册；默认只渲染内嵌形态。
+
+## 6. 功能需求
+
+### FR-01 入口与面板
+
+- 在 `conversation.session.header.utilities` 注册“代码审查”按钮，带状态圆点和 `aria-haspopup="dialog"` / `aria-expanded`。
+- 点击打开浮层 `role="dialog"`，`aria-label="代码审查"`；再次点击、点击遮罩、按 Esc 或点 ✕ 关闭。
+- 关闭面板不取消后台任务；重新打开或切回会话可继续查看状态。
+- 状态文案：尚未审查、运行中、审查通过、发现阻塞问题、等待确认合并、已合并、已本地合并（未推送）、达到最大轮次、已中止、已取消、已中断、推送失败。
+
+### FR-02 仓库与路径
+
+- 面板显示“仓库路径”输入框与“切换”按钮；留空使用当前会话目录。
+- 路径保存到 `localStorage` 的 `codex-review:repoPath`；存储不可用时至少在当前会话内存中生效。
+- 非 Git 目录显示橙色说明，引导填写 Git 仓库路径或切换后刷新；不暴露原始 `fatal` 堆栈。
+- 面板通过同源、需认证的 `POST /codex-review/api` 执行 `state/start/cancel/skip/merge`，不再通过 slash command 读写会话转录；Git/非 Git 错误只显示在面板 notice/error，普通对话不出现 `codex-review · [代码审查] ...`。
+- 服务层将子目录解析到 Git 仓库根目录。
+
+### FR-03 引擎与模型
+
+- `engine` 可选 `auto|codex|dsh`，默认 `auto`；未知值报错。
+- Codex 探测顺序：配置 `codexPath` → 环境变量 `CODEX_REVIEW_CODEX_PATH` → PATH（Windows 排除 `.cmd/.bat/.ps1`）→ 常见安装目录。
+- DSH 模型调用 `ctx.llm.stream`：传 `provider`、`model`、可选 `reasoningEffort`、`system`、单条 user 文本、`maxTokens`、`signal`。
+- DSH 审查 `maxTokens=4096`；DSH 修复 `maxTokens=8192`。模型选择来自 `agent.model.current()`；`model` 工具参数仅影响 Codex，不影响 DSH。
+- `auto` 启动时优先 Codex；若 Codex 缺失、模型被拒、认证失败、额度耗尽或运行异常，则自动回退当前会话已选择的 DSH 模型；显式 `engine:codex` 不回退，用户也可显式设置 `engine:dsh`。
+- 面板内「审查模型」区域直接暴露引擎与模型设置：引擎可选 `auto/codex/dsh`；Codex 模型写入 `model`；DSH 模型写入 `reviewModelSelection`。
+- 模型选择优先级：显式配置的 `reviewModelSelection` > 请求携带的 `modelSelection`（客户端从当前会话解析）> 无 DSH 模型。显式的 `engine:dsh` 不会影响 Codex 模型配置；显式的 `engine:codex` 只使用 `model`。
+- 保存走同源 `/codex-review/api` 与 `/codex-review/pr-api` 的 `config` action，由 Host 通过 DSH `configEditor` 持久化到插件配置；保存后UI即时生效，下一次审查使用新配置，不改写当前聊天模型。
+- 审查状态以规范化 URL 为唯一键，末尾 `/`、短链接 `owner/repo#N` 与完整 URL 指向同一 PR 时共享同一状态；本地 `codex-review:prUrls` 仅用于诊断与恢复，最多 20 项。PR 卡片动作点击后通过 `codex-review:select-pr` 事件把该 URL 设为唯一审查目标；自动审查优先使用显式选中 URL，未选中时才回退到 DOM 检测到的 URL。
+
+### FR-04 审查输出与严重级别
+
+- 统一结构：`verdict: clean|issues`、`summary`、`findings[]`（`severity,title,file,line,description,suggestion`）。
+- 严重级别归一：`blocker/critical/fatal/p0 → blocker`；`high/error/major/p1 → high`；`low/info/minor/nit/p3 → low`；其他 → `medium`。
+- 兼容别名字段：`issues`、`file_path/filePath/path/filename`、`lineNumber`、`suggested fix/suggested-fix/suggestedFix/suggested_fix/fix/recommended_fix/recommendation`。
+- 兼容 JSON 代码块与前后解释文本。
+- `verdict=issues` 但无任何 findings：合成一条 high 阻塞问题，避免静默通过。
+- **最终 verdict 由归一化后的阻塞集合决定**：仅当存在 `blocker/high` 为 `issues`，否则为 `clean`（中低级建议不阻塞）。
+- 上下文：uncommitted 用 `git diff startHead` + 状态 + 未跟踪源码（过滤依赖/构建/二进制/锁文件等）；branch 用 `base...HEAD` diff+log；commit 用 `git show`；总长上限 100000 字符并附截断提示；未跟踪文件最多 20 个、预算 30000 字符，且不允许通过符号链接读取仓库外文件。
+
+### FR-05 自动修复
+
+- Codex：`codex exec --ephemeral -s workspace-write -C <repo> [-m model]`；要求最小改动、不自行提交/推送；审查阶段使用 `-s read-only` + JSON schema 输出文件。
+- DSH：把阻塞问题与最多 8 个引用文件（每文件最多 24000 字符）发给模型；模型返回 `{summary, edits:[{file, oldText, newText}]}`。
+- 文本替换约束：路径必须真实位于仓库内、非 `.git`、普通文件；`oldText` 必须非空且唯一匹配；支持 CRLF 归一化；同文件多个 edits 顺序应用；所有 edits 校验成功后再落盘；最多处理 40 条 edits。
+- 修复后通过 `git fingerprint` 判断是否产生变化；未变化 → `blocked`。
+- 支持 `autoFix=false`：有阻塞直接 `issues_found`，不修改文件。
+- 最大轮次 `maxRounds` 取 1–10，默认 3；达到上限仍有阻塞 → `max_rounds`。
+
+### FR-06 测试、提交、推送
+
+- `testCommand` 非空时，在每轮修复后于仓库根目录执行（Windows `cmd /d /s /c`，其他 `/bin/sh -lc`），10 分钟超时。
+- 测试失败输出作为 high finding 注入下一轮；成功清除 `testFailure`；最终展示 `testResult`。
+- 修复产生变化后 `git add -A` + commit，消息前缀 `fix(codex-review): address round N findings`，标题最多 20 条并截断总长 6000。
+- 有 `origin` 则 `git push -u origin <branch>`；无 origin 记录 `pushNote` 并跳过；推送失败 → `push_failed`，保留本地提交。
+- 修复后工作区与 HEAD 一致：直接 `clean`，不提交、不合并。
+
+### FR-07 合并确认与防漂移
+
+- `awaiting_merge` 才可合并；面板先展示“并入 target”，第一次点击仅进入确认态，显示“确认合并到 target”和“再想想”；必须第二次点击才执行。
+- 工具 `codex_review_merge` 必须 `confirmed:true`；slash command 视为人工明确操作。
+- 合并前校验：状态为 `awaiting_merge`；工作区干净；当前分支等于已审查分支；`approvedHead` 存在且等于 `job.branch` 当前 HEAD；目标分支存在（必要时尝试 fetch origin）；否则拒绝。
+- 合并后目标分支 HEAD 记为 `mergeCommit`；无 origin → `merged`；origin 推送失败 → `merged_local` 并保留错误说明。
+- 冲突或异常：`git merge --abort` 并切回原分支，返回明确错误；原状态保持 `awaiting_merge`。
+- “暂不合并”：状态转 `clean`、`decision=skipped`、`mergeOffered=false`，之后不能直接合并。
+
+### FR-08 取消、持久化、并发
+
+- `cancel` 仅终止当前仓库 job 的 Codex 子进程；DSH 流通过 AbortSignal 中断。不得误杀其他仓库并发任务的子进程。
+- 取消运行中任务最多等待 5 秒收尾；终态 `cancelled`；对非运行中任务取消是幂等的。
+- 状态存于 `~/.dsh/codex-review/<sha1(repoPath)前16位>/state.json`；日志按 `maxLogLines` 保留；日志去除 ANSI、单行截断 500。
+- 新服务实例加载到 `status=running` 的持久状态时转为 `interrupted`，提示可重新启动。
+- 同一仓库已有运行中任务时再次启动被拒绝；不同仓库可并发。
+
+### FR-09 工具与命令（v1.7 起默认关闭）
+
+默认不注册任何 `codex_review_*` 工具与 `/codex-review` 命令，避免工具结果和错误污染普通对话。只有配置 `exposeChatControls: true` 时才注册下表入口；`/codex-review state` 不再是面板的内部通道。
+
+| 入口 | 行为 |
+| --- | --- |
+| `codex_review_start` | 启动后台审查，参数 `repoPath, scope, targetBranch, commit, autoFix, maxRounds, testCommand, model`；从 `exec.agent` 读取 DSH 模型选择；返回状态与轮询提示 |
+| `codex_review_status` | 查询状态；`waitSeconds` 0–30 长轮询 |
+| `codex_review_cancel` | 取消当前仓库任务 |
+| `codex_review_skip` | 仅 `awaiting_merge` 时可暂不合并 |
+| `codex_review_merge` | 必须 `confirmed:true` 且状态 `awaiting_merge` |
+| `/codex-review help` | 用法帮助 |
+| `/codex-review start [uncommitted\|branch\|commit <sha>] [target] [--repo path]` | 启动审查；默认范围 uncommitted、目标 main |
+| `/codex-review status [waitSeconds]` | 查看进度/结果 |
+| `/codex-review state` | 供面板读取结构化快照（内部命令） |
+| `/codex-review cancel\|skip\|merge` | 对应操作；`merge` 仅由人工输入 |
+| `codex_review_pr_start` | 审查远程 PR/MR 链接；模型工具始终只读（不提供 `autoFix`，不会修复、提交或推送）；可选 `model`、`maxRounds`；结束时发布审查说明；不合并 PR |
+| `codex_review_pr_status` | 查询 PR 审查状态；可选 `waitSeconds` 等待终态 |
+| `codex_review_pr_cancel` | 取消运行中的 PR 审查 |
+| `/codex-review pr <PR链接>` | 审查远程 PR（Codex 优先，否则当前 DSH 模型）；沿用 PR 自动修复与评论配置 |
+| `/codex-review pr-status <PR链接> [waitSeconds]` | 查询 PR 审查进度与结果 |
+| `/codex-review pr-state <PR链接>` | 返回结构化快照（内部/调试命令） |
+| `/codex-review pr-cancel <PR链接>` | 取消运行中的 PR 审查 |
+
+### FR-10 配置与安全
+
+| 键 | 默认（插件预设） | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 禁用后拒绝启动 |
+| `engine` | `auto` | `auto/codex/dsh` |
+| `targetBranch` | `main` | 基准与合并目标 |
+| `autoFix` | `false` | 阻塞问题是否自动修复；需显式开启（commit 范围与模型工具强制只读） |
+| `maxRounds` | `3` | 自动修复轮次 1–10 |
+| `blockingSeverities` | `["blocker","high"]` | 阻塞级别集合 |
+| `testCommand` | `""` | 修复后测试命令 |
+| `codexPath` | `""` | Codex 可执行文件路径 |
+| `exposeChatControls` | `false` | 是否注册聊天可见的工具与命令；默认关闭，面板走同源 Host API |
+| `model` | `""` | 仅 Codex 的 `-m` 参数；留空沿用本机 Codex 当前账号支持的默认模型，避免预设模型被 ChatGPT 账号拒绝 |
+| `reviewModelSelection` | `{provider:"",model:"",reasoningEffort:""}` | DSH 回退时使用的固定模型；留空则跟随当前会话。面板「审查模型」保存后写入此项 |
+| `allowReviewBypass` | `false` | 本地只读审查沙箱初始化失败时是否允许降级重试；默认关闭，PR 审查阶段无论配置如何都禁止 bypass |
+| `allowFixBypass` | `false` | 修复阶段是否允许同样降级；默认禁止 |
+| `maxLogLines` | `80` | 日志上限 |
+
+- 环境变量：`CODEX_REVIEW_STATE_DIR` 覆盖状态目录；`CODEX_REVIEW_CODEX_PATH` 提供 Codex 路径；`CODEX_REVIEW_ALLOW_SANDBOX_BYPASS=1` 全局允许降级。
+- DSH 引擎在宿主进程内运行、不经过 Codex 沙箱；发送给模型的内容应遵守组织数据合规要求。
+- 审查阶段 Codex 只读；修复阶段默认 workspace-write；禁止将密钥、凭据、`.git` 元数据作为修复上下文。
+
+### FR-11 代码审查页 PR 审查入口与 Host API
+
+- 仅在 DSH 代码审查页的 PR 详情处于活动状态时渲染：`createPrDock` 只在 `[data-forge-review-detail]` 存在时识别当前 PR 并挂载内嵌面板，离开页面即隐藏/卸载；普通会话页不出现 PR 面板。识别当前 PR 的规范链接（GitHub `owner/repo #N`、GitLab `owner/repo!N`、完整 URL 与页面 PR 链接）。面板展示已保存状态；**默认自动调用** `POST /codex-review/pr-api` 的 `auto`，无需二次点击。取消勾选「自动审查」（`localStorage` 记忆，默认开启）后才等待手动操作；「开始审查 / 重新审查」手动按钮始终保留并调用 `start`。所有入口不执行 slash command、不向会话追加消息。
+- 浏览器只调用同源 API，使用 `credentials: 'same-origin'` 和 JSON；不直接访问 Forge 服务或模型。API 路由通过 `webServer.register({kind:'exact', path:'/codex-review/pr-api', auth:'required'})` 注册，仅接受 POST，媒体类型必须为 `application/json`，请求体上限 32KB；非法 action、链接、模型选择或参数返回 400，无记录取消返回 404，运行中显式 start 返回 409。`auto/start` 接受可选的 `autoFix`（布尔）与 `maxRounds`（1–10）；未传 `autoFix` 时按 Host 的 `prAutoFix` 配置，当前默认 `false`（只读）。`testCommand` 通过 `prTestCommand` 配置；模型工具不提供 `autoFix`/`testCommand`。`config` action 接受 `engine/model/reviewModelSelection`，返回保存后的非敏感配置快照。
+- `auto` 在 Host 内幂等协调：同 PR 运行中或评论发布中共享任务；同 head 已完成为 `clean / issues_found / max_rounds` 时复用结果；同 head 的已取消/阻塞/中断保持终态不自动重试。head 变化时，`cancelled / blocked / interrupted` 也会重新启动任务；`paused / push_failed` 保持终态。Forge 读取失败时保留旧快照，不形成自动重试循环。显式 `start` 可重试终态任务；取消通过 `cancel` 中止运行中的 Forge 读取、Codex 子进程、DSH 模型流或 Git 操作。
+- 内嵌面板运行中或 `commenting` 时显示进行中状态并每 1.5 秒静默轮询 `state` 且防重入，终态且评论发布完成后停止；运行中提供暂停、继续或终止，展示 PR 信息、模式、引擎、摘要、问题、修复轮次、提交、测试、评论状态/链接/预览、检查修复卡片、错误与日志。收起/离开页面只停止展示，不取消后台任务。
+- 错误以可读文案显示在面板内，可重试；后台状态与错误持久化到 `~/.dsh/codex-review/pr-<hash>/state.json`，重启后未完成任务标记为 `interrupted`。
+- 本地审查浮层与 PR 内嵌面板采用同一原则：浏览器只调用同源、需认证的 Host API（`state/start/config/cancel/skip/merge` 走 `/codex-review/api`，PR 的 `state/start/auto/cancel/pause/resume/config` 及检查修复动作走 `/codex-review/pr-api`），不向会话追加 slash command 结果。两处都提供「审查模型」设置，可查看当前会话可用模型并显式改写审查模型；保存提示明确「下次审查生效」。
+
+### FR-12 PR 自动修复与审查说明（v1.4 增补）
+
+- 客户端默认 `autoMode=true`（检测到 PR 后自动开始）；用户取消勾选「自动审查」后 `autoMode=false` 时才等待手动操作。代码审查页的激活状态与 PR 链接通过 MutationObserver + 1s 轮询持续检测；手动按钮 `start` 始终可用。`autoFixMode` 默认 `false`，只有用户显式勾选才随 `auto/start` 传 `autoFix: true`；PR 服务配置默认 `prAutoFix: false`、`prComment: true`、`prTestCommand: ""`、`maxRounds: 3`。
+- PR 自动修复在隔离副本中执行，开始前校验 `headSha`，只处理阻塞问题，最多 1–10 轮；修复无有效改动停止；可选测试命令在隔离副本运行，超时 10 分钟，失败记录但不阻止推送修复提交。推送失败保留本地提交并继续发布审查说明；不合并 PR。
+- 审查说明发布状态 `commentStatus` 为 `none / pending / published / failed / unknown / disabled`，保存 `commentUrl / commentError / commentBody` 等结果。评论发布中 `commenting: true`，`startPr` 拒绝并发的显式启动，`autoStartPr` 复用任务，`statusPr` 等待发布结束；评论失败不把已通过的代码结论改成失败。
+- PR 审查快照新增 `autoFix, readOnly, maxRounds, fixRounds[], commits[], commentStatus, commentUrl, commentError, commenting, commentBody, reviewRounds[], testResult, testFailure` 等字段；`fixRounds` 记录每轮摘要、修复提交 `commitSha`、所针对的阻塞问题标题、测试是否通过 `testOk`、是否已推送 `pushed` 与时间；`reviewRounds` 保存每轮复审的 findings，用于渲染修复记录与问题最终状态（已修复/未解决/建议）。
+- 配置说明：`prAutoFix` 默认 `false`，必须显式设为 `true` 或在面板勾选才自动修复并推送，否则 PR 只读但仍发布审查说明；`prComment` 默认 `true`，设为 `false` 不调用评论接口；`prTestCommand` 默认空。所有 PR 评论内容来自 diff 与模型总结，用户应确认符合仓库可见性要求。
+
+## 7. 状态机与数据契约
+
+### 7.1 运行阶段 `phase`
+
+`preflight → reviewing → (fixing → testing? → committing → pushing? → reviewing)* → done`
+
+`testing` 仅在配置 testCommand 时出现；无 origin 时跳过 pushing；commit 范围不进入 fixing。
+
+**修复中状态展示**：`fixing` 阶段时，服务端快照中的 `blockingFindings[]` 即本轮要修复的问题列表；前端须在 headline（状态行）与 findings 卡片上标注“当前正在修复”的问题标题与文件位置，不得只显示泛泛的“修复中”。
+
+### 7.2 终态 `status`
+
+| status | 含义 | 是否可开始新审查 | 是否可合并 |
+| --- | --- | --- | --- |
+| `clean` | 通过，无修复提交或用户暂不合并 | 是 | 否 |
+| `issues_found` | 有阻塞问题且自动修复关闭 | 是 | 否 |
+| `awaiting_merge` | 通过且存在修复提交，等待确认 | 否（先合并/暂不合并） | 是（满足门禁） |
+| `merged` / `merged_local` | 已合并（远端已推送/仅本地） | 是 | 否 |
+| `max_rounds` | 达到最大轮次仍有阻塞 | 是 | 否 |
+| `blocked` | 修复无改动、模型/CLI 错误、JSON 不可解析等 | 是 | 否 |
+| `push_failed` | 修复已提交但推送分支失败 | 是 | 否 |
+| `cancelled` / `interrupted` | 用户取消 / 上次进程中断 | 是 | 否 |
+
+### 7.3 快照关键字段
+
+`jobId, repoPath, status, phase, message, engine, engineLabel, modelSelection, scope, base, commit?, targetBranch, branch, startHead, approvedHead, autoFix, maxRounds, round, testCommand, model, testFailure, testResult, findings, blockingFindings, verdict, summary, fixSummary, commits[], pushed, pushNote, merged, mergeOffered, mergeTarget, mergeCommit, mergedAt, decision, error, logs[], startedAt, updatedAt, finishedAt`。
+
+`blockingFindings` 是 `findings` 中 `blocker/high` 的子集，作为“本轮正在修复”的展示源；前端按 `${severity}|${file}|${line}|${title}` 做关键匹配，判断某条 finding 是否属于当前修复目标，并据此在界面上追加“正在修复”标记。
+
+## 8. 交互与视觉规范
+
+- 继承 DSH 主题变量 `--dsw-alias-*`；面板宽度 `min(680px, calc(100vw - 32px))`，距顶 64px、距右 20px，最大高度 `calc(100vh - 88px)`，内部滚动；圆角 14px，浮层阴影。
+- 代码审查页自动 PR 抽屉为独立非模态样式：宽 `min(430px, 100vw - 24px)`、高不超过 `min(640px, 100vh - 96px)`，固定右下角，无背景遮罩；右下角收起胶囊显示当前状态/运行中提示，点击只展开抽屉。
+- 顶部行：图标 + “代码审查” + 状态圆点/标签 + 单行摘要（省略号）+ 状态相关按钮 + 关闭。
+- 状态按钮：
+  - 无任务/非运行/非等待合并：`开始审查` 或 `重新审查` + `刷新`。
+  - 运行中：`取消`（禁用刷新）。
+  - 等待合并：`并入 target` + `暂不合并`；确认态替换为 `确认合并到 target` + `再想想`。
+  - 有快照时显示 `详情 ▾ / 收起 ▴`。
+- 仓库行：标签 + 输入框 + `切换`；Enter 等同切换。
+- 展开详情：分支/目标、范围、轮次、引擎、已推送、测试结果；findings 卡片（严重级别彩色 chip、标题、文件:行、描述、建议）；修复提交列表；最近 60 行日志滚动区；错误信息。
+- 运行中每 1.8 秒静默轮询；`busy` 时防重复提交；关闭面板后后台任务继续。
+- 原型另提供桌面/窄屏切换与场景控制台，仅用于演示状态，不属于生产 UI。
+
+### 8.4 修复中状态展示（新增 v2.9）
+
+- 当 `phase === 'fixing'` 且 `blockingFindings.length > 0` 时，headline 在现有 `修复中 · 第 N 轮：<engine> 正在修复 M 个阻塞问题…` 基础上，尾部追加 `· 正在修复：<标题1>`；超出 1 个时显示 `· 正在修复：<标题1>…` 或 `· 正在修复：前 N 个阻塞问题`，避免单行溢出。
+- PR 面板的“修复轮次”行下方新增 `本轮修复目标：<标题1> · <标题2> · …`（最多 3 个，超出省略），便于用户直接看到本轮针对哪些问题。
+- findings 卡片中，属于当前 `blockingFindings` 的项在 `阻塞` 红 Chip 旁追加蓝色“正在修复” Chip（背景 `#dbeafe`、文字 `#2563eb`、圆角 12px、字号 12px），与严重度 Chip 并排，不替换原有严重度级别。
+- 非 fixing 阶段下不显示“正在修复”标记；修复完成进入复审后，`blockingFindings` 清空，标记随之消失。
+
+## 9. 非功能需求
+
+- **可靠性**：状态写入失败记录警告但不使任务崩溃；后台异常落到 `blocked`；取消必须收敛到终态；合并异常尽量恢复原分支。
+- **性能**：面板轮询不叠加（pollingRef）；diff/上下文/日志有上限；测试/Codex 子进程有超时（Codex 审查 15 分钟、修复 20 分钟、测试 10 分钟）。
+- **兼容性**：Windows 为主要验证平台，Linux/macOS 通过 `/bin/sh`、`which` 等分支支持；Node.js ≥ 20（本环境 v24.22.1）。
+- **可访问性**：dialog role/aria-label、触发器 aria-haspopup/aria-expanded、Esc 关闭、按钮原生 `button`、状态文字不只用颜色表达。
+- **隐私**：不主动上传状态；调用远端模型时发送 diff/相关文件内容；DSH 回退使用当前 provider，不额外保存密钥。
+
+## 10. 验收标准
+
+1. **引擎**：`auto` 在有 Codex 时选 Codex 且不调用 DSH；模拟无 Codex 时自动使用当前会话模型并完整修复、提交、复审通过；`codex/dsh` 显式模式行为正确；缺少引擎/模型时错误可操作。
+2. **状态闭环**：`clean / issues_found / awaiting_merge / max_rounds / blocked / cancelled / push_failed / merged / merged_local` 均被自动化测试覆盖。
+3. **安全**：路径穿越、绝对越界、`.git`（大小写）、符号链接逃逸、重复/缺失 oldText、未确认合并、脏工作区、分支/HEAD 漂移全部被拒绝且无副作用。
+4. **真实运行**：真实 Codex CLI 与真实 DSH 模型各完成一次端到端审查/修复/复审；真实 GUI 入口、非 Git 提示、面板状态、确认合并交互可见。
+5. **代码审查页 PR 审查入口**：真实 DSH 代码审查页识别到 PR（包括 `owner/repo #N`）后自动展开抽屉并默认自动发起审查，无需二次点击；取消勾选「自动审查」后点击「开始审查」可手动发起；两种入口都保留，抽屉运行态/终态、收起重开、取消、审查历史与缓存恢复可见；同 head 不重复调用模型，同源 API 未认证请求被拒绝。
+6. **交付物**：PRD、测试用例、原型、测试报告齐全；测试结果可由 `npm test` 复现；原型可由桌面/无头浏览器打开并完成关键交互。
+7. **代码审查页 PR 自动开始（v1.8）**：在代码审查页识别 `owner/repo #N`/`owner/repo!N`/完整 URL 后默认自动调用 `auto`，无需二次点击；页面激活状态同时兼容 `activePanelId` 与侧栏选中态；手动按钮保留，取消自动开关可回到纯手动；新增 PR 识别单测与原型自动开始场景。
+8. **PR 自动修复与评论（v1.4）**：开启自动修复时阻塞问题在隔离副本修复、提交、推送并复审通过，发布含修复轮次、问题清单和总结的审查说明；关闭自动修复仍发布只读审查说明；评论失败/未知不改变结论；修复轮次耗尽、推送失败、无有效改动、head 漂移均安全停止并记录正确终态与说明。
+8. **对话隔离（v1.7）**：普通对话中不出现 `codex-review · [代码审查] ...` 工具结果；非 Git/仓库不可达提示只在审查面板显示。默认工具/命令未注册；配置 `exposeChatControls:true` 后才可按 FR-09 调用。
+9. **PR 面板渲染隔离（v1.9 起，当前为内嵌面板）**：真实 DSH 代码审查页打开 GitHub/GitLab PR 详情后内嵌面板稳定出现，可打开「审查历史」并返回当前审查；渲染异常显示可读错误，不让 slot 静默移除面板，也不影响普通对话。
+10. **Codex 运行时回退（v2.1）**：`auto` 模式在 Codex CLI 缺失、模型被账号拒绝、认证失败、额度耗尽（`usage limit` / 购买额度提示）或环境异常时自动切换到当前会话已选择的 DSH 模型；回退检测读取完整 stdout/stderr 与最近日志，不因截断错误信息漏判；显式 `engine:codex` 不切换，保留原始错误供用户处理。
+11. **DSH 模型目录加载（v2.2）**：PR 抽屉从 `uiSession.current` 的 `StandardSourceBinding.props.sessionId` 读取会话 ID，DSH 模型下拉显示已加载模型而不是一直显示“读取模型目录中…”；显式选择的 DSH 模型通过审查配置持久化并用于下一次审查。
+12. **内置 PR 卡片与选中 PR 作用域（v2.3–v2.7）**：代码审查页复用 Forge 自带 PR 列表，插件按规范化 URL 维护审查状态；点击卡片上的「Codex 审查」只把该 PR 设为当前审查目标，抽屉不再显示并行列表，切换不取消其他任务的既有运行状态；4 秒轮询刷新状态。
+13. **完整 PR URL 去重（v2.4）**：`/pull/N`、`/pull/N/files`、`/pull/N/commits/<sha>`、带查询参数或尾斜杠的 GitHub 链接，以及 GitLab MR 的 `/-/merge_requests/N` 子页面，均归一到同一 PR；GitHub 通知/评论区复制的链接不会生成重复评审行或重复任务。
+14. **审查模型下拉框主题一致（v2.5）**：审查引擎与 DSH 模型两个原生 `select` 控件及其 `option` 显式使用 `--dsw-alias-label-primary`、`--dsw-alias-bg-layer-2`、`--dsw-alias-border-l2`（带 `CanvasText`/`Canvas` 回退）；真实 DSH 深色主题下控件与展开列表文字可读，不再出现白底浅字或背景不跟随主题。
+15. **评审列表位置纠偏（v2.6–v2.7）**：移除自动审查浮层内的「评审列表」与每项后台审查按钮；v2.6 曾试点独立侧栏，v2.7 根据用户反馈撤销该并列入口，改为在内置 PR 卡片注册动作，点击后通过 `codex-review:select-pr` 事件限定当前审查目标，满足“切到哪个 PR，就是哪个 PR 的审查操作，不会影响其他 PR”。
+16. **PR 面板仅存在于代码审查 PR 详情页**：普通对话页不出现 PR 审查面板；只有 `[data-forge-review-detail]` 存在时才在当前 PR 详情的原生右栏 `<aside>` 内挂载 `#codex-review-dock-host`；离开页面即卸载展示但后台任务继续，返回对应 PR 后恢复。
+17. **PR 面板内嵌原型对齐（v3.1–v3.3）**：打开代码审查页的 PR 详情，在原生合并/检查/评审卡片下方直接显示本插件面板，默认「代码审查 / 审查日志」双 Tab；卡片头部保留状态徽标与「用 Codex 审查」动作，点击只登记/选中 PR（不再打开独立右栏 tab）。从 PR #A 切到 #B（同平台或 GitHub↔GitLab 跨平台）面板立即按新 PR URL 重载、无旧状态残留；面板高度随原生右栏与视口自适应，颜色随 DSH 主题切换。旧浮窗默认不注册，仅 `localStorage.codex-review:legacyOverlay='1'` 回退。
+
+## 11. 风险、假设与限制
+
+| 风险/限制 | 影响 | 缓解 |
+| --- | --- | --- |
+| 模型误报/漏报 | 自动修复偏离预期 | 仅处理 blocker/high；最小改动；独立复审；最多 10 轮；用户确认合并 |
+| DSH 修复只能精确文本替换 | 复杂重构无法自动完成 | oldText 唯一校验；失败中止；提示人工处理 |
+| 大 diff/文件截断 | 审查覆盖不完整 | 明确截断提示；建议拆分提交/改动 |
+| 工作区包含无关未提交改动 | 修复提交一并带上 | README 与 PRD 明示；建议启动前保持工作区聚焦 |
+| Codex 存在但账号/模型/额度不可用 | 模型被拒或额度耗尽会导致审查失败 | `model` 默认留空；auto 模式读取完整输出并检测模型/环境/额度失败后自动回退 DSH；显式 `engine:codex` 保留明确错误 | 
+| DSH 无 Codex 沙箱隔离 | 提示注入/数据外发风险 | 路径/写前校验；模型仅返回编辑方案；合规评估 provider |
+| 自动修复提交被后续修改 | 合并未审查代码 | `approvedHead` + 当前分支 + 干净工作区门禁 |
+| PR 自动修复误推远端 | 影响协作者分支 | 隔离副本、headSha 校验、只处理阻塞问题、普通 push 不 force、不合并；用户可关闭自动修复 |
+| PR 评论发布失败或权限不足 | 审查说明缺失 | 记录 failed/unknown 并保留审查结论；`commenting` 期间等待，可人工确认重发 |
+| PR 评论包含敏感代码信息 | 可见性合规风险 | 发布前提示；用户可设 `prComment: false` 关闭 |
+| 测试环境 Windows 特有行为 | 跨平台差异 | 抽象命令；Linux/macOS 路径由静态检查覆盖，后续在 CI 补跑 |
+| 聊天控件默认关闭 | 模型不能主动启动审查 | 面板始终可用；需要模型驱动时显式设 `exposeChatControls:true` |
+
+## 12. 里程碑建议
+
+| 阶段 | 内容 | 出口条件 |
+| --- | --- | --- |
+| M1 需求与设计 | PRD、状态机、交互原型评审 | 本文档与原型通过评审 |
+| M2 工程实现 | 服务、引擎、UI、工具/命令 | 功能开发完成，P0 冒烟通过 |
+| M3 全面测试 | 自动化 + 真实引擎/GUI 回归 | P0/P1 用例通过，缺陷修复回归 |
+| M4 发布 | 文档、配置说明、已知限制 | 测试报告签署，用户可安装使用 |

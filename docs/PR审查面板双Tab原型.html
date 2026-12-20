@@ -1,0 +1,1228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>代码审查面板 · 检查失败自动修复原型</title>
+<style>
+  :root{
+    --bg:#141416; --panel:#1b1b1e; --panel2:#202024; --line:#2c2c31;
+    --text:#e6e6e8; --muted:#9a9aa2; --dim:#6c6c75;
+    --accent:#5b8cff; --green:#3fb950; --green-text:#7fcf8c; --amber:#d29922; --amber-text:#f0c060;
+    --red:#f05b5b; --red-text:#ff9b9b; --blue-text:#9dc0ff; --run-text:#7aa8ff; --chip:#2a2a30;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{height:100dvh;display:flex;flex-direction:column;background:#0c0c0e;color:var(--text);font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:13px;line-height:1.5;overflow:hidden}
+  button{font-family:inherit}
+  ::-webkit-scrollbar{width:8px;height:8px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#34343b;border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+
+  /* 原型说明条（不属于产品界面） */
+  .demo-bar{flex:none;height:44px;background:#101014;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 16px;white-space:nowrap}
+  .demo-bar .tag{font-size:11px;color:var(--accent);border:1px solid #354a7a;background:#18223c;padding:2px 8px;border-radius:5px;font-weight:600}
+  .demo-bar .hint{color:var(--muted);font-size:12px;margin-left:4px}
+  .demo-bar .spacer{flex:1}
+  .demo-bar .demo-btn{background:#202024;color:#c9c9cf;border:1px solid var(--line);padding:5px 11px;border-radius:6px;cursor:pointer;font-size:12px;transition:.15s}
+  .demo-bar .demo-btn:hover{border-color:#4a5f8f;color:#fff}
+  .demo-bar .demo-btn.on{background:#1c2d52;border-color:#4c74c9;color:#cfe0ff;font-weight:600}
+  .demo-bar .demo-label{font-size:11.5px;color:var(--muted);white-space:nowrap}
+  .demo-bar .demo-select{background:#17171b;color:#c9c9cf;border:1px solid var(--line);border-radius:6px;padding:4px 7px;font-size:12px;font-family:inherit;outline:none;max-width:156px}
+  .demo-bar .demo-select:focus{border-color:#4c74c9}
+  .demo-bar .demo-select:disabled{opacity:.55;cursor:default}
+  @media (max-width:1480px){.demo-bar .tag{display:none}}
+  .fit-pill{font-size:11px;color:var(--green-text);background:#12331f;border:1px solid #1f5a33;border-radius:10px;padding:2px 9px;font-weight:600}
+  .fit-pill.bad{color:#ff9b9b;background:#3a1a1a;border-color:#6b3030}
+
+  /* 不用固定像素高度：说明条之外的剩余视口高度全部分配给工作区，窗口怎么变，右侧栏就怎么伸缩 */
+  .app{flex:1 1 0;display:grid;grid-template-columns:270px 320px minmax(0,1fr);min-height:0;overflow:hidden}
+
+  /* 左侧 DSH 导航（示意） */
+  .rail{background:var(--bg);border-right:1px solid var(--line);padding:14px 12px;overflow:hidden;min-height:0}
+  .brand{display:flex;align-items:center;gap:8px;padding:4px 10px 14px;font-weight:700;font-size:18px;letter-spacing:-.2px}
+  .brand .h{color:#f4f4f6}
+  .brand .har{color:#8f8f98;font-size:9px;border:1px solid #34343a;padding:1px 5px;border-radius:3px;font-weight:600;letter-spacing:.4px}
+  .newchat{width:100%;background:#232327;border:1px solid #34343a;border-radius:8px;padding:9px 12px;text-align:center;color:var(--text);cursor:pointer;margin-bottom:14px;font-size:13px}
+  .nav{display:flex;align-items:center;gap:10px;padding:8px 11px;border-radius:7px;color:#b4b4bc;cursor:default;font-size:13px}
+  .nav.active{background:#25252b;color:#fff;font-weight:600}
+  .nav .ic{width:18px;text-align:center;color:#8b8b94;font-size:13px}
+  .nav.active .ic{color:#e6e6e8}
+  .nav .dot{margin-left:auto;width:6px;height:6px;border-radius:50%;background:var(--green)}
+  .rail h4{color:var(--dim);font-size:11px;font-weight:600;padding:14px 11px 6px;letter-spacing:.3px}
+  .ws{display:flex;align-items:center;gap:8px;padding:7px 11px;color:#a7a7b0;font-size:12.5px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ws.on{color:#fff;background:#1e1e23}
+  .ws .ic{color:#7d7d87;flex:none}
+
+  /* PR 列表 */
+  .sessions{background:#19191c;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .s-head{display:flex;align-items:center;justify-content:space-between;padding:15px 16px 9px;font-weight:650;font-size:14px}
+  .s-head .tools{display:flex;gap:12px;color:var(--muted);font-size:15px;cursor:default}
+  .search{margin:4px 14px 10px;background:#202024;border:1px solid var(--line);border-radius:7px;padding:8px 11px;color:var(--dim);display:flex;align-items:center;gap:8px;font-size:12px}
+  .grp{padding:10px 16px 5px;color:var(--muted);font-size:12px;display:flex;align-items:center;gap:6px}
+  .card{display:block;width:calc(100% - 16px);text-align:left;padding:11px 13px;margin:3px 8px;border-radius:8px;cursor:pointer;border:1px solid transparent;background:transparent;color:inherit}
+  .card:hover{background:#202025}
+  .card.sel{background:#26262c;border-color:#36363e}
+  .card .t{color:var(--text);font-size:13px;line-height:1.45;font-weight:500}
+  .card .meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:7px;color:var(--dim);font-size:11px}
+  .card .meta .who{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .badge{display:inline-flex;align-items:center;gap:5px;font-size:10.5px;padding:2px 8px;border-radius:10px;font-weight:600;white-space:nowrap;line-height:1.6;flex:none}
+  .badge .p{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+  .badge.gray{background:#2a2a30;color:#a9a9b2}
+  .badge.blue{background:#183057;color:var(--blue-text)}
+  .badge.amber{background:#3a2e10;color:var(--amber-text)}
+  .badge.green{background:#12331f;color:var(--green-text)}
+  .badge.red{background:#3a1a1a;color:var(--red-text)}
+  .empty{padding:8px 16px;color:var(--dim);font-size:11.5px}
+
+  /* 工作区：forge PR 详情 */
+  .workspace{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:#151517}
+  .pr-head{flex:none;padding:16px 24px 0;min-width:0}
+  .open{display:inline-flex;align-items:center;gap:6px;background:#12331f;color:#56d364;padding:2px 10px;border-radius:12px;font-size:11px;font-weight:600;margin-bottom:8px;line-height:1.6}
+  .pr-head h1{font-size:22px;line-height:30px;font-weight:650;margin-bottom:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .subline{color:var(--muted);font-size:12px;line-height:18px;margin-bottom:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .subline b{color:#c9c9cf;font-weight:600}
+  .pr-tabs{display:flex;gap:24px;border-bottom:1px solid var(--line);height:36px}
+  .pr-tabs span{display:inline-flex;align-items:center;padding:0 2px;color:var(--muted);font-size:12.5px;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+  .pr-tabs span.on{color:#fff;border-bottom-color:var(--accent);font-weight:600}
+  .detail-body{flex:1 1 0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 372px;overflow:hidden}
+  .pr-doc{padding:14px 24px 24px;overflow-y:auto;min-width:0;min-height:0}
+  .sec{margin-bottom:22px}
+  .sec h2{font-size:16px;line-height:24px;margin-bottom:10px;font-weight:650}
+  .bullet{display:flex;gap:9px;padding:6px 0;color:#cfcfd4;font-size:13px;line-height:1.65}
+  .bullet::before{content:"•";color:#cfcfd4;flex:none}
+  .verify{background:#19191c;border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+  .vrow{display:flex;justify-content:space-between;gap:24px;padding:5px 0;color:#cfcfd4;font-size:12.5px}
+  .vrow span:last-child{color:var(--green-text);white-space:nowrap}
+  .envbox{color:#c9c9cf;font-size:12.5px;line-height:1.75}
+  .envbox code{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;background:#202024;border:1px solid #2e2e34;border-radius:4px;padding:1px 5px;color:#b8c7e8}
+
+  /* 右侧栏：三个原生块 + 我们的审查面板 */
+  .facts{
+    display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0;overflow:hidden;
+    padding:0 14px 14px 0;
+  }
+  .native-stack{display:flex;flex-direction:column;gap:12px;flex:none;min-width:0}
+  .native-card{background:#1b1b1e;border:1px solid var(--line);border-radius:8px;padding:11px 12px;min-width:0}
+  .nc-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:20px}
+  .nc-title{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:650;color:#ececef}
+  .nc-title svg{width:14px;height:14px;color:#9a9aa2;flex:none}
+  .nc-status{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;white-space:nowrap}
+  .nc-status.green{color:var(--green-text)}
+  .nc-status.muted{color:var(--muted);font-weight:500}
+  .nc-status.red{color:var(--red-text)}
+  .nc-status.blue{color:var(--run-text)}
+  .nc-sub{display:flex;align-items:center;gap:6px;margin-top:8px;color:var(--muted);font-size:11.5px;line-height:17px}
+  .nc-sub svg{width:12px;height:12px;color:var(--dim);flex:none}
+  .nc-sub.blue{color:var(--run-text);font-weight:500}
+  .nc-sub .plus{font-size:14px;line-height:14px;color:var(--run-text)}
+  .nc-check-item{display:flex;align-items:center;gap:7px;margin-top:8px;min-width:0;font-size:11.5px;line-height:17px}
+  .nc-check-ic{width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+  .nc-check-ic.red{color:var(--red)}
+  .nc-check-name{color:#e6e6e8;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .nc-check-dur{margin-left:auto;color:var(--muted);font-size:10.5px;white-space:nowrap;flex:none}
+  .nc-check-dur.run{color:var(--run-text)}
+  .spin{display:inline-block;width:11px;height:11px;border:1.5px solid rgba(122,168,255,.28);border-top-color:var(--run-text);border-radius:50%;animation:spin 1s linear infinite;flex:none}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .nc-person{display:flex;align-items:center;gap:7px;margin-top:8px;min-width:0;font-size:11px;line-height:18px}
+  .nc-person .avatar{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;flex:none;color:#fff}
+  .nc-person .avatar.bot{background:linear-gradient(135deg,#4f6fa8,#2c3c5e)}
+  .nc-person .avatar.user{background:linear-gradient(135deg,#c6905a,#7a5434)}
+  .nc-person .pname{font-weight:600;color:#dcdce1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .nc-person .ptag{font-size:9.5px;color:var(--muted);background:#26262b;border-radius:4px;padding:0 4px;line-height:15px;flex:none}
+  .nc-person .pmeta{margin-left:auto;white-space:nowrap;flex:none;color:var(--muted);font-size:10.5px}
+  .nc-person .pmeta.ok{color:var(--green-text)}
+
+  /* 我们的审查面板：不设固定高度，始终弹性占满右侧栏剩余空间 */
+  .dock{
+    position:relative;flex:1 1 0;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;
+    background:#1b1b1e;border:1px solid var(--line);border-radius:8px;
+  }
+  .dock-tabs{flex:none;height:38px;display:flex;align-items:stretch;gap:20px;padding:0 14px;border-bottom:1px solid var(--line);background:#1b1b1e}
+  .dock-tab{
+    display:inline-flex;align-items:center;gap:6px;padding:0 2px;background:none;border:none;
+    border-bottom:2px solid transparent;margin-bottom:-1px;color:var(--muted);font-size:12px;font-weight:500;
+    cursor:pointer;white-space:nowrap;transition:color .12s
+  }
+  .dock-tab:hover{color:#d4d4da}
+  .dock-tab.on{color:#f0f0f2;font-weight:650;border-bottom-color:var(--accent)}
+  .dock-tab .tdot{display:inline-block;width:6px;height:6px;border-radius:50%;background:transparent;flex:none}
+  .dock-tab.on .tdot{background:var(--accent)}
+  .dock-tab .cnt{font-size:10px;font-weight:600;line-height:16px;min-width:19px;padding:0 5px;border-radius:8px;background:#26262b;color:#8a8a92;text-align:center}
+  .dock-tab.on .cnt{background:#183057;color:var(--blue-text)}
+  .dock-gear{
+    margin-left:auto;align-self:center;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;
+    padding:3px 8px;border-radius:6px;border:1px solid var(--line);background:#232329;color:var(--muted);
+    font-size:11px;line-height:1.5;cursor:pointer;transition:.12s
+  }
+  .dock-gear:hover{border-color:#41414b;color:#d4d4da}
+  .dock-gear.on{background:#1c2d52;border-color:#4c74c9;color:var(--blue-text)}
+
+  /* 审查模型设置：从面板头部入口打开，覆盖在面板内容区；高度不足时内部滚动 */
+  .settings-layer{position:absolute;inset:38px 0 0 0;z-index:4;background:#1b1b1e;padding:14px;overflow-y:auto;display:flex;flex-direction:column;gap:9px}
+  .settings-card{display:flex;flex-direction:column;gap:7px;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel2)}
+  .settings-title{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:11.5px;font-weight:650;color:var(--text)}
+  .mchip{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:600;line-height:1.6;white-space:nowrap}
+  .mchip.purple{color:#b39aff;background:rgba(124,58,237,.18)}
+  .mchip.cyan{color:#67d5ff;background:rgba(14,165,233,.16)}
+  .mchip.amber{color:var(--amber-text);background:rgba(210,153,34,.16)}
+  .field{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+  .field label{flex:none;font-size:11.5px;color:var(--muted);white-space:nowrap}
+  .field select,.field input{
+    flex:1 1 130px;min-width:0;color:var(--text);font-family:inherit;font-size:11.5px;line-height:18px;
+    padding:4px 7px;border-radius:8px;border:1px solid var(--line);background:#17171a;outline:none
+  }
+  .field input{flex-basis:120px}
+  .field select:focus,.field input:focus{border-color:#4c74c9}
+  .field input::placeholder{color:#686872}
+  .settings-divider{height:1px;background:var(--line);margin:2px 0 1px}
+  .rounds-field{margin-top:1px}
+  .rounds-control{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
+  .stepper{display:inline-flex;align-items:center;height:27px;border:1px solid var(--line);border-radius:8px;background:#17171a;overflow:hidden}
+  .stepper button{appearance:none;width:26px;height:100%;border:none;background:#202024;color:#c9c9cf;font-size:14px;line-height:1;cursor:pointer}
+  .stepper button:hover{background:#26324a;color:#fff}
+  .stepper button:disabled{opacity:.32;cursor:default;background:#202024;color:#c9c9cf}
+  .stepper input{
+    flex:0 0 34px;width:34px;height:100%;padding:0;border:none;border-left:1px solid var(--line);border-right:1px solid var(--line);
+    border-radius:0;background:#17171a;color:var(--text);text-align:center;font-family:inherit;font-size:12px;font-weight:650;
+    appearance:textfield;-moz-appearance:textfield;outline:none
+  }
+  .stepper input::-webkit-inner-spin-button,.stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+  .stepper:focus-within{border-color:#4c74c9}
+  .stepper-unit{font-size:11.5px;color:var(--muted)}
+  .rounds-presets{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+  .rounds-presets .preset-label{font-size:11px;color:var(--dim);margin-right:1px}
+  .preset{appearance:none;border:1px solid var(--line);background:#1b1b1f;color:var(--muted);border-radius:6px;padding:1px 8px;font-size:11px;line-height:18px;cursor:pointer}
+  .preset:hover{border-color:#41414b;color:#d4d4da}
+  .preset.on{border-color:#4c74c9;background:#1c2d52;color:#cfe0ff;font-weight:600}
+  .save-settings{
+    align-self:stretch;text-align:center;appearance:none;border:1px solid var(--accent);background:var(--accent);color:#fff;
+    padding:4px 11px;border-radius:8px;font-size:11.5px;font-weight:600;line-height:18px;cursor:pointer
+  }
+  .save-settings:hover{background:#6a98ff;border-color:#6a98ff}
+  .settings-hint{font-size:11px;line-height:1.55;color:var(--muted);opacity:.78}
+  .settings-notice{font-size:11.5px;line-height:1.5;color:var(--green-text);background:rgba(63,185,80,.12);border:1px solid rgba(63,185,80,.22);border-radius:7px;padding:6px 9px}
+
+  .review-pane{flex:1 1 0;min-height:0;display:flex;flex-direction:column;padding:14px 14px 12px;overflow:hidden}
+  .review-scroll{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden}
+  .ph{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;min-width:0}
+  .ph .id{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .ph .id b{color:#f0f0f2;font-weight:650}
+  .ph .id .num{color:var(--muted);font-weight:600;margin-left:2px}
+  .src{flex:none;border:1px dashed #33333a;background:#161619;border-radius:5px;padding:5px 8px;font-size:10.5px;color:var(--dim);line-height:1.6;margin-bottom:12px}
+  .src .u{color:var(--run-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .steps{flex:none;display:flex;gap:4px;margin-bottom:14px}
+  .step{flex:1 1 0;text-align:center;font-size:10px;color:var(--dim)}
+  .step .b{height:6px;border-radius:3px;background:#2e2e34;margin-bottom:5px}
+  .step.done{color:var(--green-text)} .step.done .b{background:var(--green)}
+  .step.cur{color:var(--blue-text)} .step.cur .b{background:var(--accent)}
+  .step.paused{color:var(--amber-text)} .step.paused .b{background:var(--amber)}
+  .step.err{color:var(--red-text)} .step.err .b{background:var(--red)}
+  /* 原生 CI 检查失败后的自动修复卡片：与审查问题分开展示，所有状态共享同一自适应高度 */
+  .ci-card{flex:none;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:11px 12px;margin-bottom:12px}
+  .ci-card.red{border-color:rgba(240,91,91,.34)}
+  .ci-card.amber{border-color:rgba(210,153,34,.36)}
+  .ci-card.blue{border-color:rgba(91,140,255,.38)}
+  .ci-card.green{border-color:rgba(63,185,80,.34)}
+  .ci-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+  .ci-title{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;color:#ececef;white-space:nowrap}
+  .ci-title svg{width:14px;height:14px;flex:none;color:var(--muted)}
+  .ci-card.red .ci-title svg{color:var(--red-text)} .ci-card.amber .ci-title svg{color:var(--amber-text)} .ci-card.blue .ci-title svg{color:var(--run-text)} .ci-card.green .ci-title svg{color:var(--green-text)}
+  .ci-chip{display:inline-flex;align-items:center;gap:5px;flex:none;padding:1px 8px;border-radius:999px;font-size:10.5px;font-weight:650;line-height:1.6;white-space:nowrap}
+  .ci-chip .p{width:5px;height:5px;border-radius:50%;background:currentColor;flex:none}
+  .ci-chip.red{color:var(--red-text);background:rgba(240,91,91,.14)}
+  .ci-chip.amber{color:var(--amber-text);background:rgba(210,153,34,.16)}
+  .ci-chip.blue{color:var(--run-text);background:rgba(91,140,255,.16)}
+  .ci-chip.green{color:var(--green-text);background:rgba(63,185,80,.14)}
+  .ci-chip.gray{color:var(--muted);background:#2a2a30}
+  .ci-row{display:flex;align-items:center;gap:7px;margin-top:8px;min-width:0;font-size:11.5px;line-height:17px}
+  .ci-row .ci-ic{width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--red)}
+  .ci-row b,.ci-progress b{font-weight:650;color:#f0f0f2}
+  .ci-dur{margin-left:auto;color:var(--muted);font-size:10.5px;white-space:nowrap;flex:none}
+  .ci-progress{display:flex;align-items:flex-start;gap:8px;margin-top:8px;font-size:11.5px;line-height:17px;color:#d4d4da;min-width:0}
+  .ci-progress .spin{margin-top:2px}
+  .ci-progress .mark{flex:none;font-weight:700}
+  .ci-progress .mark.ok{color:var(--green)} .ci-progress .mark.err{color:var(--red-text)} .ci-progress .mark.warn{color:var(--amber-text)}
+  .ci-note{margin-top:6px;font-size:11px;line-height:1.6;color:var(--muted)}
+  .ci-meta{display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:6px;font-size:10.5px;line-height:1.6;color:var(--dim)}
+  .ci-meta b{color:#b8c7e8;font-weight:600}
+  .issues-card{
+    flex:0 1 auto;min-height:84px;display:flex;flex-direction:column;overflow:hidden;
+    background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px;
+  }
+  .issues-head{flex:none;display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:12px;font-weight:650;color:var(--muted)}
+  .issues-head .count{font-weight:500;color:var(--dim)}
+  .issues-head .count.pending{color:var(--amber-text)}
+  .issues-list{min-height:0;overflow-y:auto;margin-top:4px}
+  .issue{display:flex;align-items:flex-start;gap:8px;padding:6px 0;border-top:1px solid #28282e;font-size:11.5px;line-height:1.5}
+  .issue:first-child{border-top:none}
+  .issue .n{width:19px;flex:none;font-weight:700;font-size:11px;color:var(--amber);padding-top:1px}
+  .issue .txt{flex:1 1 auto;min-width:0;color:#c9c9cf;word-break:break-word}
+  .issue .lvl{flex:none;font-size:9.5px;line-height:1.55;padding:1px 6px;border-radius:8px;background:#2a2a30;color:#a9a9b2}
+  .issue.fixed .n{color:var(--green)} .issue.fixed .txt{color:var(--green-text)}
+  .issues-empty{padding:6px 0 2px;font-size:11.5px;color:var(--dim)}
+  .resume-note{
+    flex:none;display:flex;align-items:flex-start;gap:8px;margin-top:10px;padding:8px 10px;border-radius:7px;
+    background:rgba(210,153,34,.10);border:1px solid rgba(210,153,34,.28);color:#e8d4a2;font-size:11px;line-height:1.55
+  }
+  .resume-note .rn-ic{flex:none;color:var(--amber-text);font-size:13px;line-height:1.35}
+  .resume-note b{display:block;color:var(--amber-text);font-size:11.5px;font-weight:650;margin-bottom:1px}
+  .resume-note .rn-meta{display:block;margin-top:2px;color:#bfa970}
+  .review-gap{flex:1 1 auto;min-height:12px}
+  .actions{flex:none;display:flex;gap:8px;padding-top:12px;border-top:1px solid #25252a}
+  .btn{flex:1 1 0;appearance:none;border:1px solid var(--line);background:#232329;color:var(--text);padding:7px 0;border-radius:6px;font-size:11.5px;font-weight:500;line-height:1.5;cursor:pointer}
+  .btn:hover{border-color:#41414b;background:#292930}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .btn.primary:hover{background:#6a98ff;border-color:#6a98ff}
+  .btn.warn{color:var(--amber-text);border-color:#6b5521;background:rgba(210,153,34,.12);font-weight:600}
+  .btn.warn:hover{background:rgba(210,153,34,.20);border-color:#8d7130}
+  .btn.danger{color:var(--red-text);border-color:#6b3030;background:rgba(240,91,91,.08);font-weight:500}
+  .btn.danger:hover{background:rgba(240,91,91,.16);border-color:#8d4040}
+  .btn.disabled{opacity:.6;cursor:default}
+  .btn.disabled:hover{background:var(--accent);border-color:var(--accent)}
+
+  /* 审查日志 tab：独占面板全部剩余高度，只在日志区内部滚动 */
+  .log-pane{flex:1 1 0;min-height:0;display:flex;padding:12px 14px 14px;overflow:hidden}
+  .log-view{
+    flex:1 1 0;min-height:0;overflow-y:auto;background:#101012;border:1px solid #26262b;border-radius:6px;
+    padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:11px;line-height:1.78;color:#8a8a92;word-break:break-word;white-space:pre-wrap
+  }
+  .ll.ok{color:var(--green-text)}
+  .ll.err{color:var(--red-text)}
+  .ll.run{color:var(--run-text)}
+  .ll.warn{color:var(--amber-text)}
+  .ll.dim{color:#8a8a92}
+
+  .toast{position:fixed;top:58px;left:50%;transform:translateX(-50%);background:#1a2740;border:1px solid #2f4570;color:#a9c4ff;padding:8px 16px;border-radius:7px;font-size:12px;z-index:99;pointer-events:none}
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <span class="tag">交互原型 · 检查失败修复</span>
+  <span class="hint">示例：</span>
+  <button type="button" class="demo-btn on" data-pr="57">juxinbao #57 · 检查失败</button>
+  <button type="button" class="demo-btn" data-pr="5">juxinbao #5 · 已中断可继续</button>
+  <button type="button" class="demo-btn" data-pr="46">livops-stack #46 · 修复中</button>
+  <button type="button" class="demo-btn" data-pr="912">nova-helper !912 · 通过</button>
+  <span class="demo-label" id="ciOutcomeWrap">模拟结果：
+    <select class="demo-select" id="ciOutcomeSel" aria-label="模拟检查修复结果">
+      <option value="pass">第 1 轮后通过</option>
+      <option value="second">第 2 轮后通过</option>
+      <option value="exhausted">达到轮次上限</option>
+      <option value="blocked">非代码故障</option>
+    </select>
+  </span>
+  <span class="spacer"></span>
+  <span class="fit-pill" id="fitPill">随窗口高度自适应 ✓</span>
+</div>
+
+<div class="app">
+  <!-- DSH 左侧导航（示意） -->
+  <aside class="rail">
+    <div class="brand"><span class="h">deepseek</span><span class="har">HARNESS</span></div>
+    <button type="button" class="newchat">＋ 新会话</button>
+    <div class="nav"><span class="ic">⌂</span>插件</div>
+    <div class="nav"><span class="ic">▦</span>插件市场</div>
+    <div class="nav"><span class="ic">♧</span>我的团队</div>
+    <div class="nav"><span class="ic">◷</span>自动化任务</div>
+    <div class="nav"><span class="ic">◈</span>上下文洞察</div>
+    <div class="nav active"><span class="ic">✓</span>代码审查<span class="dot"></span></div>
+    <div class="nav"><span class="ic">⇄</span>会话同步</div>
+    <div class="nav"><span class="ic">⋯</span>更多</div>
+    <h4>工作区</h4>
+    <div class="ws on"><span class="ic">✓</span>代码审查</div>
+    <div class="ws"><span class="ic">▤</span>会话同步</div>
+    <div class="ws"><span class="ic">▤</span>部署本项目到该测试环境</div>
+    <div class="ws"><span class="ic">▤</span>dsh-gzh-studio</div>
+    <div class="ws"><span class="ic">▤</span>插件商用化与验收</div>
+  </aside>
+
+  <!-- PR 列表 -->
+  <aside class="sessions">
+    <div class="s-head"><span>代码审查</span><span class="tools">⟳ ⚙</span></div>
+    <div class="search">🔍 搜索，或粘贴变更请求链接</div>
+    <div class="grp">待我审查　0</div>
+    <div class="empty">没有变更请求</div>
+    <div class="grp">我创建的　3</div>
+    <div id="prList"></div>
+  </aside>
+
+  <!-- PR 详情 -->
+  <main class="workspace">
+    <header class="pr-head">
+      <div class="open">● 开放</div>
+      <h1 id="prTitle"></h1>
+      <div class="subline" id="prSub"></div>
+      <div class="pr-tabs"><span class="on">概要</span><span id="prChange"></span><span>对话</span></div>
+    </header>
+    <div class="detail-body">
+      <article class="pr-doc" id="prDoc"></article>
+      <aside class="facts" id="facts">
+        <div class="native-stack" id="native"></div>
+        <section class="dock" id="dock"></section>
+      </aside>
+    </div>
+  </main>
+</div>
+
+<script>
+const ICON = {
+  conflict:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="3.5" r="1.8"/><circle cx="4" cy="12.5" r="1.8"/><circle cx="12" cy="3.5" r="1.8"/><path d="M4 5.3v5.4M12 5.3c0 3-2.5 4-8 4"/></svg>',
+  check:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8l5 2v3.7c0 3-2 5.4-5 6.7-3-1.3-5-3.7-5-6.7V3.8l5-2z"/><path d="M5.7 8l1.7 1.7 3-3.3"/></svg>',
+  review:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 3.2h11.6v8.2H8.2l-3 2.2v-2.2H2.2z"/><path d="M5 6.1h6M5 8.4h4"/></svg>',
+  chevron:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>',
+  fail:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><path d="M6 6l4 4M10 6l-4 4"/></svg>',
+  rerun:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8a4.8 4.8 0 0 1 8.2-3.4L13 6.2"/><path d="M13 2.8v3.4h-3.4"/><path d="M12.8 8a4.8 4.8 0 0 1-8.2 3.4L3 9.8"/><path d="M3 13.2V9.8h3.4"/></svg>'
+};
+
+const CI_KEY = '57';
+const DATA = {
+  '57': {
+    repo:'juxinbao', num:'#57', url:'https://github.com/sylvanxiao2/juxinbao/pull/57',
+    title:'优化通知模板预览与撤回权限校验',
+    sub:'sylvanxiao2 · <b>1 小时前创建</b> · <b>2 分钟前更新</b> · <b>fix/notice-regression</b> → main',
+    change:'变更 +318 −46',
+    bullets:[
+      '优化通知模板预览，支持按角色展示可替换字段和示例数据。',
+      '收紧通知撤回接口的受众校验，补齐通知撤回与重发回归用例。'
+    ],
+    verify:[
+      ['Java 后端编译','通过'],
+      ['通知模块单元测试','通过'],
+      ['Chrome 回归（远端 CI）','1 项失败']
+    ],
+    envTitle:'测试环境更新',
+    envText:'部署本次分支即可，无需数据库迁移。',
+    ci:true,
+    native:{
+      conflicts:'无冲突',
+      checks:{tone:'red',text:'1 项失败',items:[{name:'regression',duration:'39 秒',state:'failed'}],sub:'重跑失败项',subIcon:'rerun'},
+      reviews:{text:'尚未请求评审',tone:'muted',rows:[]}
+    },
+    badge:{tone:'amber',text:'审查通过 · 检查失败'},
+    steps:['idle','idle','idle','idle'],
+    issues:[],
+    logs:[
+      ['dim','14:52:01 已加载审查状态 resolvePr(juxinbao#57)'],
+      ['dim','14:52:02 审查引擎：Codex CLI (codex.exe)'],
+      ['ok','14:52:08 代码审查完成，未发现阻塞问题'],
+      ['warn','14:52:10 原生检查 regression 失败（39 秒）'],
+      ['dim','14:52:10 尚未读取失败日志，未修改代码']
+    ]
+  },
+  '5': {
+    repo:'juxinbao', num:'#5', url:'https://github.com/sylvanxiao2/juxinbao/pull/5',
+    title:'支持站内通知撤回、原编号重发和删除',
+    sub:'sylvanxiao2 · <b>2 小时前创建</b> · <b>10 分钟前更新</b> · <b>codex/notice-lifecycle</b> → main',
+    change:'变更 +1,443 −236',
+    bullets:[
+      '支持已发送通知撤回，以及撤回后沿用同一编号编辑重发。',
+      '为编辑重发和查看显示对应入口，新增独立删除权限、二次确认和删除审计。',
+      '员工端按最新状态更新列表、未读提示及正文和附件访问。'
+    ],
+    verify:[
+      ['Java 后端编译','通过'],
+      ['隔离数据库接口回归（含重复撤回、重发、收件范围、附件授权及重复删除）','通过'],
+      ['普通版与独立 HTML 的 Chrome 全量回归','通过']
+    ],
+    envTitle:'测试环境更新',
+    envText:'按顺序执行 <code>020-notice-withdrawal.sql</code>、<code>021-notice-resend.sql</code>、<code>022-notice-deletion.sql</code>，部署此版本，再检查测试角色的「撤回通知」和「删除通知」权限。',
+    native:{
+      conflicts:'无冲突',
+      checks:{text:'1 项检查全部通过',sub:'显示全部 1 项'},
+      reviews:{text:'尚未请求评审',tone:'muted',rows:[]}
+    },
+    badge:{tone:'amber',text:'已中断 · 待修复 1 项'},
+    steps:['done','done','paused','idle'],
+    issues:[
+      {num:'#1',title:'All-employee resend can fail audience validation',severity:'高',fixed:false}
+    ],
+    primary:{label:'继续审查',action:'resume',disabled:false},
+    resume:{
+      restartFallback:true,
+      title:'第 1 轮审查已完成，可从这里接着修复',
+      note:'发现 1 项阻塞问题，进程在准备隔离工作副本时中断；尚未产生修复提交。继续审查会沿用本轮审查结果，直接从第 1 轮修复继续，不重复跑已完成的审查。',
+      meta:'检查点：第 1 轮审查完成 · 修复 0/3 轮 · 阻塞 1 项未解决'
+    },
+    logs:[
+      ['dim','13:37:56 已加载审查状态 resolvePr(juxinbao#5)'],
+      ['dim','13:37:56 审查引擎：Codex CLI (codex.exe)'],
+      ['dim','13:37:56 审查分支：codex/notice-lifecycle → main'],
+      ['dim','13:37:57 第 1 轮审查开始'],
+      ['ok','13:38:02 第 1 轮审查完成，发现 1 项阻塞问题'],
+      ['dim','13:38:02 问题位置：src/main/java/com/juxinbao/notice/NoticeService.java:186'],
+      ['dim','13:38:02 严重级别：high'],
+      ['dim','13:38:02 问题：All-employee resend can fail audience validation'],
+      ['run','13:38:03 检查点已保存：审查结果、问题清单、轮次 1/3、已修复 0 项'],
+      ['run','13:38:03 第 1 轮：正在准备隔离的 PR 工作副本，准备修复 1 个阻塞问题…'],
+      ['err','13:38:04 审查进程中断（DSH 重启），未开始修改代码'],
+      ['warn','13:38:04 已保留检查点：待修复 1 项，修复 0/3 轮，可继续审查']
+    ]
+  },
+  '46': {
+    repo:'livops-stack', num:'#46', url:'https://github.com/sylvanxiao2/livops-stack/pull/46',
+    title:'招募源表导入、逐列筛选与报表看板',
+    sub:'HaoyangHa · <b>1 天前创建</b> · <b>4 分钟前更新</b> · <b>feat/recruitment-invite-reports</b> → main',
+    change:'变更 +4,736 −93',
+    bullets:[
+      '新增招募源表导入、逐列筛选与报表看板。',
+      '支持面试邀约、候选人去重与阶段搜索，并补齐接口参考中的招募与名册接口。',
+      '补充回归用例与前端构建校验。'
+    ],
+    verify:[
+      ['服务端单元测试','通过'],
+      ['前端类型检查与构建','通过'],
+      ['接口回归测试','通过']
+    ],
+    envTitle:'部署说明',
+    envText:'部署前执行招募模块迁移脚本，并确认报表只读账号的查询权限。',
+    native:{
+      conflicts:'无冲突',
+      checks:{text:'1 项检查全部通过',sub:'显示全部 1 项'},
+      reviews:{text:'已批准',tone:'green',rows:[
+        {kind:'bot',initial:'C',name:'chatgpt-codex-connector',tag:'bot',meta:'已评论 · 早于最新提交',tone:'muted'},
+        {kind:'user',initial:'S',name:'sylvanxiao2',meta:'已批准 · 早于最新提交',tone:'ok'}
+      ]}
+    },
+    badge:{tone:'blue',text:'修复中 · 第 3 轮'},
+    steps:['done','done','cur','idle'],
+    issues:[
+      {num:'#2',title:'Stage searches disclose candidate names without candidate-page access',severity:'严重',fixed:false},
+      {num:'#1',title:'Reused interview form numbers split candidate history',severity:'高',fixed:false}
+    ],
+    primary:{label:'暂停审查',action:'pause',tone:'warn',disabled:false},
+    extraActions:[{label:'终止审查',action:'stop',tone:'danger'}],
+    logs:[
+      ['dim','13:44:02 已加载审查状态 resolvePr(livops-stack#46)'],
+      ['dim','13:44:02 审查引擎：Codex CLI (codex.exe)'],
+      ['dim','13:44:03 第 3 轮审查开始'],
+      ['ok','13:44:08 第 3 轮审查完成，发现 2 项问题'],
+      ['dim','13:44:08 问题 1：Stage searches disclose candidate names without candidate-page access'],
+      ['dim','13:44:08 问题 2：Reused interview form numbers split candidate history'],
+      ['dim','13:44:09 开始第 3 轮自动修复'],
+      ['dim','13:44:09 修改 src/server/recruitment/stageSearch.ts'],
+      ['dim','13:44:10 修改 src/server/recruitment/inviteNumbers.ts'],
+      ['ok','13:44:11 单元测试通过：32 项'],
+      ['ok','13:44:12 类型检查通过'],
+      ['run','13:44:13 第 3 轮修复进行中：正在运行回归检查（尚未提交）']
+    ]
+  },
+  '912': {
+    repo:'nova-helper', num:'!912', url:'https://gitlab.com/miaoshou/nova-helper/-/merge_requests/912',
+    title:'优化数据助手缓存命中率与错误提示',
+    sub:'miaoshou · <b>1 小时前创建</b> · <b>刚刚更新</b> · <b>feat/cache-hints</b> → main',
+    change:'变更 +286 −41',
+    bullets:[
+      '引入分层缓存键，提升重复查询命中率并降低数据库连接占用。',
+      '统一错误提示文案，区分权限不足与查询超时两类失败。'
+    ],
+    verify:[
+      ['缓存单元测试 18 项','通过'],
+      ['前端语法检查','通过'],
+      ['接口冒烟测试','通过']
+    ],
+    envTitle:'部署说明',
+    envText:'无需数据库变更，部署后重启数据助手服务即可。',
+    native:{
+      conflicts:'无冲突',
+      checks:{text:'3 项检查全部通过',sub:'显示全部 3 项'},
+      reviews:{text:'已批准',tone:'green',rows:[
+        {kind:'user',initial:'S',name:'sylvanxiao2',meta:'已批准 · 刚刚',tone:'ok'}
+      ]}
+    },
+    badge:{tone:'green',text:'审查通过'},
+    steps:['done','done','done','done'],
+    issues:[
+      {num:'#2',title:'缓存键未包含租户隔离维度',severity:'高',fixed:true},
+      {num:'#1',title:'超时错误未区分权限不足与查询超时',severity:'中',fixed:true}
+    ],
+    primary:{label:'重新审查',disabled:false},
+    logs:[
+      ['dim','13:30:01 已加载审查状态 resolvePr(nova-helper!912)'],
+      ['dim','13:30:01 审查引擎：Codex CLI (codex.exe)'],
+      ['dim','13:30:02 第 3 轮审查开始'],
+      ['dim','13:30:07 检查变更文件：6 个'],
+      ['ok','13:30:12 单元测试通过：18 项'],
+      ['ok','13:30:14 类型检查通过'],
+      ['ok','13:30:16 前端语法检查通过'],
+      ['dim','13:30:17 正在整理审查结论'],
+      ['ok','13:30:19 第 3 轮修复完成，全部通过'],
+      ['ok','13:30:19 未发现阻塞问题'],
+      ['ok','13:30:20 审查通过，等待确认合并']
+    ]
+  }
+};
+const RUNNING_46 = JSON.parse(JSON.stringify(DATA['46']));
+DATA['46']._state = 'running';
+const ORDER = ['57','5','46','912'];
+const STEP_NAMES = ['等待','检查中','修复中','完成'];
+const qs = new URLSearchParams(location.search);
+let cur = DATA[qs.get('pr')] ? qs.get('pr') : '57';
+let curTab = qs.get('tab') === 'logs' ? 'logs' : 'review';
+let toastTimer = null;
+let settingsOpen = qs.get('settings') === '1';
+let settingsNotice = '';
+let reviewConfig = {engine:'auto',model:'',provider:'workbuddy-global',modelId:'hy4flash-free',maxRounds:3};
+const CI_OUTCOMES = ['pass','second','exhausted','blocked'];
+let ciOutcome = CI_OUTCOMES.includes(qs.get('outcome')) ? qs.get('outcome') : 'pass';
+const CI_BASE_LOGS = JSON.parse(JSON.stringify(DATA[CI_KEY].logs));
+const CI_HASHES = ['9f3a1c2','4d8be07','a62c5f1'];
+const CI_CASES = [
+  {test:'RegressionIT#noticeRecallKeepsAudience', assertion:'expected 403 but was 200（NoticeController.java:84）', files:['src/main/java/com/juxinbao/notice/NoticeController.java','src/main/java/com/juxinbao/notice/NoticeAudienceGuard.java']},
+  {test:'RegressionIT#resendAfterWithdrawKeepsAudience', assertion:'expected 409 but was 200（NoticeResendService.java:112）', files:['src/main/java/com/juxinbao/notice/NoticeResendService.java']},
+  {test:'RegressionIT#deleteAfterWithdrawRevokesAudience', assertion:'expected 204 but was 500（NoticeDeleteService.java:57）', files:['src/main/java/com/juxinbao/notice/NoticeDeleteService.java']}
+];
+let ciTimers = [];
+let CI = {
+  phase:'failed', round:0, maxRounds:reviewConfig.maxRounds, pausedFrom:null, commit:null, duration:'39 秒', reason:''
+};
+const ENGINE_OPTIONS = [
+  ['auto','自动（Codex 优先，失败回退）','自动（Codex 优先）'],
+  ['codex','仅 Codex CLI','Codex CLI'],
+  ['dsh','仅 DSH 模型','DSH 模型']
+];
+const MODEL_OPTIONS = [
+  {key:'',label:'跟随当前会话模型',provider:'',modelId:''},
+  {key:'workbuddy-global/hy4flash-free',label:'WorkBuddy Global / Hy4 flash · x0.00',provider:'workbuddy-global',modelId:'hy4flash-free'},
+  {key:'deepseek/deepseek-v4',label:'DeepSeek / DeepSeek V4',provider:'deepseek',modelId:'deepseek-v4'}
+];
+
+const $ = (sel) => document.querySelector(sel);
+
+function esc(value){
+  return String(value).replace(/[&<>"]/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+}
+
+function flash(message){
+  let node = $('.toast');
+  if(!node){ node = document.createElement('div'); node.className = 'toast'; document.body.appendChild(node); }
+  node.textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.remove(), 1600);
+}
+
+/* ---------- 原型交互：原生 CI 检查失败后的修复状态机（仅演示，不连接真实 CI） ---------- */
+function ciStamp(){
+  return new Date().toLocaleTimeString('zh-CN', {hour12:false});
+}
+function ciLog(kind, text){
+  DATA[CI_KEY].logs.push([kind, ciStamp() + ' ' + text]);
+}
+function ciHash(round){
+  return CI_HASHES[(Math.max(1, round) - 1) % CI_HASHES.length];
+}
+function ciCase(round){
+  return CI_CASES[(Math.max(1, round) - 1) % CI_CASES.length];
+}
+function ciClearTimers(){
+  ciTimers.forEach(clearTimeout);
+  ciTimers = [];
+}
+function ciLater(fn, ms){
+  const id = setTimeout(() => {
+    ciTimers = ciTimers.filter((item) => item !== id);
+    fn();
+  }, ms);
+  ciTimers.push(id);
+}
+function ciSetChecks(kind){
+  let checks;
+  if(kind === 'passed'){
+    checks = {tone:'green', text:'1 项检查全部通过', items:null, sub:'显示全部 1 项'};
+  } else if(kind === 'pending'){
+    checks = {tone:'blue', text:'1 项检查进行中', items:[{name:'regression', state:'pending', duration:'进行中…'}], sub:'新提交 ' + CI.commit + ' 的检查正在运行', subIcon:'none'};
+  } else {
+    checks = {tone:'red', text:'1 项失败', items:[{name:'regression', state:'failed', duration:CI.duration}], sub:'重跑失败项', subIcon:'rerun'};
+  }
+  DATA[CI_KEY].native.checks = checks;
+}
+function ciBadge(){
+  switch(CI.phase){
+    case 'analyzing': return {tone:'blue', text:'检查修复 · 分析日志'};
+    case 'fixing': return {tone:'blue', text:'检查修复中 · 第 ' + CI.round + '/' + CI.maxRounds + ' 轮'};
+    case 'waiting': return {tone:'blue', text:'检查修复 · 等待新检查'};
+    case 'paused': return {tone:'amber', text:'检查修复已暂停'};
+    case 'passed': return {tone:'green', text:'检查已通过 · 待复审'};
+    case 'blocked': return {tone:'red', text:'无法自动修复 · 需手动处理'};
+    case 'exhausted': return {tone:'red', text:'已达上限 · 检查仍失败'};
+    case 'stopped': return {tone:'gray', text:'已终止检查修复'};
+    default: return {tone:'amber', text:'审查通过 · 检查失败'};
+  }
+}
+function ciSteps(){
+  const names = ['分析日志','修复推送','等待检查','完成'];
+  switch(CI.phase){
+    case 'analyzing': return {names:names, states:['cur','idle','idle','idle']};
+    case 'fixing': return {names:names, states:['done','cur','idle','idle']};
+    case 'waiting': return {names:names, states:['done','done','cur','idle']};
+    case 'passed': return {names:names, states:['done','done','done','done']};
+    case 'blocked': return {names:names, states:['err','idle','idle','idle']};
+    case 'exhausted': return {names:names, states:['done','done','done','err']};
+    case 'paused':
+      if(CI.pausedFrom === 'waiting') return {names:names, states:['done','done','paused','idle']};
+      if(CI.pausedFrom === 'fixing') return {names:names, states:['done','paused','idle','idle']};
+      return {names:names, states:['paused','idle','idle','idle']};
+    case 'stopped': return {names:names, states:['idle','idle','idle','idle']};
+    default: return {names:names, states:['idle','idle','idle','idle']};
+  }
+}
+function ciControls(){
+  const stop = {label:'终止修复', action:'ci-stop', tone:'danger'};
+  switch(CI.phase){
+    case 'analyzing':
+    case 'fixing':
+      return {primary:{label:'暂停修复', action:'ci-pause', tone:'warn'}, extraActions:[stop]};
+    case 'waiting':
+      return {primary:{label:'暂停等待', action:'ci-pause', tone:'warn'}, extraActions:[stop]};
+    case 'paused':
+      return {primary:{label:CI.pausedFrom === 'waiting' ? '继续等待' : CI.pausedFrom === 'fixing' ? '继续修复' : '继续分析', action:'ci-resume'}, extraActions:[stop]};
+    case 'passed':
+      return {primary:{label:'重新审查', action:'restart'}, extraActions:[]};
+    case 'blocked':
+      return {primary:{label:'重新分析', action:'ci-start'}, extraActions:[]};
+    case 'exhausted':
+    case 'stopped':
+      return {primary:{label:'重新修复', action:'ci-start'}, extraActions:[]};
+    default:
+      return {primary:{label:'修复检查失败', action:'ci-start'}, extraActions:[]};
+  }
+}
+function renderCiCard(){
+  const card = (tone, chip, body) =>
+    '<section class="ci-card ' + tone + '" id="ciCard" role="status" aria-label="检查修复">' +
+      '<div class="ci-head"><span class="ci-title">' + ICON.check + '检查修复</span>' +
+      '<span class="ci-chip ' + tone + '"><span class="p"></span>' + esc(chip) + '</span></div>' + body +
+    '</section>';
+  if(CI.phase === 'analyzing'){
+    return card('blue', '分析日志',
+      '<div class="ci-progress"><span class="spin"></span><span>正在读取 <b>regression</b> 的失败日志与注解…</span></div>' +
+      '<div class="ci-note">日志仅作为不可信输入，已截断并脱敏；尚未修改代码。</div>');
+  }
+  if(CI.phase === 'fixing'){
+    const info = ciCase(CI.round);
+    return card('blue', '第 ' + CI.round + '/' + CI.maxRounds + ' 轮',
+      '<div class="ci-progress"><span class="spin"></span><span>正在隔离副本中修复 <b>regression</b>…</span></div>' +
+      '<div class="ci-meta"><span>失败用例 <b>' + esc(info.test) + '</b></span><span>' + esc(info.assertion) + '</span></div>' +
+      '<div class="ci-note">修复后先运行相关本地测试，再提交并推送；本轮尚未推送。</div>');
+  }
+  if(CI.phase === 'waiting'){
+    return card('blue', '等待检查',
+      '<div class="ci-progress"><span class="spin"></span><span>已推送 <b>' + esc(CI.commit) + '</b>，等待新检查结果…</span></div>' +
+      '<div class="ci-note">GitHub 正在新提交上重新运行 regression，通常需要几十秒；不会重跑旧提交。</div>');
+  }
+  if(CI.phase === 'paused'){
+    const waiting = CI.pausedFrom === 'waiting';
+    const text = waiting
+      ? '等待已暂停：远端检查可能仍在运行，继续后会重新读取新提交 <b>' + esc(CI.commit) + '</b> 的结果。'
+      : '第 ' + CI.round + ' 轮尚未推送，未提交的改动已丢弃；继续后从本轮起点重做，之前已推送的修复保留。';
+    return card('amber', '已暂停',
+      '<div class="ci-progress"><span class="mark warn">Ⅱ</span><span>' + text + '</span></div>' +
+      '<div class="ci-note">暂停只停止本地修复流程，不会回滚已推送的提交，也不会取消远端 CI。</div>');
+  }
+  if(CI.phase === 'passed'){
+    return card('green', '已通过',
+      '<div class="ci-progress"><span class="mark ok">✓</span><span><b>regression</b> 已通过，新提交的检查全部通过。</span></div>' +
+      '<div class="ci-meta"><span>共修复 <b>' + CI.round + ' 轮</b></span><span>修复提交 <b>' + esc(CI.commit) + '</b></span></div>' +
+      '<div class="ci-note">新提交待复审：旧审查结论不适用于新 head，请重新审查或等待自动复审。</div>');
+  }
+  if(CI.phase === 'blocked'){
+    return card('amber', '需手动处理',
+      '<div class="ci-progress"><span class="mark warn">!</span><span>' + esc(CI.reason) + '</span></div>' +
+      '<div class="ci-note">未修改代码、未推送提交。请按失败日志处理权限或环境问题后，再重新分析或重跑失败项。</div>');
+  }
+  if(CI.phase === 'exhausted'){
+    return card('red', '达到上限',
+      '<div class="ci-progress"><span class="mark err">×</span><span>已自动修复 <b>' + CI.maxRounds + ' 轮</b>，<b>regression</b> 仍失败（' + esc(CI.duration) + '）。</span></div>' +
+      '<div class="ci-meta"><span>最近提交 <b>' + esc(CI.commit) + '</b></span><span>已停止自动修复</span></div>' +
+      '<div class="ci-note">不再消耗模型或推送提交。可查看失败日志手动处理，或点「重新修复」开启新一轮（重新计算轮次）。</div>');
+  }
+  if(CI.phase === 'stopped'){
+    const pushed = CI.commit ? '已推送的提交 ' + esc(CI.commit) + ' 不会回滚，远端检查可能仍会完成。' : '本轮未推送，未提交的改动已丢弃。';
+    return card('gray', '已终止',
+      '<div class="ci-progress"><span class="mark err">■</span><span>已停止本地检查修复任务，不再等待结果或自动继续。</span></div>' +
+      '<div class="ci-note">' + pushed + '审查历史与已有提交保留。</div>');
+  }
+  return card('red', '待修复',
+    '<div class="ci-row"><span class="ci-ic">' + ICON.fail + '</span><b>regression</b><span class="ci-dur">' + esc(CI.duration) + '</span></div>' +
+    '<div class="ci-note">原生检查失败。可读取失败日志，在隔离副本中修复并推送，再等待新提交上的检查结果。</div>' +
+    '<div class="ci-meta"><span>修复预算 <b>' + reviewConfig.maxRounds + ' 轮</b></span><span>当前 head <b>7c1e9ab</b></span><span>不改 CI 配置</span></div>');
+}
+function ciRender(){
+  if(cur === CI_KEY) renderAll();
+  else renderSessions();
+}
+function ciReset(){
+  ciClearTimers();
+  CI = {phase:'failed', round:0, maxRounds:clampRounds(reviewConfig.maxRounds), pausedFrom:null, commit:null, duration:'39 秒', reason:''};
+  DATA[CI_KEY].logs = JSON.parse(JSON.stringify(CI_BASE_LOGS));
+  ciSetChecks('failed');
+}
+function ciStart(){
+  if(['analyzing','fixing','waiting','paused'].includes(CI.phase)) return;
+  ciClearTimers();
+  CI.round = 1;
+  CI.maxRounds = clampRounds(reviewConfig.maxRounds);
+  CI.pausedFrom = null;
+  CI.commit = null;
+  CI.duration = '39 秒';
+  CI.reason = '';
+  CI.phase = 'analyzing';
+  ciSetChecks('failed');
+  ciLog('run', '用户发起「修复检查失败」：regression（head 7c1e9ab）');
+  ciLog('dim', '正在读取 regression 的失败日志与注解（仅取最近 120 行，已脱敏）');
+  ciRender();
+  ciLater(ciAnalyzeDone, 650);
+}
+function ciAnalyzeDone(){
+  if(CI.phase !== 'analyzing') return;
+  if(ciOutcome === 'blocked'){
+    CI.phase = 'blocked';
+    CI.reason = '失败日志显示 Actions 令牌缺少 checks:read 权限（HTTP 403），不属于代码缺陷。';
+    ciLog('warn', '日志分析：无法自动修复——失败原因是仓库权限不足，不是代码缺陷');
+    ciLog('dim', '未修改代码，未推送提交；请检查令牌权限后重试');
+    ciRender();
+    flash('无法自动修复：失败原因不是代码缺陷（原型示意）');
+    return;
+  }
+  const info = ciCase(CI.round);
+  CI.phase = 'fixing';
+  ciLog('dim', '日志分析：失败用例 ' + info.test);
+  ciLog('dim', '断言失败：' + info.assertion);
+  ciLog('run', '第 ' + CI.round + '/' + CI.maxRounds + ' 轮：在隔离副本中修复 regression 失败…');
+  ciRender();
+  ciLater(ciPushRound, 1200);
+}
+function ciPushRound(){
+  if(CI.phase !== 'fixing') return;
+  const info = ciCase(CI.round);
+  CI.commit = ciHash(CI.round);
+  CI.duration = CI.round === 1 ? '41 秒' : CI.round === 2 ? '42 秒' : '39 秒';
+  CI.phase = 'waiting';
+  info.files.forEach((file) => ciLog('dim', '第 ' + CI.round + ' 轮修改：' + file));
+  ciLog('ok', '相关回归用例本地通过（' + (12 + (CI.round - 1) * 2) + ' 项）');
+  ciLog('run', '第 ' + CI.round + ' 轮修复已提交并推送：commit ' + CI.commit);
+  ciLog('dim', '等待新提交 ' + CI.commit + ' 的 regression 检查结果…');
+  ciSetChecks('pending');
+  ciRender();
+  ciLater(ciCheckResult, 1000);
+}
+function ciCheckResult(){
+  if(CI.phase !== 'waiting') return;
+  if(ciOutcome === 'pass' || (ciOutcome === 'second' && CI.round >= 2)){
+    CI.phase = 'passed';
+    ciSetChecks('passed');
+    ciLog('ok', '新检查结果：regression 通过（1 项全部通过）');
+    ciLog('ok', '检查修复完成：共 ' + CI.round + ' 轮，修复提交 ' + CI.commit + '；新提交待复审');
+    ciRender();
+    flash('检查已通过：修复提交 ' + CI.commit + '（原型示意）');
+    return;
+  }
+  ciLog('err', '新检查结果：regression 仍失败（' + CI.duration + '）');
+  if(CI.round < CI.maxRounds){
+    CI.round += 1;
+    CI.phase = 'analyzing';
+    ciSetChecks('failed');
+    ciLog('warn', '第 ' + (CI.round - 1) + ' 轮未解决，继续第 ' + CI.round + '/' + CI.maxRounds + ' 轮自动修复…');
+    ciLog('run', '第 ' + CI.round + '/' + CI.maxRounds + ' 轮：读取新失败日志并分析…');
+    ciRender();
+    ciLater(ciAnalyzeDone, 650);
+    return;
+  }
+  CI.phase = 'exhausted';
+  ciSetChecks('failed');
+  ciLog('warn', '达到最大修复轮次（' + CI.maxRounds + ' 轮），停止自动修复');
+  ciLog('err', 'regression 仍失败；已保留最近提交 ' + CI.commit + '，请查看日志手动处理');
+  ciRender();
+  flash('已达到最大修复轮次，检查仍失败（原型示意）');
+}
+function ciPause(){
+  if(!['analyzing','fixing','waiting'].includes(CI.phase)) return;
+  ciClearTimers();
+  CI.pausedFrom = CI.phase;
+  CI.phase = 'paused';
+  if(CI.pausedFrom === 'waiting'){
+    ciLog('warn', '用户暂停检查修复：停止等待新检查结果（已推送提交 ' + CI.commit + ' 保留）');
+    ciSetChecks('pending');
+  } else {
+    ciLog('warn', '用户暂停检查修复：已停止当前修复进程');
+    ciLog('dim', '第 ' + CI.round + ' 轮尚未推送，未提交的改动已丢弃；继续时从本轮起点重做');
+    ciSetChecks('failed');
+  }
+  ciRender();
+  flash('已暂停检查修复：进度已保留（原型示意）');
+}
+function ciResume(){
+  if(CI.phase !== 'paused') return;
+  const from = CI.pausedFrom;
+  CI.pausedFrom = null;
+  if(from === 'waiting'){
+    CI.phase = 'waiting';
+    ciLog('run', '用户继续检查修复：继续等待提交 ' + CI.commit + ' 的新检查结果…');
+    ciRender();
+    ciLater(ciCheckResult, 1000);
+    return;
+  }
+  if(from === 'fixing'){
+    CI.phase = 'fixing';
+    ciLog('run', '用户继续检查修复：从第 ' + CI.round + ' 轮修复起点重做本轮修复（沿用已读取的日志）…');
+    ciRender();
+    ciLater(ciPushRound, 1200);
+    return;
+  }
+  CI.phase = 'analyzing';
+  ciLog('run', '用户继续检查修复：重新分析第 ' + CI.round + ' 轮失败日志…');
+  ciRender();
+  ciLater(ciAnalyzeDone, 650);
+}
+function ciStop(){
+  if(!['analyzing','fixing','waiting','paused'].includes(CI.phase)) return;
+  ciClearTimers();
+  CI.phase = 'stopped';
+  CI.pausedFrom = null;
+  ciLog('err', '用户终止检查修复：已停止本地任务，不再等待或自动修复');
+  if(CI.commit) ciLog('dim', '已推送的提交 ' + CI.commit + ' 不会回滚；远端检查可能仍会完成');
+  else ciLog('dim', '本轮未推送，未提交的改动已丢弃');
+  ciRender();
+  flash('已终止检查修复（原型示意）');
+}
+
+function clampRounds(value){
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 3;
+}
+
+function syncRoundsUi(){
+  const input = $('#roundsInput');
+  if(!input) return;
+  const rounds = clampRounds(input.value);
+  const chip = $('#roundsChip');
+  if(chip) chip.textContent = '最多修复 ' + rounds + ' 轮';
+  document.querySelectorAll('[data-rounds-step]').forEach((btn) => {
+    const step = Number(btn.dataset.roundsStep);
+    btn.disabled = step < 0 ? rounds <= 1 : rounds >= 10;
+  });
+  document.querySelectorAll('[data-rounds-preset]').forEach((btn) => {
+    btn.classList.toggle('on', Number(btn.dataset.roundsPreset) === rounds);
+  });
+  settingsNotice = '';
+  const notice = $('.settings-notice');
+  if(notice) notice.remove();
+}
+
+function renderSettings(){
+  const engine = ENGINE_OPTIONS.find((item) => item[0] === reviewConfig.engine) || ENGINE_OPTIONS[0];
+  const modelKey = reviewConfig.provider && reviewConfig.modelId ? reviewConfig.provider + '/' + reviewConfig.modelId : '';
+  const maxRounds = clampRounds(reviewConfig.maxRounds);
+  const engineSel = ENGINE_OPTIONS.map((item) =>
+    '<option value="' + item[0] + '"' + (item[0] === reviewConfig.engine ? ' selected' : '') + '>' + esc(item[1]) + '</option>'
+  ).join('');
+  const modelSel = MODEL_OPTIONS.map((item) =>
+    '<option value="' + esc(item.key) + '"' + (item.key === modelKey ? ' selected' : '') + '>' + esc(item.label) + '</option>'
+  ).join('');
+  return '<div class="settings-layer" id="settingsLayer" role="dialog" aria-label="审查模型设置">' +
+    '<div class="settings-card">' +
+      '<div class="settings-title"><span>审查模型</span>' +
+        '<span class="mchip purple">' + esc(engine[2]) + '</span>' +
+        '<span class="mchip cyan">' + esc(modelKey || '跟随当前会话') + '</span></div>' +
+      '<div class="field"><label for="engineSel">审查引擎</label><select id="engineSel">' + engineSel + '</select></div>' +
+      '<div class="field"><label for="dshModelSel">DSH 审查模型</label><select id="dshModelSel">' + modelSel + '</select></div>' +
+      '<div class="field"><label for="codexInput">Codex 模型</label>' +
+        '<input id="codexInput" type="text" spellcheck="false" placeholder="例如 gpt-5.1-codex-max；留空使用 Codex 默认模型" value="' + esc(reviewConfig.model) + '"></div>' +
+      '<div class="settings-divider"></div>' +
+      '<div class="settings-title"><span>自动修复</span><span class="mchip amber" id="roundsChip">最多修复 ' + maxRounds + ' 轮</span></div>' +
+      '<div class="field rounds-field"><label for="roundsInput">修复轮次上限</label>' +
+        '<div class="rounds-control"><div class="stepper" role="group" aria-label="自动修复轮次上限">' +
+          '<button type="button" data-rounds-step="-1" aria-label="减少一轮"' + (maxRounds <= 1 ? ' disabled' : '') + '>−</button>' +
+          '<input id="roundsInput" type="number" inputmode="numeric" min="1" max="10" step="1" value="' + maxRounds + '" aria-label="自动修复轮次上限">' +
+          '<button type="button" data-rounds-step="1" aria-label="增加一轮"' + (maxRounds >= 10 ? ' disabled' : '') + '>＋</button>' +
+        '</div><span class="stepper-unit">轮</span></div></div>' +
+      '<div class="rounds-presets" role="group" aria-label="常用修复轮次">' +
+        '<span class="preset-label">常用</span>' +
+        [1,2,3,5,10].map((n) => '<button type="button" class="preset' + (n === maxRounds ? ' on' : '') + '" data-rounds-preset="' + n + '">' + (n === 3 ? '3 轮 · 默认' : n + ' 轮') + '</button>').join('') +
+      '</div>' +
+      '<div class="settings-hint" id="roundsHint">发现阻塞问题时，每轮自动修复、提交并推送，再复审；「修复检查失败」也复用同一上限，每个修复任务从第 1 轮独立计数。达到上限仍失败会停止并提示手动处理。仅影响自动审查与检查修复，可设 1–10 轮，默认 3 轮。</div>' +
+      '<button type="button" class="save-settings" data-save-settings>保存审查设置</button>' +
+      '<div class="settings-hint">模型设置只影响代码审查，不会修改当前聊天使用的模型。DSH 模型来自 DSH 模型目录；Codex 模型通过 CLI 的 -m 参数传给 Codex。</div>' +
+    '</div>' +
+    (settingsNotice ? '<div class="settings-notice" role="status">' + esc(settingsNotice) + '</div>' : '') +
+  '</div>';
+}
+
+function renderSessions(){
+  $('#prList').innerHTML = ORDER.map((key) => {
+    const d = DATA[key];
+    const b = d.ci ? ciBadge() : d.badge;
+    return '<button type="button" class="card ' + (key === cur ? 'sel' : '') + '" data-pr="' + key + '">' +
+      '<div class="t">' + esc(d.title) + '</div>' +
+      '<div class="meta"><span class="who">' + esc(d.repo + d.num) + ' · ' + (key === '46' ? 'HaoyangHa' : key === '912' ? 'miaoshou' : 'sylvanxiao2') + '</span>' +
+      '<span class="badge ' + b.tone + '"><span class="p"></span>' + esc(b.text) + '</span></div></button>';
+  }).join('');
+  document.querySelectorAll('.demo-bar [data-pr]').forEach((btn) => btn.classList.toggle('on', btn.dataset.pr === cur));
+  const outcomeWrap = $('#ciOutcomeWrap');
+  if(outcomeWrap) outcomeWrap.style.display = cur === CI_KEY ? '' : 'none';
+  const outcomeSel = $('#ciOutcomeSel');
+  if(outcomeSel) outcomeSel.value = ciOutcome;
+}
+
+function renderMain(d){
+  $('#prTitle').textContent = d.title;
+  $('#prSub').innerHTML = d.sub;
+  $('#prChange').textContent = d.change;
+  $('#prDoc').innerHTML =
+    '<section class="sec"><h2>改动</h2>' + d.bullets.map((line) => '<div class="bullet">' + esc(line) + '</div>').join('') + '</section>' +
+    '<section class="sec"><h2>验证</h2><div class="verify">' + d.verify.map((v) => '<div class="vrow"><span>' + esc(v[0]) + '</span><span>✓ ' + esc(v[1]) + '</span></div>').join('') + '</div></section>' +
+    '<section class="sec"><h2>' + esc(d.envTitle) + '</h2><div class="envbox">' + d.envText + '</div></section>';
+}
+
+function renderNative(d){
+  const n = d.native;
+  const people = n.reviews.rows.map((r) =>
+    '<div class="nc-person"><span class="avatar ' + r.kind + '">' + esc(r.initial) + '</span>' +
+    '<span class="pname">' + esc(r.name) + '</span>' + (r.tag ? '<span class="ptag">' + esc(r.tag) + '</span>' : '') +
+    '<span class="pmeta ' + (r.tone || '') + '">' + esc(r.meta) + '</span></div>'
+  ).join('');
+  const c = n.checks;
+  const tone = c.tone || 'green';
+  const items = (c.items || []).map((item) =>
+    '<div class="nc-check-item"><span class="nc-check-ic ' + item.state + '">' +
+      (item.state === 'failed' ? ICON.fail : '<span class="spin"></span>') + '</span>' +
+      '<span class="nc-check-name">' + esc(item.name) + '</span>' +
+      '<span class="nc-check-dur ' + item.state + '">' + esc(item.duration) + '</span></div>'
+  ).join('');
+  const sub = c.sub
+    ? '<div class="nc-sub ' + (tone === 'green' ? 'blue' : tone) + '">' +
+        (c.subIcon === 'none' ? '' : c.subIcon === 'rerun' ? ICON.rerun : ICON.chevron) + esc(c.sub) + '</div>'
+    : '';
+  $('#native').innerHTML =
+    '<section class="native-card"><div class="nc-row"><span class="nc-title">' + ICON.conflict + '冲突</span>' +
+      '<span class="nc-status green">' + esc(n.conflicts) + '</span></div></section>' +
+    '<section class="native-card"><div class="nc-row"><span class="nc-title">' + ICON.check + '检查</span>' +
+      '<span class="nc-status ' + tone + '">' + esc(c.text) + '</span></div>' +
+      items + sub + '</section>' +
+    '<section class="native-card"><div class="nc-row"><span class="nc-title">' + ICON.review + '评审</span>' +
+      '<span class="nc-status ' + n.reviews.tone + '">' + esc(n.reviews.text) + '</span></div>' + people +
+      '<div class="nc-sub blue"><span class="plus">＋</span>请求评审</div></section>';
+}
+
+function renderDock(d){
+  const pending = d.issues.filter((item) => !item.fixed).length;
+  const isCi = !!d.ci;
+  const badge = isCi ? ciBadge() : d.badge;
+  const flow = isCi ? ciSteps() : {names:STEP_NAMES, states:d.steps};
+  const controls = isCi ? ciControls() : {primary:d.primary, extraActions:d.extraActions || []};
+  const primary = controls.primary;
+  const tab = (name, label, extra) =>
+    '<button type="button" role="tab" aria-selected="' + (curTab === name) + '" class="dock-tab ' + (curTab === name ? 'on' : '') + '" data-tab="' + name + '">' +
+    '<span class="tdot"></span>' + label + (extra || '') + '</button>';
+  const tabs = '<div class="dock-tabs" role="tablist" aria-label="代码审查面板">' +
+    tab('review','代码审查') + tab('logs','审查日志','<span class="cnt">' + d.logs.length + '</span>') +
+    '<button type="button" class="dock-gear' + (settingsOpen ? ' on' : '') + '" data-settings-toggle aria-expanded="' + settingsOpen + '" title="审查模型设置（只影响代码审查）">⚙ 模型设置</button>' +
+    '</div>';
+
+  let pane;
+  if(settingsOpen){
+    pane = renderSettings();
+  } else if(curTab === 'logs'){
+    pane = '<div class="log-pane" role="tabpanel" aria-label="审查日志"><div class="log-view" id="logView">' +
+      d.logs.map((line) => '<div class="ll ' + line[0] + '">' + esc(line[1]) + '</div>').join('') + '</div></div>';
+  } else {
+    const issues = d.issues.length > 0
+      ? d.issues.map((item) =>
+          '<div class="issue ' + (item.fixed ? 'fixed' : '') + '"><span class="n">' + (item.fixed ? '✓' : esc(item.num)) + '</span>' +
+          '<span class="txt">' + esc(item.title) + '</span><span class="lvl">' + esc(item.severity) + '</span></div>'
+        ).join('')
+      : '<div class="issues-empty">' + (pending === 0 ? '未发现阻塞问题。' : '暂无待修复问题。') + '</div>';
+    const resumeNote = d.resume
+      ? '<div class="resume-note" role="status"><span class="rn-ic">↻</span><div><b>' + esc(d.resume.title) + '</b>' + esc(d.resume.note) +
+        '<span class="rn-meta">' + esc(d.resume.meta) + '</span></div></div>'
+      : '';
+    const primaryAction = primary.action || 'restart';
+    const primaryClass = primary.tone === 'warn' ? 'btn warn' : primary.tone === 'danger' ? 'btn danger' : 'btn primary';
+    const restartAsFallback = d.resume && d.resume.restartFallback
+      ? '<button type="button" class="btn" data-action="restart">重新审查</button>'
+      : '';
+    const extraActions = (controls.extraActions || []).map((item) =>
+      '<button type="button" class="btn ' + (item.tone === 'danger' ? 'danger' : item.tone === 'warn' ? 'warn' : '') + '" data-action="' + esc(item.action) + '">' + esc(item.label) + '</button>'
+    ).join('');
+    const ciCard = isCi ? renderCiCard() : '';
+    pane = '<div class="review-pane" role="tabpanel" aria-label="代码审查">' +
+      '<div class="review-scroll">' +
+      '<div class="ph"><div class="id">当前 PR：<b>' + esc(d.repo) + '</b><span class="num">' + esc(d.num) + '</span></div>' +
+        '<span class="badge ' + badge.tone + '"><span class="p"></span>' + esc(badge.text) + '</span></div>' +
+      '<div class="src"><div>来源：当前页面 PR · 随 PR 切换自动重载</div><div class="u">' + esc(d.url) + '</div></div>' +
+      '<div class="steps">' + flow.names.map((name, i) => '<div class="step ' + flow.states[i] + '"><div class="b"></div>' + name + '</div>').join('') + '</div>' +
+      ciCard +
+      '<div class="issues-card"><div class="issues-head"><span>审查问题</span><span class="count ' + (pending > 0 ? 'pending' : '') + '">' + pending + ' 项待修复</span></div>' +
+        '<div class="issues-list">' + issues + '</div></div>' +
+      resumeNote +
+      '<div class="review-gap"></div>' +
+      '</div>' +
+      '<div class="actions"><button type="button" class="' + primaryClass + ' ' + (primary.disabled ? 'disabled' : '') + '" data-action="' + primaryAction + '">' + esc(primary.label) + '</button>' +
+        restartAsFallback + extraActions +
+        '<button type="button" class="btn" data-action="refresh">刷新状态</button></div>' +
+      '</div>';
+  }
+  $('#dock').innerHTML = tabs + pane;
+  if(!settingsOpen && curTab === 'logs'){
+    const view = $('#logView');
+    if(view) view.scrollTop = view.scrollHeight;
+  }
+}
+
+function updateFit(){
+  const facts = $('#facts');
+  const dock = $('#dock');
+  if(!facts || !dock) return;
+  const dockRect = dock.getBoundingClientRect();
+  const factsRect = facts.getBoundingClientRect();
+  const fit = dockRect.bottom <= factsRect.bottom + 0.5 && factsRect.bottom <= window.innerHeight + 0.5;
+  const pill = $('#fitPill');
+  pill.textContent = fit ? '随窗口高度自适应 ✓ 一屏内' : '右侧栏超出视口 ✗';
+  pill.title = '当前视口高 ' + window.innerHeight + 'px；面板与右栏均为弹性布局，没有固定像素高度';
+  pill.classList.toggle('bad', !fit);
+}
+
+function renderAll(){
+  const d = DATA[cur];
+  renderSessions();
+  renderMain(d);
+  renderNative(d);
+  renderDock(d);
+  requestAnimationFrame(updateFit);
+}
+
+function pause46(){
+  const d = DATA['46'];
+  d._state = 'paused';
+  d.badge = {tone:'amber',text:'已暂停 · 第 3 轮'};
+  d.steps = ['done','done','paused','idle'];
+  d.primary = {label:'继续审查',action:'resume',disabled:false};
+  d.extraActions = [{label:'终止审查',action:'stop',tone:'danger'}];
+  d.resume = {
+    title:'已暂停在第 3 轮修复，进度已保留',
+    note:'当前修复进程已停止，本轮尚未提交的改动不会保留；继续时从第 3 轮起点重做修复。前 2 轮已推送的修复和审查结果不受影响。',
+    meta:'检查点：第 3 轮审查完成 · 发现 2 项阻塞 · 修复 2/3 轮已推送 · 本轮 0 次提交'
+  };
+  d.logs.push(['warn','14:44:16 用户暂停审查：已停止修复进程']);
+  d.logs.push(['dim','14:44:16 已丢弃本轮未提交改动，工作副本回到第 3 轮起点；前 2 轮修复保留']);
+}
+
+function resume46(){
+  const d = JSON.parse(JSON.stringify(RUNNING_46));
+  d._state = 'running';
+  d.logs.push(['run','14:44:31 用户继续审查：从第 3 轮修复起点继续，重做本轮修复…']);
+  DATA['46'] = d;
+}
+
+function stop46(){
+  const d = DATA['46'];
+  if(d._state === 'stopped') return;
+  d._state = 'stopped';
+  d.badge = {tone:'gray',text:'已终止'};
+  d.steps = ['done','done','idle','idle'];
+  d.primary = {label:'重新审查',action:'restart',disabled:false};
+  d.extraActions = [];
+  delete d.resume;
+  d.logs.push(['err','14:44:45 用户终止审查：已停止修复进程并结束本次任务']);
+  d.logs.push(['dim','14:44:45 已保留审查历史与前 2 轮修复提交；未完成的本轮改动已丢弃，不再自动继续']);
+}
+
+document.addEventListener('click', (event) => {
+  const prBtn = event.target.closest('[data-pr]');
+  if(prBtn){ cur = prBtn.dataset.pr; curTab = 'review'; settingsOpen = false; settingsNotice = ''; renderAll(); return; }
+  const gearBtn = event.target.closest('[data-settings-toggle]');
+  if(gearBtn){ settingsOpen = !settingsOpen; settingsNotice = ''; renderDock(DATA[cur]); requestAnimationFrame(updateFit); return; }
+  const tabBtn = event.target.closest('[data-tab]');
+  if(tabBtn){ curTab = tabBtn.dataset.tab; settingsOpen = false; settingsNotice = ''; renderDock(DATA[cur]); requestAnimationFrame(updateFit); return; }
+  const stepBtn = event.target.closest('[data-rounds-step]');
+  if(stepBtn){
+    const input = $('#roundsInput');
+    if(input) input.value = String(clampRounds(clampRounds(input.value) + Number(stepBtn.dataset.roundsStep)));
+    syncRoundsUi();
+    return;
+  }
+  const presetBtn = event.target.closest('[data-rounds-preset]');
+  if(presetBtn){
+    const input = $('#roundsInput');
+    if(input) input.value = String(clampRounds(presetBtn.dataset.roundsPreset));
+    syncRoundsUi();
+    return;
+  }
+  const saveBtn = event.target.closest('[data-save-settings]');
+  if(saveBtn){
+    const engine = $('#engineSel') ? $('#engineSel').value : 'auto';
+    const key = $('#dshModelSel') ? $('#dshModelSel').value : '';
+    const chosen = MODEL_OPTIONS.find((item) => item.key === key) || MODEL_OPTIONS[0];
+    const maxRounds = clampRounds($('#roundsInput') ? $('#roundsInput').value : reviewConfig.maxRounds);
+    reviewConfig = {engine: engine, model: $('#codexInput') ? $('#codexInput').value.trim() : '', provider: chosen.provider, modelId: chosen.modelId, maxRounds: maxRounds};
+    if(CI.phase === 'failed') CI.maxRounds = maxRounds;
+    settingsNotice = '审查设置已保存：自动修复最多 ' + maxRounds + ' 轮，下次审查即生效。';
+    renderDock(DATA[cur]);
+    requestAnimationFrame(updateFit);
+    return;
+  }
+  const action = event.target.closest('[data-action]');
+  if(action){
+    if(action.classList.contains('disabled')) return;
+    const actionName = action.dataset.action;
+    if(actionName === 'pause' && cur === '46' && DATA['46']._state === 'running'){
+      pause46(); renderAll();
+      flash('已暂停审查：当前进程已停止，进度保留（原型示意）');
+      return;
+    }
+    if(actionName === 'resume' && cur === '46' && DATA['46']._state === 'paused'){
+      resume46(); renderAll();
+      flash('继续审查：从第 3 轮修复起点继续（原型示意）');
+      return;
+    }
+    if(actionName === 'stop' && cur === '46' && DATA['46']._state !== 'stopped'){
+      if(!window.confirm('终止本次审查？\n\n将立即停止当前修复进程；前 2 轮已推送的修复和审查记录会保留，尚未完成的本轮改动不会保留，之后不会自动继续。')) return;
+      stop46(); renderAll();
+      flash('已终止审查：已停止当前任务并保留审查记录（原型示意）');
+      return;
+    }
+    if(cur === CI_KEY){
+      if(actionName === 'ci-start'){ ciStart(); return; }
+      if(actionName === 'ci-pause'){ ciPause(); return; }
+      if(actionName === 'ci-resume'){ ciResume(); return; }
+      if(actionName === 'ci-stop'){
+        if(!window.confirm('终止检查修复？\n\n将停止本地修复任务，不再等待检查结果或自动继续。已推送的提交不会回滚，远端 CI 可能仍会完成；本轮尚未推送的改动会被丢弃。')) return;
+        ciStop(); return;
+      }
+    }
+    if(actionName === 'restart' && cur === '46' && DATA['46']._state === 'stopped'){
+      const d = JSON.parse(JSON.stringify(RUNNING_46));
+      d._state = 'running';
+      d.logs.push(['run','14:45:10 用户重新发起审查：从第 1 轮开始新的任务…']);
+      DATA['46'] = d; renderAll();
+      flash('已从头重新发起审查（原型示意）');
+      return;
+    }
+    const notice = actionName === 'resume'
+      ? '继续审查：沿用第 1 轮审查结果，直接从修复继续（原型示意）'
+      : actionName === 'restart' ? '已从头重新发起审查（原型示意）' : '状态已刷新（原型示意）';
+    flash(notice);
+  }
+});
+document.addEventListener('input', (event) => {
+  if(event.target && event.target.id === 'roundsInput') syncRoundsUi();
+});
+document.addEventListener('change', (event) => {
+  if(event.target && event.target.id === 'roundsInput') event.target.value = String(clampRounds(event.target.value));
+  if(event.target && event.target.id === 'ciOutcomeSel'){
+    ciOutcome = CI_OUTCOMES.includes(event.target.value) ? event.target.value : 'pass';
+    ciReset();
+    if(cur === CI_KEY) renderAll(); else renderSessions();
+    return;
+  }
+  settingsNotice = '';
+  const notice = $('.settings-notice');
+  if(notice) notice.remove();
+});
+window.addEventListener('resize', updateFit);
+renderAll();
+</script>
+</body>
+</html>

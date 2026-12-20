@@ -1,0 +1,65 @@
+{
+  "name": "dsh-plugin-codex-review",
+  "version": "1.0.0",
+  "description": "DeepSeek Harness 代码审查与自动修复插件：在 PR 详情页内嵌审查面板，支持 Codex/DSH 模型、阻塞问题自动修复、暂停续审、审查日志与检查失败修复。",
+  "license": "MIT",
+  "author": "sylvanxiao2",
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "code-review",
+    "codex",
+    "pull-request",
+    "automation"
+  ],
+  "type": "module",
+  "main": "./index.js",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.3.0-rc.4 <0.4.0-0"
+  },
+  "scripts": {
+    "test": "node test/package.test.mjs && node test/fallback.test.mjs && node test/pr-review.test.mjs && node test/pr-api.test.mjs && node test/review-api.test.mjs && node test/review-config.test.mjs && node test/pr-autofix.test.mjs && node test/pr-pause-resume.test.mjs && node test/pr-pause-api.test.mjs && node test/check-fix-service.test.mjs && node test/check-fix-api.test.mjs && node test/review-stepper.test.mjs && node test/ci-fix-prototype.test.mjs && node test/history.test.mjs && node test/pr-detect.test.mjs && node test/dock-panel.test.mjs && node test/prototype.test.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "3.20.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "index.js",
+    "client.js",
+    "review-service.js",
+    "check-fix-service.js",
+    "pr-api.js",
+    "git-service.js",
+    "redact.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
+}
