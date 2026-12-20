@@ -4,6 +4,14 @@
   "description": "DeepSeek Harness 代码审查与自动修复插件：在 PR 详情页内嵌审查面板，支持 Codex/DSH 模型、阻塞问题自动修复、暂停续审、审查日志与检查失败修复。",
   "license": "MIT",
   "author": "sylvanxiao2",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sylvanxiao2/dsh-plugin-codex-review.git"
+  },
+  "homepage": "https://github.com/sylvanxiao2/dsh-plugin-codex-review#readme",
+  "bugs": {
+    "url": "https://github.com/sylvanxiao2/dsh-plugin-codex-review/issues"
+  },
   "keywords": [
     "deepseek-harness",
     "dsh-plugin",
