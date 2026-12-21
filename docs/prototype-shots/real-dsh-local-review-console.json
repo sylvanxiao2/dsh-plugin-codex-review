@@ -1,0 +1,76 @@
+{
+  "checkedAt": "2026-12-21T12:08:08.085Z",
+  "host": "http://127.0.0.1:59321",
+  "seededSession": "session-524fc482-8d2e-4b63-b4bb-742554e970e6",
+  "workspaceCwd": "C:\\Users\\a\\AppData\\Local\\Temp\\codex-review-local-smoke",
+  "nestedRepo": "C:\\Users\\a\\AppData\\Local\\Temp\\codex-review-local-smoke\\sample-app",
+  "uncommittedChanges": [
+    "M README.md",
+    "?? draft.js"
+  ],
+  "trigger": {
+    "title": "代码审查 · 尚未审查",
+    "text": "代码审查"
+  },
+  "panel": {
+    "text": "代码审查\n尚未审查\n尚未运行审查\n开始审查\n刷新\n✕\n仓库路径\n切换\n审查模型\n自动（Codex 优先）\n跟随当前会话\n审查引擎\n自动（Codex 优先，失败回退）\n仅 Codex CLI\n仅 DSH 模型\nDSH 审查模型\n读取模型目录中…\nCodex 模型\n自动修复\n最多修复 3 轮\n修复轮次上限\n−\n＋\n轮\n常用\n1 轮\n2 轮\n3 轮 · 默认\n5 轮\n10 轮\n发现阻塞问题时，每轮自动修复、提交并推送，再复审；达到上限仍有阻塞问题会停止并标记「达到最大轮次」。仅影响自动审查，可设 1–10 轮，默认 3 轮。\n保存审查设置\n这里只影响代码审查，不会修改当前聊天使用的模型。DSH 模型来自 DSH 模型目录；Codex 模型通过 CLI 的 -m 参数传给 Codex。",
+    "rect": {
+      "x": 620,
+      "y": 64,
+      "width": 710,
+      "height": 424.375
+    },
+    "visible": true,
+    "repoInputValue": "",
+    "repoPlaceholder": "留空使用当前会话目录，例如 D:\\Projects\\my-app",
+    "engine": "auto",
+    "dshModel": "",
+    "startButtonVisible": true,
+    "saveButtonVisible": true,
+    "refreshButtonVisible": true
+  },
+  "refreshText": "代码审查 | 尚未审查 | 尚未运行审查 | 开始审查 | 刷新 | ✕ | 仓库路径 | 切换 | 审查模型 | 自动（Codex 优先） | 跟随当前会话 | 审查引擎 | 自动（Codex 优先，失败回退） | 仅 Codex CLI | 仅 DSH 模型 | DSH 审查模型 | 读取模型目录中… | Codex 模型 | 自动修复 | 最多修复 3 轮 | 修复轮次上限 | − | ＋ | 轮 | 常用 | 1 轮 | 2 轮 | 3 轮 · 默认 | 5 轮 | 10 轮 | 发现阻塞问题时，每轮自动修复、提交并推送，再复审；达到上限仍有阻塞问题会停止并标记「达到最大轮次」。仅影响自动审查，可设 1–10 轮，默认 3 轮。 | 保存审查设置 | 这里只影响代码审查，不会修改当前聊天使用的模型。DSH 模型来自 DSH 模型目录；Codex 模型通过 CLI 的 -m 参数传给 Codex。",
+  "rounds": {
+    "before": "3",
+    "afterDecrease": "2",
+    "afterIncrease": "3"
+  },
+  "apiRequests": [
+    {
+      "url": "http://127.0.0.1:59321/codex-review/api",
+      "method": "POST",
+      "body": "{\"action\":\"config\"}"
+    },
+    {
+      "url": "http://127.0.0.1:59321/codex-review/api",
+      "method": "POST",
+      "body": "{\"action\":\"state\",\"repoPath\":\"\"}"
+    },
+    {
+      "url": "http://127.0.0.1:59321/codex-review/api",
+      "method": "POST",
+      "body": "{\"action\":\"state\",\"repoPath\":\"\"}"
+    }
+  ],
+  "responses": [
+    {
+      "url": "http://127.0.0.1:59321/codex-review/api",
+      "status": 200,
+      "requestId": "40340.80",
+      "body": "{\"ok\":true,\"config\":{\"engine\":\"auto\",\"model\":\"\",\"reviewModelSelection\":null,\"maxRounds\":3}}"
+    },
+    {
+      "url": "http://127.0.0.1:59321/codex-review/api",
+      "status": 200,
+      "requestId": "40340.81",
+      "body": "{\"ok\":true,\"snapshot\":null,\"config\":{\"engine\":\"auto\",\"model\":\"\",\"reviewModelSelection\":null,\"maxRounds\":3}}"
+    },
+    {
+      "url": "http://127.0.0.1:59321/codex-review/api",
+      "status": 200,
+      "requestId": "40340.85",
+      "body": "{\"ok\":true,\"snapshot\":null,\"config\":{\"engine\":\"auto\",\"model\":\"\",\"reviewModelSelection\":null,\"maxRounds\":3}}"
+    }
+  ],
+  "consoleErrors": []
+}

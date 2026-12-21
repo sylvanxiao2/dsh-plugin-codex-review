@@ -132,7 +132,7 @@ PR 审查状态保存在 `~/.dsh/codex-review/pr-<hash>/state.json`；每次运�
 
 > **测试门禁（v3.5.1 起强制）**：`npm test` 全绿、`node --check`、原型测试通过都不能替代真实 DSH 渲染冒烟。每次测试（尤其是改动 `client.js`、DSH 升级或发布前）还必须在真实/隔离 DSH 中打开代码审查 PR 详情，确认审查面板实际挂载、控制台无 `Cannot access '...' before initialization` / `slot entry crashed` 等异常，并验证排序、审查日志 Tab、模型设置展开。完整步骤、判定标准与留证要求见 `docs/TEST_CASES.md` 第 17 节 `TC-RENDER-01/02/03` 与 `AGENTS.md`。
 
-在插件目录执行 `npm test` 会依次运行全部自动化测试（当前 17 个测试文件，覆盖发布包契约、本地审查、PR 审查、API、配置、暂停续审、检查失败修复、原型与面板契约）：
+在插件目录执行 `npm test` 会依次运行全部自动化测试（当前 23 个测试文件，覆盖发布包契约、本地审查与仓库解析、PR 审查、API、配置、暂停续审、检查失败修复、工作副本占用回退、原型与面板契约）：
 
 - `node test/package.test.mjs`：发布包契约检查，验证公开包名、MIT 许可、bundle patch 名称、默认只读配置，并递归检查 `index.js` 与所有随包发布的运行时模块的相对导入都包含在 `package.json#files` 中，防止发布包漏文件（如 `redact.js`）导致安装后无法加载。
 - `node test/fallback.test.mjs`：无 Codex CLI 时自动回退到 DSH 模型、Codex 模型被账号拒绝或 ChatGPT 额度耗尽时 auto 回退 DSH、显式 codex 保留额度错误、模型文本替换修复后提交并复审通过、显式 `engine: dsh` 的只读审查、存在 Codex 时 auto 优先选择 Codex、路径穿越与 `.git` 元数据写入拦截，以及强制 DSH 模式缺少模型/服务时的明确错误提示。
@@ -147,3 +147,4 @@ PR 审查状态保存在 `~/.dsh/codex-review/pr-<hash>/state.json`；每次运�
 - `node test/prototype.test.mjs`：零依赖 CDP 冒烟测试，用本机 Chrome/Edge 无头打开自包含原型，验证初始视图与 dialog 语义、Codex 闭环与二次确认合并、DSH 自动回退、Codex 模型被拒自动回退、非 Git 提示和仓库切换、取消/关闭以及 390px 窄屏不溢出，并生成原型截图到 `docs/assets/`。未找到浏览器时会明确输出 `PROTOTYPE_TEST_SKIPPED` 并跳过；可用 `CHROME_PATH` 指定浏览器。
 - `node test/review-config.test.mjs`：验证默认配置可见、engine/model/reviewModelSelection 的校验与持久化、两个同源 Host API 的 `config` action、配置模型覆盖临时会话选择，以及两处面板都包含可见的模型设置；共 5 项。
 - `node test/pr-detect.test.mjs`：用 `node:vm` + 假 DOM 验证 PR 链接识别（GitHub `owner/repo #N`、GitLab `owner/repo!N`、完整 URL）与规范化去重、页面激活回退、浮窗内旧链接不会锁死当前 PR、卡片动作与共享状态契约，以及面板历史状态与渲染错误边界；共 15 项。
+- `node test/local-repo-path.test.mjs`：验证会话目录不是 Git 仓库但只有一个嵌套本地仓库时自动解析、明确填写的本地目录与带引号路径、拒绝 GitHub 等远端链接并给出本地目录指引、多个嵌套仓库不猜测、不存在或非 Git 目录返回可读错误、客户端只读取当前会话的仓库路径、清理旧全局键与失效覆盖，以及无历史任务时 `state` 返回 `snapshot:null` 后点击刷新仍保持空态而不是误报「读取状态失败」；共 8 项。

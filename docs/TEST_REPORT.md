@@ -511,5 +511,42 @@ npm --prefix codex-review test
 
 - **未在真实 PR 上点击「继续修复」触发真实模型/真实推送**：自动化服务测试使用真实本地 bare Git 远端、真实 clone/commit/push 与模拟模型/Forge，验证了同任务继续、复用审查结论、预算不变、自动修复循环与评论更新；真实 DSH 冒烟只验证入口渲染、提示文案、历史/日志展示与基础交互，未点击继续按钮。真实模型修复质量、真实 GitHub 权限/分支保护/网络异常留待真实 PR 端到端验证。
 - **未自动化或仅部分覆盖**（见 `TEST_CASES.md` 第 20 节）：`TC-CF-01` 中无待处理阻塞/只读/达到 10 轮的按钮隐藏分支未逐一断言；`TC-CF-02` 评论发布中与 API 层逐项错误映射未全部专项断言；`TC-CF-05`「继续后复审仍有阻塞 → 未达上限继续 / 达到上限 `max_rounds`」沿用既有自动修复路径但未由新增 continue 专项断言；`TC-CF-07` 检查期间 head 再次变化的预算回滚与 warning 事件未自动化；`TC-CF-08` `issues_found` 继续运行中的并发重复请求/评论发布中 409 未专项测试；`TC-CF-11` 缺少 v3.6.3 新字段的旧快照未单独新增用例。
-- 本工作树同时包含同会话并行工作的 v3.6.2 本地审查仓库路径修复与 EBUSY 工作副本回退修复（报告 §21）；上述 `npm test` 与真实 DSH 冒烟在合并后的最终工作树上执行，未回滚这些改动。
+- 本工作树同时包含同会话并行工作的 v3.6.2 本地审查仓库路径修复与 EBUSY 工作副本回退修复（报告 §21、§23）；上述 `npm test` 与真实 DSH 冒烟在合并后的最终工作树上执行，未回滚这些改动。
 - **交付记录**：v3.6.3 与同工作树的 v3.6.2/EBUSY 修复已提交为 `8733168`（`feat: continue pending fixes and harden PR workspace recovery`）并推送到 `origin/feat/review-ledger-and-render-fix`；推送后核对远端 head 与本地一致，工作树干净。
+
+## 23. 对话顶部本地审查仓库解析与空态刷新修复（v3.6.2，2026-12-21）
+
+### 23.1 用户反馈、根因与范围
+
+- **用户反馈**：对话顶部的「代码审查」用于审查当前会话未提交的代码，但打开后提示「当前目录不是 Git 仓库或无法访问：`C:\Users\a\Documents\deepseek-harness\default-workspace\tmp-real-review-repo`」，即使把仓库路径改成 Git 仓库仍无法开始审查。核心诉求是：**在会话里直接审查本地未提交改动，不应先要求用户连接远端 Git 仓库。**
+- **根因一：仓库路径被全局旧值污染**。旧版把「仓库路径」保存在所有会话共享的 `localStorage` 键 `codex-review:repoPath`；某个临时会话填过或残留的失效路径会带到其他会话，导致当前会话即使位于 Git 仓库也仍按旧路径解析并报「不是 Git 仓库」。修复后按会话保存为 `codex-review:repoPath:<sessionId>`，旧全局键只清理不读取；会话内保存的路径失效时清除当前会话覆盖并回退当前会话目录，不再阻断本次审查。
+- **根因二：服务层只接受显式 Git 目录，缺少本地工作区回退与指引**。原 `resolveRepo` 对非 Git 目录直接抛错，也不区分远端链接与本地路径；外层工作区不是 Git 仓库、但其下只有一个 Git 子项目（例如本插件开发工作区）时不会自动识别，多个子仓库也无明确提示。修复后只接受本地 Git 工作副本：先解析显式路径（含展开 `~` 与去除引号）或当前会话目录，子目录解析到 Git 仓库根；若当前目录不是 Git 仓库但恰有一个嵌套本地仓库则自动解析，多个子仓库不猜测并要求明确选择；GitHub/GitLab 等远端链接返回本地目录指引，不把 URL 当本地路径探测。错误文案仍不暴露原始 `fatal` 堆栈。
+- **根因三（真实 DSH 冒烟新发现）：成功空态被前端误报为失败**。尚无本地审查任务时，后端 `state` 成功返回 `{ok:true,snapshot:null,config}`。旧版 `client.js` 的 `fetchState` 把 `data.snapshot || null` 的 `null` 当成请求失败，点击「刷新」会显示「读取状态失败」，让用户误以为仓库仍不可用。现在仅在 `reviewApi` 抛错（网络错误、非 2xx 或 `ok !== true`）时进入失败分支；成功的 `snapshot:null` 清空旧快照并保持「尚未审查 / 尚未运行审查」空态。
+
+### 23.2 实现
+
+- **后端 `review-service.js`**：`resolveRepo(repoHint)` 增加 `isRemoteRepoHint` 拒绝远端链接；使用 `findNestedGitRepos(cwd)` 仅在一个嵌套本地仓库时自动返回其 `toplevel()`，多个候选时列出路径并提示在「仓库路径」明确填写；不存在/非 Git/不可访问时给出本地目录指引。`state` / `start` 均使用解析后的仓库根；显式本地目录、带引号路径和子目录解析保持兼容。
+- **前端 `client.js`**：仓库路径读写改为 `repoStorageKey(sessionId)` 作用域的 `codex-review:repoPath:<sessionId>`；挂载时清理旧全局键；无效会话路径清理后回退 `sessionCwd`；不同会话独立挂载。`fetchState` 对成功空态 `setSnapshot(null)`，不再把合法空结果误报为错误。所有新增组件体顶层常量仍先声明后使用，避免 TDZ 导致真实 DSH slot 被移除。
+- **回归测试 `test/local-repo-path.test.mjs`（8 项，已加入 `npm test`）**：真实临时 Git 仓库验证外层非 Git 工作区自动选中唯一嵌套仓库、显式本地目录与引号路径、远端链接拒绝及指引、多子仓库不猜测、缺失/非 Git 目录可读错误；静态契约验证客户端只读取当前会话作用域、清理旧全局键与失效覆盖；并静态断言 `fetchState` 不再出现 `if (!result) { if (!silent) setError('读取状态失败'); }`，必须保留成功空态分支。`README.md` 同步测试文件数与覆盖说明；`docs/PRD.md` 补充 FR-02 空态刷新口径、验收项 29 与风险表；`docs/TEST_CASES.md` 新增第 21 节 `TC-LR-01`–`TC-LR-08`。
+
+### 23.3 自动化验证（全部通过）
+
+- `node --check client.js`、`node --check review-service.js` 通过。
+- **最终代码上的全量 `npm test` 退出码 0**（2026-12-21 20:11，修复后重新执行；输出覆盖全部 23 个测试脚本）。关键结果：`LOCAL_REPO_PATH_TESTS_PASSED 8`，其中 `empty local state is a valid refresh result` 通过；`dock-panel.test.mjs` 的 `dock panel never reads a top-level const before its declaration (no render-time TDZ crash)` 通过；`PROTOTYPE_TESTS_PASSED 12`；`review-ledger: 37 passed`、`review ledger service` 10 个场景、PR review 15、PR API 17、PR autofix 9、advisory 4、retry-push 4、workspace lock、pause/resume 6、pause API 4、check-fix 7、check-fix API 2、history 6 等均通过。最终工作树未回退队友的 EBUSY/v3.6.3 改动。
+- 测试覆盖边界：自动化真实 Git 仓库验证的是**仓库解析与现有本地审查链路**；本次没有在真实 DSH 中点击「开始审查」触发真实模型，因此不把模拟/静态断言表述为已完成真实模型对未提交改动的端到端审查。
+
+### 23.4 真实 DSH 渲染与交互冒烟（强制门禁，已通过）
+
+- **隔离环境**：临时 `DSH_HOME` 与 `CODEX_REVIEW_STATE_DIR` 位于 `codex-review/.tmp/retry-push-dsh/`，隔离 DSH Host `http://127.0.0.1:59321`（当前工作区插件经隔离 profile 加载），无头 Chrome CDP `127.0.0.1:59322` 打开真实 DSH Web GUI。未触碰用户真实 DSH 宿主、真实状态目录或模型。
+- **本地审查面板夹具**：真实 DSH 存储中注入一个会话 `session-524fc482-8d2e-4b63-b4bb-742554e970e6`，其会话目录 `C:\Users\a\AppData\Local\Temp\codex-review-local-smoke` 是**非 Git 外层目录**，唯一嵌套 Git 仓库为 `sample-app`，含未提交改动 `M README.md`、`?? draft.js`。打开该会话后点击对话顶部「代码审查 · 尚未审查」触发器，真实插件面板挂载；仓库路径输入留空（placeholder「留空使用当前会话目录，例如 D:\Projects\my-app」），说明默认使用当前会话目录而非要求远端仓库。
+- **面板结果与交互**：`[role=dialog][aria-label="代码审查"]` 可见，rect `x=620 y=64 width=710 height=424.375`；显示「尚未审查 / 尚未运行审查」、开始审查、刷新、仓库路径切换、模型设置与保存按钮；点击「刷新」后仍保持「尚未运行审查」，初始与刷新文本均无「当前目录不是 Git 仓库」、无「读取状态失败」。同会话调整修复轮次上限 `3 → 2 → 3` 生效，未保存设置、未开始审查。截图见 [`docs/prototype-shots/real-dsh-local-review-panel.png`](./prototype-shots/real-dsh-local-review-panel.png)。
+- **真实后端证据**：CDP 捕获到 `POST /codex-review/api` 三次请求：`{"action":"config"}`、`{"action":"state","repoPath":""}`（初始）、`{"action":"state","repoPath":""}`（刷新）；三次均 HTTP 200。config 响应为 `{"ok":true,"config":{"engine":"auto","model":"","reviewModelSelection":null,"maxRounds":3}}`；两次 state 响应均为 `{"ok":true,"snapshot":null,"config":{"engine":"auto","model":"","reviewModelSelection":null,"maxRounds":3}}`。这证明面板实际调用了真实后端、空态是成功响应而不是失败被吞，且刷新后仍正常。原始证据见 [`docs/prototype-shots/real-dsh-local-review-console.json`](./prototype-shots/real-dsh-local-review-console.json)（`checkedAt: 2026-12-21T12:08:08.085Z`，`consoleErrors: []`）。
+- **PR 详情面板回归（因本次改动 `client.js` 必须复验）**：同一隔离 DSH 加载只读 `push_failed` 夹具，打开真实 PR 详情 rail 中的审查面板，确认默认「重新推送」主按钮与失败记录可见；在同会话切换「正序/倒序」（`sorted: ["2","1"]`）、打开「审查日志」Tab（4 条分组事件）、切回「审查代码」、展开「模型设置」均正常；随后通过只读 mock 完成 `retry-push → 重推中 → 复审通过` 的按钮状态验证。`cdp-console.json` 记录 `consoleErrors: []`，无 TDZ 或 `slot entry crashed in 'shell.overlay'`。截图与原始记录归档为 [`docs/prototype-shots/real-dsh-v3.6.2-pr-dock.png`](./prototype-shots/real-dsh-v3.6.2-pr-dock.png)、[`docs/prototype-shots/real-dsh-v3.6.2-pr-console.json`](./prototype-shots/real-dsh-v3.6.2-pr-console.json)。原生 PR 详情因隔离环境无法访问 GitHub GraphQL 显示「变更请求不存在或没有访问权限」属于已知环境限制（见 §22）；插件面板由真实插件渲染、使用只读夹具，不涉及真实模型或远端写入。
+- **清理**：冒烟脚本在 `finally` 中按 PID 终止自己启动的 DSH Host 与仅匹配该隔离 profile 的无头 Chrome；结束后端口 59321/59322 无残留监听。最终工作树仅包含本任务文档、截图与证据变更。
+
+### 23.5 未覆盖与限制
+
+- 真实 DSH 冒烟验证了对话顶部面板打开、当前会话目录解析、真实 `state` 空态、刷新、轮次调整、控制台零异常；**未点击「开始审查」或「保存审查设置」**，未调用真实审查/修复模型、未写入真实仓库或远端。真实模型对未提交改动的审查质量与用户真实工作区中的最终体验仍需在有模型额度的真实会话中人工确认。
+- 未在真实 DSH 面板中逐个输入远端 URL、多子仓库、不存在目录做交互验证；这些分支由 `local-repo-path.test.mjs` 的服务层/静态回归覆盖。未做两个真实会话窗口同时打开并切换的 UI 级存储隔离验证，按会话隔离由静态契约断言覆盖。
+- 用户真实 DSH 宿主需要重载插件或重启 DSH 才能加载本修复；本任务未替用户操作其正在使用的真实 GUI 或真实审查任务。
+- **交付记录**：最终修复代码与回归测试已随 `8733168` 提交并推送到 `origin/feat/review-ledger-and-render-fix`；本节的文档、截图与证据在后续文档提交中归档。
