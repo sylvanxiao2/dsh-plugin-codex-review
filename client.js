@@ -2733,7 +2733,8 @@ window.__ModuleLoader__.load({
       function dockFindingIsBlocking(finding) {
         const status = finding && finding.status;
         if (status === 'advisory') return false;
-        if (status && DOCK_ISSUE_STATUS[status]) return true;
+        if (status === 'resolved' || status === 'advisory') return false;
+      if (status === 'open' || status === 'in_progress' || status === 'in-progress') return true;
         return ['blocker', 'high'].includes(String((finding && finding.severity) || '').toLowerCase());
       }
       function dockStatusPill(tone, text) {
