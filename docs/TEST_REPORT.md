@@ -743,3 +743,10 @@ npm --prefix codex-review test
 - 默认 `npm test` 在无头 Chrome 的 CDP `Page.enable` 处退出。通过临时启动参数 `--no-sandbox` 重跑，并在两项原型测试通过后用 CDP 关闭测试浏览器。完整测试退出码为 0，Dock TDZ 检查通过。
 - 隔离 DSH 加载本轮插件，无头 Chrome 打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，因此通过临时右栏和只读快照验证真实插件面板。PR、通过状态与两轮审查记录可见，建议修复按钮隐藏。轮次正序和倒序、审查日志、切回审查代码与展开模型设置均通过。CDP 捕获的未处理异常、`console.error` 和浏览器错误日志均为 0。
 - 证据保存在 `%TEMP%/dsh-review-round2-bbf9da6/`，包含 `read-only-dock.png`、`advisory-logs.png`、`advisory-settings.png`、`devtools-console.png` 和 `cdp-console.json`。
+
+## 34. 清除仓库覆盖（审查第 1 轮）
+
+- `npm test` 退出码为 0，包含 Dock TDZ 检查和两套原型测试。默认启动在 Chrome CDP `Page.enable` 处退出，重跑时通过临时启动参数添加 `--no-sandbox`，原型断言通过后经 CDP 关闭测试浏览器。
+- 定向回归覆盖清空输入框和填写当前会话工作区两种操作。默认工作区报告有多个子仓库时，保存的覆盖已删除，旧审查状态已清除，界面显示解析错误，后续审查请求指向当前会话工作区。
+- 隔离 DSH 加载本轮 `client.js`。GitHub GraphQL 连接受环境限制，原生 PR 详情加载受阻。使用只读快照和临时侧栏挂载真实插件面板，确认 PR、状态和两轮审查可见，正序、倒序、审查日志、切回审查代码及展开模型设置均通过。CDP 捕获的 `console.error` 与未捕获异常均为 0。
+- 证据保存在 `%TEMP%/dsh-clear-override-bbd20ab2/`，包含面板截图 `push-failed.png`、控制台截图 `devtools-console.png`、控制台记录 `cdp-console.json`、原生详情截图 `native-pr.png` 和定向回归脚本 `panel-regression.mjs`。

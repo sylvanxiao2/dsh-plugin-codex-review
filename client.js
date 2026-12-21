@@ -694,9 +694,9 @@ window.__ModuleLoader__.load({
           repoContextRef.current = { effectiveRepoPath, sessionCwd };
         }, [effectiveRepoPath, sessionCwd]);
 
-        const setRepoPath = useCallback((path) => {
+        const setRepoPath = useCallback((path, fromStorage = true) => {
           // Invalidate the previous selection before React renders the new one.
-          const selection = { path };
+          const selection = { path, fromStorage };
           repoSelectionRef.current = selection;
           setRepoSelection(selection);
         }, []);
@@ -755,34 +755,43 @@ window.__ModuleLoader__.load({
           setConfirmMerge(false);
           setError('');
           setNotice('');
-          if (!hasValidatedState) fetchState(true);
+          if (!hasValidatedState) {
+            if (!effectiveRepoPath && !repoSelection.fromStorage) {
+              setError('会话工作区尚未就绪，请填写本地 Git 仓库目录。');
+            } else {
+              fetchState(repoSelection.fromStorage);
+            }
+          }
           return () => { stateRequestRef.current += 1; };
-        }, [effectiveRepoPath, fetchState]);
+        }, [effectiveRepoPath, fetchState, repoSelection]);
 
         const applyRepo = useCallback(async () => {
           if (busy || switchingRef.current || repoSelectionRef.current !== repoSelection) return;
           const next = normalizeRepoOverride(repoInput, sessionCwd);
-          const nextPath = next || sessionCwd;
+          if (!next) {
+            try {
+              const key = repoStorageKey(sessionId);
+              if (key) window.localStorage.removeItem(key);
+            } catch { /* ignore */ }
+            setRepoInput(sessionCwd);
+            setRepoPath('', false);
+            return;
+          }
           switchingRef.current = true;
           setBusy(true);
           setError('');
           try {
-            if (!nextPath) throw new Error('会话工作区尚未就绪，请填写本地 Git 仓库目录。');
-            const result = await reviewApi('state', { repoPath: nextPath });
+            const result = await reviewApi('state', { repoPath: next });
             if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
-            if (!next && repoContextRef.current.sessionCwd !== sessionCwd) {
-              throw new Error('会话工作区已变更，请确认仓库路径后重试。');
-            }
             try {
               const key = repoStorageKey(sessionId);
-              if (key && next) window.localStorage.setItem(key, next);
-              else if (key) window.localStorage.removeItem(key);
+              if (key) window.localStorage.setItem(key, next);
             } catch {
               // The selection still works when localStorage is unavailable.
             }
-            setRepoInput(nextPath);
-            validatedRepoRef.current = { path: nextPath, snapshot: result };
-            setRepoPath(next);
+            setRepoInput(next);
+            validatedRepoRef.current = { path: next, snapshot: result };
+            setRepoPath(next, false);
           } catch (err) {
             if (aliveRef.current && repoSelectionRef.current === repoSelection) {
               setRepoInput(repoContextRef.current.effectiveRepoPath);
