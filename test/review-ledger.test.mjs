@@ -141,6 +141,47 @@ test('the same description retains the ID when lines shift across fix pushes', (
   }
 });
 
+test('reworded descriptions retain one issue and its repair history across successive pushes', () => {
+  const prior = { ...A, description: '`filterPending` rejects newly submitted work.' };
+  let ledger = recordReview(emptyLedger(), 1, 'aaa', [prior]).ledger;
+  for (const [round, head, line, description] of [
+    [2, 'bbb', 82, 'New submissions still disappear in `filterPending`.'],
+    [3, 'ccc', 115, 'The pending list omits new entries because of `filterPending`.'],
+  ]) {
+    ledger = completeFix(beginFix(ledger, round - 1, ['i1']), round - 1, ['i1'], { commitSha: head });
+    const result = recordReview(ledger, round, head, [{ ...prior, line, description }]);
+    assert.deepEqual(result.reportedIds, ['i1']);
+    assert.deepEqual(result.resolvedIds, []);
+    ledger = result.ledger;
+  }
+  assert.equal(ledger.nextNo, 2);
+  assert.equal(ledger.issues[0].status, ISSUE_STATUS.STILL_OPEN);
+  assert.deepEqual(ledger.issues[0].fixRounds, [1, 2]);
+  assert.deepEqual(ledger.issues[0].occurrences, [
+    { round: 1, headSha: 'aaa', outcome: 'new' },
+    { round: 2, headSha: 'bbb', outcome: 'repeated' },
+    { round: 3, headSha: 'ccc', outcome: 'repeated' },
+  ]);
+});
+
+test('qualified code identifiers distinguish occurrences while shared identifiers remain ambiguous', () => {
+  const title = 'Missing null check';
+  for (const [otherIdentifier, expectedId, resolvedIds] of [
+    ['saveProfile.user', 'i2', ['i1']],
+    ['loadUser.user', 'i3', []],
+  ]) {
+    const first = recordReview(emptyLedger(), 1, 'aaa', [
+      { ...A, title, description: '`loadUser.user` may be absent.' },
+      { ...A, title, line: 100, description: `Reading \`${otherIdentifier}\` can throw.` },
+    ]);
+    const pushed = completeFix(beginFix(first.ledger, 1, ['i1', 'i2']), 1, ['i1', 'i2'], { commitSha: 'bbb' });
+    const second = recordReview(pushed, 2, 'bbb', [{ ...A, title, description: `Guard \`${otherIdentifier}\` before use.` }]);
+    assert.deepEqual(second.reportedIds, [expectedId]);
+    assert.deepEqual(second.resolvedIds, resolvedIds);
+    if (expectedId === 'i3') assert.deepEqual(second.ledger.issues[2].possibleMatchIds, ['i1', 'i2']);
+  }
+});
+
 test('an exact file and generic title do not merge defects in different functions across heads', () => {
   const prior = { ...A, title: 'Missing null check', description: 'loadUser dereferences a missing user.' };
   const first = recordReview(emptyLedger(), 1, 'aaa', [prior]);

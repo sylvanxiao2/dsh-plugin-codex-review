@@ -444,6 +444,7 @@ function buildPrReviewPrompt(job, input) {
     'Return ONLY one JSON object with this exact shape, without markdown fences or extra commentary:',
     '{"verdict":"clean"|"issues","summary":"short string","findings":[{"severity":"blocker"|"high"|"medium"|"low","title":"string","file":"relative/path","line":1,"description":"string","suggestion":"string"}]}',
     'The JSON must contain all three required fields: verdict, summary, findings. findings may be empty only when the supplied code is genuinely clean.',
+    'In each finding description, quote the exact affected code identifier in backticks. Qualify it with its enclosing class or function when needed to identify the occurrence.',
   );
   return lines.join('\n');
 }

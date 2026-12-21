@@ -121,6 +121,17 @@ function validLine(value) {
   return Number.isFinite(line) && line > 0 ? Math.trunc(line) : null;
 }
 
+function codeIdentity(finding, title = finding.title) {
+  const file = normalizeFile(finding.file);
+  const normalizedTitle = normalizeTitle(title);
+  if (!file || !normalizedTitle) return null;
+  // Quoted code identifiers survive rewording and line shifts. Compare them
+  // case-sensitively, with qualification preserved to distinguish call sites.
+  const identifiers = [...String(finding.description ?? '').matchAll(/(?<!`)`([a-zA-Z_$][\w$]*(?:[.:#][a-zA-Z_$][\w$]*)*)`(?!`)/g)]
+    .map((match) => match[1]);
+  return identifiers.length ? JSON.stringify([file, normalizedTitle, [...new Set(identifiers)].sort()]) : null;
+}
+
 /**
  * 在台账中查找与一条新发现对应的问题。
  * - 标题相似度取原标题与已记录别名中的最高值；
@@ -128,16 +139,16 @@ function validLine(value) {
  * - 同文件 + 标题相似度 ≥ 0.72：匹配；
  * - 同文件 + 行号相差 ≤ 5 + 相似度 ≥ 0.60：匹配；
  * - 任一方缺少文件：仅相似度 ≥ 0.85 时匹配。
- * - 跨提交复用编号须有同文件且一致的非空描述。
+ * - 跨提交复用编号须有同文件且一致的非空描述，或唯一的标题与代码标识符匹配。
  * - 同一提交内标题相似度相同时，用同文件行号消除歧义。
  */
-function findIssueCandidates(issues, finding, usedIds, headSha) {
+function findIssueCandidates(issues, finding, usedIds, headSha, identity = null) {
   const file = normalizeFile(finding?.file);
   const line = validLine(finding?.line);
   const description = String(finding?.description ?? '').trim();
   const matches = [];
   for (const issue of issues || []) {
-    if (!issue || usedIds.has(issue.id)) continue;
+    if (!issue) continue;
     const issueFile = normalizeFile(issue.file);
     if (file && issueFile && file !== issueFile) continue;
     let similarity = titleSimilarity(finding?.title, issue.title);
@@ -152,11 +163,15 @@ function findIssueCandidates(issues, finding, usedIds, headSha) {
     const threshold = sameFile ? (distance <= 5 ? 0.60 : 0.72) : 0.85;
     if (similarity < threshold) continue;
     const sameDescription = Boolean(sameFile && description && description === String(issue.description ?? '').trim());
-    matches.push({ issue, similarity, distance, comparable, sameDescription });
+    const sameCode = Boolean(identity && similarity === 1
+      && [issue.title, ...aliases].some((title) => codeIdentity(issue, title) === identity));
+    matches.push({ issue, similarity, distance, comparable, sameDescription, sameCode });
   }
   // Keep title-only candidates for ambiguity tracking when identity is uncertain.
-  const eligible = matches.filter(({ comparable, sameDescription }) => comparable || sameDescription);
-  const candidates = eligible.length ? eligible : matches;
+  const unused = matches.filter(({ issue }) => !usedIds.has(issue.id));
+  const eligible = unused.filter(({ comparable, sameDescription }) => comparable || sameDescription);
+  const codeMatches = matches.filter(({ sameCode }) => sameCode);
+  const candidates = eligible.length ? eligible : codeMatches.length ? codeMatches : unused;
   const bestSimilarity = Math.max(...candidates.map(({ similarity }) => similarity));
   const best = candidates.filter(({ similarity }) => bestSimilarity - similarity <= 1e-9);
   if (best.some(({ comparable }) => !comparable)) return best;
@@ -201,11 +216,19 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
   const sha = headSha ? String(headSha) : null;
   const decorated = [];
 
-  for (const raw of Array.isArray(findings) ? findings : []) {
-    const finding = normalizeFindingForLedger(raw);
-    const candidates = findIssueCandidates(ledger.issues, finding, used, sha);
+  const incoming = (Array.isArray(findings) ? findings : []).map(normalizeFindingForLedger);
+  const identityCounts = new Map();
+  const identities = incoming.map((finding) => {
+    const identity = codeIdentity(finding);
+    if (identity) identityCounts.set(identity, (identityCounts.get(identity) || 0) + 1);
+    return identity;
+  });
+  for (const [index, finding] of incoming.entries()) {
+    const identity = identities[index];
+    const candidates = findIssueCandidates(ledger.issues, finding, used, sha, identityCounts.get(identity) === 1 ? identity : null);
     const [candidate] = candidates;
-    let issue = candidates.length === 1 && (candidate.comparable || candidate.sameDescription)
+    let issue = candidates.length === 1 && !used.has(candidate.issue.id)
+      && (candidate.comparable || candidate.sameDescription || candidate.sameCode)
       ? candidate.issue
       : null;
     // A repeated ambiguous report still does not confirm which older issue it describes.
