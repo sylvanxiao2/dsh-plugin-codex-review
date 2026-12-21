@@ -3507,7 +3507,7 @@ export class ReviewService {
         throw new Error('该建议的修复状态已变化，无法继续手动修复。');
       }
       if (fixRecord.commitSha) {
-        const pushedHead = await this.reconcileManualAdvisoryCommit(job, ref, fixRecord.commitSha);
+        const pushedHead = await this.reconcileManualAdvisoryCommit(job, fixRecord.commitSha);
         await this.finishManualAdvisoryCommit(job, ref, { fixRecord, issueId, round, pushedHead });
         return;
       }
@@ -3698,43 +3698,37 @@ export class ReviewService {
   }
 
   /** 返回已包含修复的远端 head；基线未变且仍待推送时返回 null。 */
-  async reconcileManualAdvisoryCommit(job, ref, sha) {
+  async reconcileManualAdvisoryCommit(job, sha) {
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha) || !job.workspaceDir) {
       throw new Error('手动修复提交或本地工作副本不可用，请重新审查。');
     }
     const gitOptions = { timeoutMs: 60 * 1000 };
     const head = (await this.runPrGit(job, ['rev-parse', 'HEAD'], gitOptions)).stdout.trim();
     if (head !== sha) throw new Error('本地工作副本已变化，无法继续手动修复，请重新审查。');
-    if (typeof this.forge.fetchChecks !== 'function') throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法继续手动修复。');
-    const remote = await this.forge.fetchChecks(ref, job.abortController.signal);
+    // Forge can lag behind the Git source branch after a push.
+    await this.runPrGit(job, ['fetch', 'origin', `refs/heads/${job.branch}`], { timeoutMs: 2 * 60 * 1000 });
+    const remoteHead = (await this.runPrGit(job, ['rev-parse', 'FETCH_HEAD'], gitOptions)).stdout.trim();
     if (job.pauseRequested) throw pauseError();
     if (job.cancelRequested) throw abortError();
-    if (isForgeFailure(remote)) throw new Error(formatForgeFailure(remote));
-    if (!remote?.headSha) throw new Error('Forge 未返回该 PR 的 head 提交信息，无法继续手动修复。');
-    let remoteHead = remote.headSha;
-    if (remoteHead !== sha && remoteHead !== job.pr?.headSha) {
-      await this.runPrGit(job, ['fetch', 'origin', `refs/heads/${job.branch}`], { timeoutMs: 2 * 60 * 1000 });
-      remoteHead = (await this.runPrGit(job, ['rev-parse', 'FETCH_HEAD'], gitOptions)).stdout.trim();
+    if (remoteHead === sha) return sha;
+    if (remoteHead !== job.pr?.headSha) {
       const ancestry = await this.runPrGit(job, ['merge-base', '--is-ancestor', sha, remoteHead], { ...gitOptions, allowExitCode: 1 });
       if (job.pauseRequested) throw pauseError();
       if (ancestry.code === 0) return remoteHead;
-      if (remoteHead !== job.pr?.headSha) {
-        // A fresh review replaces the isolated checkout, so keep the commit beside it.
-        const bundle = path.join(job.dir, `manual-fix-${sha}.bundle`);
-        let preservation = `本地修复提交 ${sha.slice(0, 7)} 已保留在 ${bundle}`;
-        try {
-          await this.runPrGit(job, ['bundle', 'create', bundle, 'HEAD', `^${sha}^`], gitOptions);
-        } catch (error) {
-          if (job.pauseRequested) throw pauseError();
-          if (job.cancelRequested || error?.name === 'AbortError') throw error;
-          preservation = `本地修复提交 ${sha.slice(0, 7)} 仍在工作副本，归档失败。${truncate(error?.message || error, 200)}。请先从工作副本备份该提交`;
-        }
-        throw Object.assign(new Error(`PR 已有新的提交。${preservation}，请重新审查最新提交。`), {
-          code: 'MANUAL_ADVISORY_STALE_HEAD',
-        });
+      // A fresh review replaces the isolated checkout, so keep the commit beside it.
+      const bundle = path.join(job.dir, `manual-fix-${sha}.bundle`);
+      let preservation = `本地修复提交 ${sha.slice(0, 7)} 已保留在 ${bundle}`;
+      try {
+        await this.runPrGit(job, ['bundle', 'create', bundle, 'HEAD', `^${sha}^`], gitOptions);
+      } catch (error) {
+        if (job.pauseRequested) throw pauseError();
+        if (job.cancelRequested || error?.name === 'AbortError') throw error;
+        preservation = `本地修复提交 ${sha.slice(0, 7)} 仍在工作副本，归档失败。${truncate(error?.message || error, 200)}。请先从工作副本备份该提交`;
       }
+      throw Object.assign(new Error(`PR 已有新的提交。${preservation}，请重新审查最新提交。`), {
+        code: 'MANUAL_ADVISORY_STALE_HEAD',
+      });
     }
-    if (remoteHead === sha) return sha;
     const parent = (await this.runPrGit(job, ['show', '-s', '--format=%P', sha], gitOptions)).stdout.trim();
     if (parent !== remoteHead) throw new Error('手动修复提交与 PR 源分支基线不匹配，请重新审查。');
     return null;
@@ -3763,7 +3757,7 @@ export class ReviewService {
       if (job.cancelRequested || error?.name === 'AbortError') throw error;
       fixRecord.technicalError = truncate(error?.message || String(error), 1200);
       await this.update(job, { fixRounds: job.fixRounds });
-      pushedHead = await this.reconcileManualAdvisoryCommit(job, ref, sha);
+      pushedHead = await this.reconcileManualAdvisoryCommit(job, sha);
     }
     if (!pushedHead) {
       const rawReason = fixRecord.technicalError;

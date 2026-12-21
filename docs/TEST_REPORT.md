@@ -806,3 +806,11 @@ npm --prefix codex-review test
 - 默认 `npm test` 在原型测试的 CDP `Page.enable` 处退出。为隔离测试浏览器临时添加 `--no-sandbox` 后，完整重跑退出码为 0，包含 Dock TDZ 检查和两套原型测试。
 - 隔离 DSH 打开「代码审查」与 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照挂载真实面板，确认历史显示第 1、3 轮，日志显示第 3 轮。正序、倒序、审查日志、切回审查代码及展开模型设置均通过。使用全新的浏览器会话复跑后，CDP 捕获的 `console.error`、未捕获异常和浏览器错误日志均为 0。
 - 证据保存在 `%TEMP%/dsh-review-r9-round-check/`，包括 `manual-round-3.png`、`manual-logs.png`、`manual-settings.png`、`native-pr.png`、`manual-devtools-console.png` 和 `manual-cdp-console.json`。首次复跑受上一会话 DevTools 的 WebSocket 403 干扰，原始记录保存在 `manual-initial-console.json`。
+
+### 手动修复源分支核对（审查第 10 轮）
+
+- 完整 `npm test` 退出码为 0，包含 Dock TDZ 检查和两套原型测试。仅为隔离测试浏览器临时添加 `--no-sandbox`。
+- 建议修复集成测试通过 19 个场景。模拟 Forge 仍返回原始提交时，推送应答丢失和从暂停恢复均直接读取 Git 源分支，确认远端已包含修复后完成复审。源分支暂时不可读时保留待确认检查点，读取恢复后完成复审，全程只推送一次。
+- 手动复审继续使用零基历史索引。存储值 `2` 在面板和 PR 评论中显示为第 3 轮，与台账和日志一致。
+- 隔离 DSH 加载当前插件并打开「代码审查」与 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 门禁受阻。通过只读快照和临时侧栏验证真实面板挂载、正序与倒序切换、打开审查日志、切回审查代码及展开模型设置。CDP 捕获的控制台错误和未捕获异常均为 0。
+- 截图及控制台记录保存在 `%TEMP%/dsh-review-r10-smoke/`，包括 `manual-round-3.png`、`manual-logs.png`、`manual-settings.png`、`manual-devtools-console.png`、`manual-cdp-console.json` 和 `native-pr.png`。

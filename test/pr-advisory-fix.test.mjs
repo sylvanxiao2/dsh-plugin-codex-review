@@ -482,7 +482,6 @@ try {
       if (pushAttempts === 1) {
         if (checkpoint === 'remote') {
           await push(job, sha);
-          forge.state.headSha = sha;
         }
         job.pauseRequested = true;
         throw new Error('Interrupted before recording the push result');
@@ -536,12 +535,14 @@ try {
     const service = makeService(`push-${outcome}`, { forge, llm });
     const url = 'https://github.com/acme/demo/pull/308';
     const push = service.pushPrFix.bind(service);
-    const fetchChecks = forge.fetchChecks;
+    const runPrGit = service.runPrGit.bind(service);
     let verificationUnavailable = false;
     let pushAttempts = 0;
-    forge.fetchChecks = async (ref) => {
-      if (verificationUnavailable) throw new Error('Remote head unavailable');
-      return fetchChecks(ref);
+    service.runPrGit = async (job, args, options) => {
+      if (verificationUnavailable && args[0] === 'fetch' && args[2] === 'refs/heads/fix/math') {
+        throw new Error('Remote source ref unavailable');
+      }
+      return runPrGit(job, args, options);
     };
     const interrupted = outcome === 'cancelled' || outcome === 'aborted';
     const stale = outcome === 'stale';
@@ -550,7 +551,6 @@ try {
       assert.equal(job.fixRounds[0].pushed, null);
       if (outcome !== 'rejected' && !stale) {
         await push(job, sha);
-        forge.state.headSha = sha;
       }
       if (stale || outcome === 'accepted_then_advanced') {
         git(repo.seed, ['pull', '--ff-only', 'origin', 'fix/math']);
@@ -620,10 +620,14 @@ try {
         assert.equal(llm.reviewCalls(), 1);
       } else {
         assert.equal(final.fixRounds[0].pushed, true);
-        assert.equal(final.reviewRounds.at(-1).headSha, forge.state.headSha);
+        const remoteHead = git(repo.bare, ['rev-parse', 'refs/heads/fix/math']);
+        assert.equal(final.reviewRounds.at(-1).headSha, remoteHead);
         if (outcome === 'accepted_then_advanced') {
-          assert.notEqual(forge.state.headSha, commitSha);
+          assert.notEqual(remoteHead, commitSha);
           assert.match(JSON.stringify(llm.calls.at(-1).request), /Concurrent branch update/);
+        } else {
+          assert.equal(forge.state.headSha, repo.headSha, 'Forge still reports the original head');
+          assert.equal(remoteHead, commitSha);
         }
         assert.equal(final.issues[0].status, 'resolved');
         assert.equal(llm.reviewCalls(), 2);
