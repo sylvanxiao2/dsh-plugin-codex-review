@@ -1237,7 +1237,22 @@ export class ReviewService {
         // A finding may reference a deleted or renamed file; the diff below still supplies context.
       }
     }
-    if (parts.length === 0) {
+    if (job.kind === 'check-fix') {
+      // CI repair tasks have no review scope fields; use the PR diff as a
+      // safe source of context when logs point at no readable file (or add it
+      // alongside the files named by the analysis).
+      const base = String(job.pr?.baseSha || (job.pr?.baseBranch ? `origin/${job.pr.baseBranch}` : '')).trim();
+      if (base) {
+        try {
+          const diff = await this.runPrGit(job, ['diff', '--find-renames', '--no-color', `${base}...HEAD`], { timeoutMs: 60 * 1000 });
+          const text = String(diff.stdout || '').trim();
+          if (text) parts.push(`--- CHANGED CODE (PR diff) ---\n${truncate(text, 30000)}\n--- END CHANGED CODE ---`);
+        } catch (error) {
+          if (job.cancelRequested || job.pauseRequested || job.stopRequested || error?.name === 'AbortError' || error?.name === 'PauseError') throw error;
+          // The coding agent can still inspect the workspace itself.
+        }
+      }
+    } else if (parts.length === 0) {
       // Fall back to the reviewed diff when findings have no usable file path.
       try {
         parts.push(`--- CHANGED CODE ---\n${truncate(await this.buildReviewContext(job), 30000)}\n--- END CHANGED CODE ---`);
@@ -4101,7 +4116,11 @@ export class ReviewService {
     const exe = await this.resolveCodexExecutable();
     const model = String(job.model || '').trim();
     const cwd = options.cwd || job.codexCwd || job.repoPath;
-    const useStdin = typeof stdinPrompt === 'string';
+    // Windows CreateProcess 的命令行上限约为 32767 个字符。检查修复的失败日志、
+    // 修复上下文和 PR diff 都可能超过上限；所有 Codex 调用统一经 stdin 传入提示词，
+    // 避免 spawn 抛出 ENAMETOOLONG。显式传入的 stdinPrompt 优先。
+    const stdinText = typeof stdinPrompt === 'string' ? stdinPrompt : (typeof prompt === 'string' ? prompt : undefined);
+    const useStdin = typeof stdinText === 'string';
     const baseArgs = ['exec', '--ephemeral', '-s', sandbox, '-C', cwd, ...(model ? ['-m', model] : []), ...argsBase];
     const runOnce = async (extraArgs, bypassed) => {
       if (this.disposed || job.cancelRequested) throw abortError();
@@ -4131,7 +4150,7 @@ export class ReviewService {
         if (useStdin) {
           try {
             childRef.stdin.on('error', () => {});
-            childRef.stdin.end(stdinPrompt);
+            childRef.stdin.end(stdinText);
           } catch {
             // The child may have exited immediately; close/error settles the promise.
           }

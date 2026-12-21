@@ -1,11 +1,14 @@
 # 代码审查插件 PRD
 
 > 产品：DSH 代码审查（`dsh-plugin-codex-review`）
-> 文档版本：v3.6.3（发布版 1.0.0；v3.5.1 已实现基线 + v3.6.0 非阻塞建议手动定向修复已实现 + v3.6.1 推送失败重新推送已实现 + v3.6.2 本地审查仓库解析修复已实现 + v3.6.3 待修复状态继续修复已实现） ｜ 状态：v3.5.1 已实现基线（代码审查页 PR 自动识别与自动开始 + 手动入口保留 + 自动修复闭环 + 审查历史 + 内置 PR 卡片审查动作 + 完整 URL 去重 + 本地审查 Host API + PR 面板渲染隔离 + 审查模型可见可配 + Codex 额度耗尽自动回退 + 检查失败自动修复 + 暂停/续审/终止 + 面板主题自适应 + **PR 详情原生右栏内嵌双 Tab 面板；自动修复默认关闭、需显式开启；模型工具始终只读；发布包契约测试；轮次问题台账与可读日志；轮次用尽后同一任务追加预算继续修复；真实 DSH 运行时渲染稳定性修复**）；v3.6.0 **「非阻塞建议手动定向修复」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §19](./TEST_REPORT.md)）；v3.6.1 **「推送失败后重新推送并续跑复审」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §20](./TEST_REPORT.md)）；v3.6.2 **修复本地审查误用全局旧仓库路径**（按会话隔离仓库路径、失效路径回退会话目录、唯一嵌套仓库自动识别、拒绝远端链接、空态刷新不再误报读取失败；见 [测试报告 §23](./TEST_REPORT.md)）；v3.6.3 **「待修复状态继续修复」已实现**（`issues_found` 且自动修复开启、仍有待处理阻塞时，可直接沿用最新审查结论继续自动修复，不追加预算、不重新调用审查模型、不新建任务；见 [测试报告 §22](./TEST_REPORT.md)） ｜ 更新日期：2026-12-21
+> 文档版本：v3.6.6（发布版 1.0.0；v3.5.1 已实现基线 + v3.6.0 非阻塞建议手动定向修复已实现 + v3.6.1 推送失败重新推送已实现 + v3.6.2 本地审查仓库解析修复已实现 + v3.6.3 待修复状态继续修复已实现 + v3.6.4 检查修复大日志经 stdin 传递修复已实现 + v3.6.5 真实 DSH 会话目录解析修复已实现 + v3.6.6 检查失败证据不足继续检查并尝试修复已实现） ｜ 状态：v3.5.1 已实现基线（代码审查页 PR 自动识别与自动开始 + 手动入口保留 + 自动修复闭环 + 审查历史 + 内置 PR 卡片审查动作 + 完整 URL 去重 + 本地审查 Host API + PR 面板渲染隔离 + 审查模型可见可配 + Codex 额度耗尽自动回退 + 检查失败自动修复 + 暂停/续审/终止 + 面板主题自适应 + **PR 详情原生右栏内嵌双 Tab 面板；自动修复默认关闭、需显式开启；模型工具始终只读；发布包契约测试；轮次问题台账与可读日志；轮次用尽后同一任务追加预算继续修复；真实 DSH 运行时渲染稳定性修复**）；v3.6.0 **「非阻塞建议手动定向修复」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §19](./TEST_REPORT.md)）；v3.6.1 **「推送失败后重新推送并续跑复审」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §20](./TEST_REPORT.md)）；v3.6.2 **修复本地审查误用全局旧仓库路径**（按会话隔离仓库路径、失效路径回退会话目录、唯一嵌套仓库自动识别、拒绝远端链接、空态刷新不再误报读取失败；见 [测试报告 §23](./TEST_REPORT.md)）；v3.6.3 **「待修复状态继续修复」已实现**（`issues_found` 且自动修复开启、仍有待处理阻塞时，可直接沿用最新审查结论继续自动修复，不追加预算、不重新调用审查模型、不新建任务；见 [测试报告 §22](./TEST_REPORT.md)）；v3.6.4 **修复 Windows 下检查修复调用 Codex 时大日志导致 `spawn ENAMETOOLONG`**（所有 Codex 提示词统一经 stdin 传入，不再放入命令行参数；见 [测试报告 §24](./TEST_REPORT.md)）；v3.6.5 **修复真实 DSH 会话目录解析**（对话顶部代码审查从 DSH 标准 session hooks 解析当前会话 cwd，不再误用 Host `process.cwd()` 导致「当前目录不是 Git 仓库」误报；见 [测试报告 §25](./TEST_REPORT.md)）；v3.6.6 **修复检查失败「证据不足」直接停止修复**（从日志证据提取候选文件、未识别到文件时回退 PR diff，继续检查仓库并尝试最小修复；只有非代码故障直接阻断；见 [测试报告 §26](./TEST_REPORT.md)） ｜ 更新日期：2026-12-21
 > 关联材料：[测试用例集](./TEST_CASES.md) · [交互原型](./prototype.html) · [轮次与日志原型](./审查轮次与日志原型.html) · [测试报告](./TEST_REPORT.md)
 
 **文档变更记录**
 
+- **v3.6.6（2026-12-21，已实现，缺陷修复）**：修复检查失败自动修复在失败分析返回 `insufficient_evidence`（日志只显示断言失败、未直接给出源码位置）时直接进入 `blocked` 的问题。`normalizeAnalysis` 将 `insufficient_evidence` 视为可继续尝试，并从 `summary/evidence` 中提取仓库内候选文件；`collectFixContext` 对检查修复追加 PR diff 作为修复上下文；Codex 修复轮提示改为允许读取仓库、运行本地检查并做最小源码改动（仍不自行提交/推送），DSH 引擎按同一规则尝试；无法安全修复时不改代码并说明原因。只有 `non_code` 故障仍直接阻断。面板文案同步为「先定位、再检查仓库并尝试修复」。自动化新增两项回归（有证据路径、无路径回退 PR diff），全量 `npm test` 退出码 0，真实隔离 DSH 渲染冒烟零控制台异常，详见 [测试报告 §26](./TEST_REPORT.md)。
+- **v3.6.5（2026-12-21，已实现，缺陷修复）**：修复真实 DSH 中对话顶部「代码审查」始终提示「当前目录不是 Git 仓库或无法访问」的问题。`conversation.session.header.utilities` 是 session 作用域标准 slot，只注入 `sessionId/useProjection/useSessions/useWorkspaces`，旧实现误读未注入的 `props.session.header.cwd`，使传给后端 `state`/`start` 的 `repoPath` 为空，后端回退到 DSH 宿主 `process.cwd()`（配置目录，非 Git）并误报。现按 DSH 内置「项目」行的标准来源解析当前会话目录：先 `useProjection('workingDirectory')`，再 `useSessions` 取 `snapshot.byId[sessionId].cwd`，再 `useWorkspaces` 取拥有该会话的 workspace `path`，最后才用旧 `sessionCwd`/`props.session.header.cwd` 兼容回退；三个 hooks 稳定、无条件调用，缺失宿主用无状态回退。v3.6.2 的按会话仓库路径隔离、远端链接拒绝与唯一嵌套仓库解析保持不变。新增 `test/session-cwd.test.mjs` 回归（4 项），全量 `npm test` 退出码 0；真实隔离 DSH 冒烟捕获 `state` 请求 `repoPath` 等于真实会话目录、空态 `ok:true,snapshot:null`、控制台零异常，详见 [测试报告 §25](./TEST_REPORT.md)。
+- **v3.6.4（2026-12-21，已实现，缺陷修复）**：修复检查失败自动修复在「重新分析」阶段仍然失败的问题。根因是检查修复调用 Codex 时把包含完整失败日志的提示词直接拼进命令行参数，Windows `CreateProcess` 命令行上限约 32,767 字符，较大 CI 日志触发 `spawn ENAMETOOLONG`。现 `runCodex` 默认把提示词经子进程 stdin 传入，`check-fix-service` 的分析与修复调用均显式走 stdin；命令行参数只保留可执行文件、沙箱与输出参数。已补真实假 `codex.exe` 进程级回归（约 4 万字符提示词/日志）与真实 DSH 渲染冒烟，详见 [测试报告 §24](./TEST_REPORT.md)。
 - **v3.6.3（2026-12-21，已实现，缺陷修复）**：修复手动修复非阻塞建议后复审发现新阻塞时停在 `issues_found`（「待修复」）却没有继续修复入口的问题。FR-14 扩展到 `issues_found`：仅当 `autoFix === true`、`readOnly !== true` 且台账仍有 `open/still_open` 阻塞项时，底部显示「继续修复」；预算未用尽时直接沿用最新一轮审查结论进入下一轮自动修复（不追加预算、不重复调用审查模型、不新建任务），预算已用尽则按原规则每次追加 3 轮（上限 10）。`maxRounds` 只统计已推送的自动修复轮次，手动定向修复不占自动预算。只读/自动修复关闭仍停在 `issues_found`，不显示继续入口，服务端也拒绝。详见 [测试报告 §22](./TEST_REPORT.md)。
 - **v3.6.2（2026-12-21，已实现，缺陷修复）**：修复对话顶部「代码审查」无法审查当前会话未提交代码的问题。FR-02 改为按会话隔离仓库路径（`codex-review:repoPath:<sessionId>`），旧版全局 `codex-review:repoPath` 不再被读取；面板按 `sessionId` 独立挂载，旧仓库失效时清掉会话内路径并回退到当前会话目录。服务层只接受本地 Git 工作副本路径，拒绝 GitHub/GitLab 等远端链接；当前会话目录本身不是仓库但只含唯一嵌套本地仓库时自动解析到该仓库，多个子仓库则要求明确选择。同时修复尚无审查记录时 `state` 成功返回 `snapshot:null` 被前端误判为「读取状态失败」：点击「刷新」后保持空态，不再显示假错误。详见 [测试报告 §23](./TEST_REPORT.md)。
 - **v3.6.1（2026-12-21，已实现）**：新增「推送失败后重新推送并续跑复审」：§4.1 范围条目；§5.3/§5.4/§5.6 用户流程、FR-16 功能需求、§7.2/§7.3/§7.5 状态与数据契约、§8.6 交互规范、§9 非功能需求、§10 验收项 24–28 与 §11 风险项。实现：`review-ledger.js`（`completeFix` 支持 `push_failed → pushed`，阻塞问题恢复为待复审）、`review-service.js`（`retryPushPr` / `runPrRetryPush` / `restorePrFixCheckpoint`，保留本地提交、`fetch` 后变基到远端最新、普通推送、成功后续跑当轮复审、冲突 `rebase --abort` 并保留本地提交）、`pr-api.js`（`retry-push`）、`client.js`（「重新推送」主按钮、失败卡片文案、「重新推送中」徽标）与原型；自动化结果、真实 DSH 冒烟与限制见 [测试报告 §20](./TEST_REPORT.md)。
@@ -172,6 +175,7 @@
 ### FR-02 仓库与路径
 
 - 面板显示“仓库路径”输入框与“切换”按钮；留空使用当前会话目录。
+- 当前会话目录必须从 DSH 会话宿主标准注入解析：`conversation.session.header.utilities` slot 是 session 作用域，只传 `sessionId/useProjection/useSessions/useWorkspaces`；触发器稳定、无条件调用 `useProjection('workingDirectory')`、`useSessions(snapshot.byId[sessionId].cwd)`、`useWorkspaces(owner workspace.path)`，按此优先级取值后传给面板，旧 `props.session.header.cwd`/`sessionCwd` 仅作兼容回退（v3.6.5）。不得依赖未注入的字段导致后端回退到 Host `process.cwd()`。
 - 路径按会话保存到 `localStorage` 的 `codex-review:repoPath:<sessionId>`，切换会话/窗口时不会把上一个仓库的路径带给新会话；旧版全局键 `codex-review:repoPath` 只清理不读取；存储不可用时至少在当前会话内存中生效。每个会话的面板按 `sessionId` 独立挂载。
 - 已保存的仓库路径失效时，仅清除当前会话的路径并回退到当前会话目录，不阻断对当前未提交代码的审查；非 Git 目录显示橙色说明，引导填写本地 Git 仓库路径或切换后刷新；不暴露原始 `fatal` 堆栈。
 - 路径只接受本地 Git 仓库或工作副本目录（如 `D:\Projects\my-app`）；GitHub/GitLab 等远端链接不作为仓库路径，服务层返回可读指引（v3.6.2）。
@@ -186,6 +190,7 @@
 - DSH 模型调用 `ctx.llm.stream`：传 `provider`、`model`、可选 `reasoningEffort`、`system`、单条 user 文本、`maxTokens`、`signal`。
 - DSH 审查 `maxTokens=4096`；DSH 修复 `maxTokens=8192`。模型选择来自 `agent.model.current()`；`model` 工具参数仅影响 Codex，不影响 DSH。
 - `auto` 启动时优先 Codex；若 Codex 缺失、模型被拒、认证失败、额度耗尽或运行异常，则自动回退当前会话已选择的 DSH 模型；显式 `engine:codex` 不回退，用户也可显式设置 `engine:dsh`。
+- **提示词传输（v3.6.4）**：所有 Codex 调用的提示词（PR/本地审查、自动/手动修复、检查修复的分析与修复）一律经子进程 stdin 传入，不放入 argv；`runCodex` 未显式提供 `stdinPrompt` 时默认使用 `prompt`，命令行只保留可执行文件与沙箱/输出等参数，避免 Windows 约 32,767 字符的命令行上限导致 `spawn ENAMETOOLONG`，也避免大提示词泄露到进程列表。
 - 面板内「审查模型」区域直接暴露引擎与模型设置：引擎可选 `auto/codex/dsh`；Codex 模型写入 `model`；DSH 模型写入 `reviewModelSelection`。
 - 模型选择优先级：显式配置的 `reviewModelSelection` > 请求携带的 `modelSelection`（客户端从当前会话解析）> 无 DSH 模型。显式的 `engine:dsh` 不会影响 Codex 模型配置；显式的 `engine:codex` 只使用 `model`。
 - 保存走同源 `/codex-review/api` 与 `/codex-review/pr-api` 的 `config` action，由 Host 通过 DSH `configEditor` 持久化到插件配置；保存后UI即时生效，下一次审查使用新配置，不改写当前聊天模型。
@@ -209,6 +214,7 @@
 - 修复后通过 `git fingerprint` 判断是否产生变化；未变化 → `blocked`。
 - 支持 `autoFix=false`：有阻塞直接 `issues_found`，不修改文件。
 - 最大轮次 `maxRounds` 取 1–10，默认 3，只统计已推送的自动修复轮次（手动定向修复不占自动预算）；达到上限仍有阻塞 → `max_rounds`。自动修复开启时，手动修复建议后的复审发现新阻塞会停在 `issues_found`（待修复）并可直接「继续修复」，预算未用尽不追加。
+- **检查失败自动修复的「证据不足」处理（v3.6.6）**：失败分析为 `insufficient_evidence` 时仍进入修复轮，不再直接 `blocked`。分析阶段允许模型把 `actionable` 置为 `true` 并列出候选文件；服务端另从 `summary/evidence` 中提取仓库内相对路径作为候选。修复上下文先读候选文件，检查修复还追加 `baseSha...HEAD` 的 PR diff；Codex 修复轮使用专用提示，允许读取仓库、运行本地检查并做最小源码改动，仍禁止自行提交/推送；DSH 引擎按相同提示尝试最小编辑。修复后照常走改动检测、提交/推送与检查门禁；若无法安全修复则不修改文件并说明原因。只有 `non_code` 故障直接阻断。
 
 ### FR-06 测试、提交、推送
 
@@ -579,6 +585,9 @@
 27. **变基冲突安全收口（v3.6.1，已实现）**：变基冲突时立即 `git rebase --abort`，本地修复提交恢复到变基前并保留，远端分支不被改写、不 push；任务回到 `push_failed`，修复记录保持 `status: 'push_failed'`、`pushed: false`、`pushError` 记录冲突原因，问题仍为未解决；面板显示可读失败提示与下一步建议，用户可再次「重新推送」或「重新审查」。
 28. **成功续跑复审、台账与质量门禁（v3.6.1，已实现）**：推送成功后 `fixRecord.status = 'pushed'`、`pushed: true`、清除 `pushError` 与 `retryingPush`；`completeFix` 把此前因推送失败记为 `unresolved (reason: 'push_failed')` 的阻塞问题恢复为 `pending_review`，仅推送成功不标已解决；沿用同一 `jobId` 与轮次编号直接进入当轮复审（不重复修复已推送提交），复审无阻塞按既有成功路径收口，仍有阻塞且自动修复开启、轮次未用尽则继续下一轮；日志含重新推送关键事件且原始输出仅入技术详情；`npm test` 全绿且通过真实 DSH 渲染冒烟（含 `TC-RP-01~12`、`TC-RENDER-01/02/03`），测试结论以实际执行证据为准。
 29. **本地审查仓库按会话解析（v3.6.2，已实现）**：对话顶部审查面板优先审查当前会话目录的未提交改动，不读取旧版全局 `codex-review:repoPath`；已保存路径失效时回退到当前会话目录，仓库路径按会话隔离。远端 GitHub/GitLab 等链接不作为本地仓库路径，返回可读提示；当前会话目录不是 Git 仓库但恰好包含一个嵌套本地仓库时自动解析，多个子仓库不猜测并提示明确选择。尚无审查记录时点击「刷新」保持正常空态，不把成功的 `snapshot:null` 误报为读取失败。自动化与真实 DSH 冒烟结果见 [测试报告 §23](./TEST_REPORT.md)。
+30. **Codex 大提示词经 stdin 传递（v3.6.4，已实现）**：检查失败自动修复（含「重新分析」与后续修复轮）调用 Codex 时，包含完整失败日志/上下文的提示词不得放入命令行参数；PR 审查、自动修复、手动定向修复与检查修复的所有 Codex 提示词均经 stdin 传递，`runCodex` 默认使用 `prompt` 作为 stdin 内容，显式 `stdinPrompt` 优先。Windows 下约 4 万字符的日志/提示词必须能正常启动假 `codex.exe` 并返回结构化分析，不出现 `spawn ENAMETOOLONG`，不因参数过长误判为模型/分析失败。自动化与真实 DSH 冒烟结果见 [测试报告 §24](./TEST_REPORT.md)。
+31. **真实 DSH 会话目录解析（v3.6.5，已实现）**：对话顶部「代码审查」在真实 DSH 中从 session 作用域标准 slot 解析当前会话目录，不再因读取未注入字段而把 Host `process.cwd()`（DSH 配置目录）当仓库、误报「当前目录不是 Git 仓库或无法访问」。三个标准 hooks（`useProjection/useSessions/useWorkspaces`）稳定、无条件调用，缺失时用无状态回退；取值优先级 `workingDirectory` → session `cwd` → workspace `path` → 旧 `sessionCwd`/header `cwd`；该值作为未保存仓库路径时的默认值传给面板与 `state/start` 请求。自动化 4 项回归与真实隔离 DSH 冒烟（`state` 请求 `repoPath` 等于会话目录、`ok:true,snapshot:null`、零控制台异常）见 [测试报告 §25](./TEST_REPORT.md)。
+32. **检查失败「证据不足」继续检查并尝试修复（v3.6.6，已实现）**：失败分析返回 `insufficient_evidence` 时不再直接停止；服务端从日志证据中提取候选文件（如 `src/math.js:2:10`），修复上下文读取候选文件；未识别到文件时检查修复回退到 PR diff。Codex 修复轮使用允许检查仓库、运行本地检查与最小源码改动的专用提示（仍不得自行提交/推送）；DSH 引擎按同一规则尝试修复。只有 `non_code` 故障直接阻断；修复后仍须通过改动检测、提交/推送与新 head 检查门禁。面板检查修复文案同步说明「先定位、再检查仓库并尝试修复」。自动化新增有证据路径与无路径回退 PR diff 两项回归，非代码故障仍阻断；全量 `npm test` 退出码 0，真实隔离 DSH 渲染冒烟零控制台异常，详见 [测试报告 §26](./TEST_REPORT.md)。
 
 ## 11. 风险、假设与限制
 
@@ -599,6 +608,9 @@
 | PR 评论发布失败或权限不足 | 审查说明缺失 | 记录 failed/unknown 并保留审查结论；`commenting` 期间等待，可人工确认重发 |
 | PR 评论包含敏感代码信息 | 可见性合规风险 | 发布前提示；用户可设 `prComment: false` 关闭 |
 | 测试环境 Windows 特有行为 | 跨平台差异 | 抽象命令；Linux/macOS 路径由静态检查覆盖，后续在 CI 补跑 |
+| Windows 命令行长度上限（约 32,767 字符）导致大日志/大提示词调用 Codex 失败 | 检查修复重新分析仍报 `spawn ENAMETOOLONG`，大 PR 审查/修复不可用 | 所有 Codex 提示词经 stdin 传递，argv 不含提示词；真实假 `codex.exe` 进程级回归覆盖约 4 万字符日志（v3.6.4） |
+| 真实 DSH 会话 slot 与内置「项目」行不同、字段未注入时误用 Host `process.cwd()` | 对话顶部审查始终提示「当前目录不是 Git 仓库或无法访问」，v3.6.2 修复在真实环境失效 | 从 session 作用域 slot 的标准 hooks 解析 `workingDirectory`/session `cwd`/workspace `path`，稳定无条件调用并回退旧字段；自动化断言 `state` 请求 `repoPath` 等于会话目录，真实隔离 DSH 冒烟复核（v3.6.5） |
+| 失败日志证据不足时模型过早停止修复，用户只看到「自动修复已停止」 | 本可定位的代码缺陷未被尝试修复，需要人工介入 | `insufficient_evidence` 仍进入修复轮：从日志证据提取候选文件、未识别到文件时回退 PR diff；修复提示允许检查仓库与最小改动，无法安全修复则不改并说明；只有 `non_code` 直接阻断（v3.6.6） |
 | 聊天控件默认关闭 | 模型不能主动启动审查 | 面板始终可用；需要模型驱动时显式设 `exposeChatControls:true` |
 
 ## 12. 里程碑建议

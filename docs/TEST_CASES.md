@@ -1,6 +1,6 @@
 # 代码审查插件测试用例集
 
-> 对应需求：[PRD v3.6.3](./PRD.md) ｜ 被测版本：`dsh-plugin-codex-review` 1.0.0（v3.5.1 已实现基线：PR 详情页内嵌双 Tab 面板、检查失败自动修复、默认只读、审查台账与可读日志、轮次用尽后同一任务继续修复、真实 DSH 运行时渲染稳定性修复；**v3.6.0「非阻塞建议手动定向修复」已实现，第 18 节按用例给出自动化与实机覆盖情况；v3.6.1「推送失败后重新推送并续跑复审」已实现，第 19 节给出用例与覆盖情况；v3.6.2「本地审查仓库解析与空态刷新修复」已实现，覆盖情况见第 21 节；另含工作副本被占用（EBUSY）回退修复（报告 §21）；v3.6.3「待修复状态继续修复」已实现，第 20 节给出用例与覆盖情况；未覆盖项不代表已执行或已通过**）
+> 对应需求：[PRD v3.6.6](./PRD.md) ｜ 被测版本：`dsh-plugin-codex-review` 1.0.0（v3.5.1 已实现基线：PR 详情页内嵌双 Tab 面板、检查失败自动修复、默认只读、审查台账与可读日志、轮次用尽后同一任务继续修复、真实 DSH 运行时渲染稳定性修复；**v3.6.0「非阻塞建议手动定向修复」已实现，第 18 节按用例给出自动化与实机覆盖情况；v3.6.1「推送失败后重新推送并续跑复审」已实现，第 19 节给出用例与覆盖情况；v3.6.2「本地审查仓库解析与空态刷新修复」已实现，覆盖情况见第 21 节；另含工作副本被占用（EBUSY）回退修复（报告 §21）；v3.6.3「待修复状态继续修复」已实现，第 20 节给出用例与覆盖情况；v3.6.4「检查修复大日志经 stdin 传递修复」已实现，第 22 节给出用例与覆盖情况；v3.6.5「真实 DSH 会话目录解析修复」已实现，第 23 节给出用例与覆盖情况；v3.6.6「检查失败证据不足继续检查并尝试修复」已实现，第 24 节给出用例与覆盖情况；未覆盖项不代表已执行或已通过**）
 > 环境：Windows 11 / Node.js v24.22.1 / Git 2.56.0 / DSH Electron GUI
 > 用例编号规则：`TC-<模块>-<序号>`；优先级 P0（发布阻断）、P1（核心回归）、P2（增强/边界）。
 
@@ -434,3 +434,40 @@
 | TC-LR-06 | P0 | 仓库路径按会话隔离，旧全局键不再影响当前会话 | 模拟旧版本遗留全局 `codex-review:repoPath` 为失效/其他目录；切换不同 sessionId 挂载面板并读取/写入路径 | 客户端只读取 `codex-review:repoPath:<sessionId>`；旧全局键仅清理不读取；会话内失效路径被清掉并回退当前会话目录，不串用其他会话的仓库 | 已自动化（静态契约）：`client reads repository paths only from the current session scope`、`client clears legacy and invalid stored overrides before falling back to session cwd`；真实 DSH 仅验证当前会话默认空输入，未做双会话 UI 切换。 |
 | TC-LR-07 | P0 | 无历史任务时初始加载与点击「刷新」都保持空态 | 当前会话目录可解析但尚无本地审查任务；打开面板后点击「刷新」，监听后端响应与控制台 | `state` 返回 200 `{ok:true,snapshot:null,config}` 是合法空态；初始与刷新后都显示「尚未审查 / 尚未运行审查」，不出现「读取状态失败」或仓库错误，控制台零异常 | 已自动化/已实机：静态回归 `empty local state is a valid refresh result`；真实隔离 DSH 冒烟记录 `config` + 两次 `state`（初始、刷新）均 200，两个 state 均 `ok:true,snapshot:null`，初始与刷新文本均无「读取状态失败」，`consoleErrors:[]`。 |
 | TC-LR-08 | P0 | 改动 `client.js` 后的真实 DSH 面板回归门禁 | 先执行 `npm test`（须 exit 0，含 TDZ 静态门禁）；在真实/隔离 DSH 加载当前插件，打开对话顶部代码审查面板与 PR 详情夹具，做排序、审查日志 Tab、切回审查代码、展开模型设置 | 两个面板均真实挂载可见，不被静默移除；基础交互正常；控制台零 `console.error`/未捕获异常，无 `Cannot access ... before initialization` 或 `slot entry crashed in 'shell.overlay'`；截图与控制台证据留存 | 已执行（真实隔离 DSH）：对话顶部本地审查面板与 PR 详情夹具均通过，排序、4 条日志、切回、模型设置展开正常，控制台零异常；证据见 TEST_REPORT §23，PR 原生详情因隔离环境无法连 GitHub GraphQL 的限制沿用报告 §22。 |
+
+## 22. Codex 大提示词经 stdin 传递（STDIN，v3.6.4 新增；已实现，覆盖情况见下表）
+
+> 对应需求：[PRD v3.6.4](./PRD.md) FR-03、§10 验收项 30。**状态说明：下表末列逐条标注自动化/实机执行情况；未自动化或仅部分覆盖的用例不代表已通过。** 实际执行：`npm test` 退出码 0（含 `test/pr-review.test.mjs` 新增的 `runCodex defaults to stdin for large prompts` 与 `test/check-fix-service.test.mjs` 新增的 Codex 大日志分析场景）；真实隔离 DSH + 无头 Chrome 完成渲染冒烟，详见 [TEST_REPORT.md §24](./TEST_REPORT.md)。通用前置条件沿用第 1 节；涉及真实 DSH 的用例还必须遵守第 17 节强制渲染冒烟门禁。
+
+| 编号 | 优先级 | 标题 | 前置条件 / 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-STDIN-01 | P0 | Windows 检查修复分析：约 4 万字符失败日志不触发 `ENAMETOOLONG` | 在 `test/check-fix-service.test.mjs` 编译假 `codex.exe`，配置 `engine:'codex'`；`readLogs` 返回 40,000+ 字符失败日志；启动检查失败自动修复并等待分析完成 | 假 `codex.exe` 被真实 `spawn` 成功；提示词经 stdin 传入而非 argv；分析返回 `non_code` 并安全进入 `blocked`，不提交、不推送、不调用 LLM；无 `spawn ENAMETOOLONG` | 已自动化：`Codex check-fix analysis sends large failure logs over stdin without ENAMETOOLONG`，通过。 |
+| TC-STDIN-02 | P0 | `runCodex` 默认将 `prompt` 经 stdin 传入，argv 不含提示词 | 在 win32 下直接调用 `ReviewService.runCodex({ prompt: 约 4 万字符标记文本, ... })`，不显式传 `stdinPrompt`；检查子进程 argv 与 stdin | argv 中不出现提示词标记；stdin 与 `prompt` 完全一致；正常返回模型输出；显式 `stdinPrompt` 时以显式值为准 | 已自动化：`runCodex defaults to stdin for large prompts`，通过。 |
+| TC-STDIN-03 | P0 | 检查修复修复轮 Codex 分支同样不把提示词拼进 argv | 审查 `check-fix-service.js` 的 `fixWithModel` Codex 分支，确认构造的 `codexPrompt` 同时作为 `prompt` 与 `stdinPrompt` 传给 `runCodex`；共享 `runCodex` 默认 stdin 行为由 TC-STDIN-02 覆盖 | 修复轮提示词（含大 diff/失败日志/上下文）经 stdin 传递，argv 仅保留可执行文件与沙箱/输出参数；不会因提示词长度触发 `ENAMETOOLONG` | 部分自动化：代码审查确认 + 共享 `runCodex` 默认 stdin 用例；未单独用大 diff 跑完整 Codex 修复轮进程级用例。 |
+| TC-STDIN-04 | P0 | 改动服务代码后的真实 DSH 渲染冒烟（强制门禁） | 先执行 `npm test` 须退出码 0（含 TDZ 静态门禁）；启动真实/隔离 DSH 加载当前插件，用真实浏览器/CDP 打开代码审查 PR 详情，监听 `console.error`/未捕获异常；同会话切换「倒序/正序」、打开「审查日志」Tab、切回「审查代码」Tab、展开「模型设置」 | 面板真实挂载并显示 PR、状态与轮次时间线；排序、日志/技术输出切换、切回、模型设置均正常；控制台零 `console.error`/未捕获异常，无 TDZ 或 `slot entry crashed in 'shell.overlay'`；未点击保存/重新审查/继续修复等写操作 | 已执行（真实隔离 DSH）：`exceptions=0 consoleErrors=0 consoleWarnings=0 logErrors=0`，证据见 TEST_REPORT §24 与 `docs/prototype-shots/real-dsh-enametoolong-*`。 |
+| TC-STDIN-05 | P1 | 既有引擎选择、审查/修复与回退语义回归 | 全量执行 `npm test`，检查 PR 审查、检查修复、PR API、台账、手动建议、重新推送、暂停恢复、工作区占用、本地仓库路径、面板契约与原型等套件 | 全部退出码 0；DSH 引擎路径不读取 stdin；`auto` 回退、Codex 只读审查、自动/手动修复、检查修复既有行为不变；PR review 16 项、check-fix 8 项等通过 | 已自动化（回归）：`npm test` 全量退出码 0（结果见 TEST_REPORT §24）。 |
+| TC-STDIN-06 | P1 | 已失败的旧任务需用户重新触发 | 升级/重载插件后查看此前因 `spawn ENAMETOOLONG` 停在失败态的任务，分别点击「重新分析」或「重新发起」 | 旧任务不会自动重跑；用户重新触发后走新代码路径，大日志不再因 argv 超长失败；若仍有模型/权限/日志读取等其他原因则按原有可读错误展示 | 未自动化（交互/升级场景）：本次未对真实 DSH 中旧失败任务点击重试，仅给出操作指引。 |
+
+## 23. 真实 DSH 会话目录解析（SCD，v3.6.5 新增；已实现，覆盖情况见下表）
+
+> 对应需求：[PRD v3.6.5](./PRD.md) FR-02、§10 验收项 31、§11 风险表。**状态说明：下表末列逐条标注自动化/实机执行情况；未自动化或仅部分覆盖的用例不代表已通过。** 实际执行：`npm test` 退出码 0（含新增 `test/session-cwd.test.mjs` 4 项与 `dock-panel` 的 TDZ 静态门禁）；真实隔离 DSH + 无头 Chrome CDP 打开对话顶部「代码审查」，断言后端 `state` 请求的 `repoPath` 等于会话目录、`ok:true,snapshot:null`、零控制台异常，详见 [TEST_REPORT.md §25](./TEST_REPORT.md)。通用前置条件沿用第 1 节；涉及真实 DSH 的用例必须遵守第 17 节强制渲染冒烟门禁。
+
+| 编号 | 优先级 | 标题 | 前置条件 / 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-SCD-01 | P0 | 从 DSH session 作用域标准 hooks 解析当前会话目录 | `conversation.session.header.utilities` slot 只注入 `sessionId/useProjection/useSessions/useWorkspaces`，不含 `props.session.header.cwd`；挂载对话顶部审查触发器并查询状态 | 触发器稳定、无条件调用三个标准 hooks：`useProjection('workingDirectory')`、`useSessions(snapshot.byId[sessionId].cwd)`、`useWorkspaces(拥有该会话的 workspace.path)`；不读取未注入字段导致后端回退 Host `process.cwd()` | 已自动化：`trigger resolves session cwd from DSH standard session hooks`（静态断言标准 hooks 与取值表达式）。 |
+| TC-SCD-02 | P0 | 解析出的会话 cwd 传给面板与后端 `state/start` | 标准 hooks 返回会话目录，面板仓库输入留空；点击「代码审查」并观察 `POST /codex-review/api` 请求体 | `repoPath` 等于会话目录（非 DSH 配置目录）；面板显示「尚未审查」空态，`state` 返回 `ok:true,snapshot:null`，不再出现「当前目录不是 Git 仓库或无法访问」 | 已自动化/已实机：`trigger passes resolved cwd to the panel and keeps props.session only as fallback`；真实隔离 DSH 冒烟记录 `config` + 2 次 `state` 请求 `repoPath` 均为 seeded 会话目录，HTTP 200、`ok:true,snapshot:null`、`consoleErrors:[]`。 |
+| TC-SCD-03 | P0 | 取值优先级与空值处理 | `workingDirectory`、`snapshot.byId[sessionId].cwd`、workspace `path`、旧 `props.sessionCwd`/header `cwd` 分别缺失/带空格/同时存在；执行解析函数 | 优先级 `workingDirectory` > session `cwd` > workspace `path` > 旧 `sessionCwd`/header `cwd`；字符串 trim 后使用，空串/空值跳过；全空返回空串；旧字段仅在标准来源全部缺失时作最后兼容回退 | 已自动化：`cwd priority is workingDirectory > session cwd > workspace > legacy, with trimming`（执行解析函数断言 5 组输入）。 |
+| TC-SCD-04 | P1 | 旧宿主/单测缺少标准 hooks 时不崩溃 | 注入不含 `useProjection/useSessions/useWorkspaces` 的旧 props；挂载触发器并做基础交互 | 用无状态回退 `noSessionCwdHook` 稳定调用，字符串 key 与 selector 形式都不抛错；按旧的 `sessionCwd`/`props.session.header.cwd` 兼容回退；`npm test` 全绿且真实 DSH 面板未被静默移除 | 已自动化：`stateless hook fallback tolerates string keys and calls selectors with an absent snapshot`；真实隔离 DSH 冒烟确认面板挂载、排序/审查日志/切回/模型设置展开可用、零异常。 |
+
+## 24. 检查失败「证据不足」继续检查并尝试修复（UNCERTAIN，v3.6.6 新增；已实现，覆盖情况见下表）
+
+> 对应需求：[PRD v3.6.6](./PRD.md) FR-05、§10 验收项 32、§11 风险表。**状态说明：下表末列逐条标注自动化/实机执行情况；未自动化或仅部分覆盖的用例不代表已通过。** 实际执行：`npm test` 退出码 0（含 `test/check-fix-service.test.mjs` 新增两项回归）；真实隔离 DSH + 无头 Chrome 完成渲染冒烟，详见 [TEST_REPORT.md §26](./TEST_REPORT.md)。通用前置条件沿用第 1 节；涉及真实 DSH 的用例还必须遵守第 17 节强制渲染冒烟门禁。
+
+| 编号 | 优先级 | 标题 | 前置条件 / 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-UNCERTAIN-01 | P0 | 证据不足但证据中包含文件路径时继续读取并尝试修复 | `makeLlm` 分析返回 `category:'insufficient_evidence'`、`actionable:false`、`suggestedFiles:[]`，`evidence` 含 `at src/math.js:2:10`；启动检查修复并等待终态 | 归一化后 `actionable:true` 且 `suggestedFiles` 含 `src/math.js`；仍调用一次修复模型，修复提示含该文件源码；提交推送后新 head 检查通过，任务 `passed`；日志含「日志证据不足，继续检查仓库并尝试修复」 | 已自动化：`insufficient evidence still inspects an evidence path, attempts a fix and verifies the new head`，通过。 |
+| TC-UNCERTAIN-02 | P0 | 证据未给出文件路径时回退到 PR diff | 分析返回 `insufficient_evidence`，`evidence` 仅含断言失败文本、无任何路径；启动检查修复并等待终态 | `suggestedFiles` 为空但任务仍进入修复；修复提示含 `--- CHANGED CODE (PR diff) ---` 与 PR diff 中的改动源码；提交推送后新 head 检查通过，任务 `passed` | 已自动化：`insufficient evidence with no file path uses the PR diff as repair context`，通过。 |
+| TC-UNCERTAIN-03 | P0 | 非代码故障仍直接阻断 | 分析返回 `category:'non_code'`；启动检查修复 | 不调用修复模型、不修改文件、不提交不推送，任务 `blocked` | 已自动化（既有回归）：`non-code failure is reported as blocked with no edits, commits or pushes`，通过。 |
+| TC-UNCERTAIN-04 | P0 | Codex 修复轮允许检查仓库但不得自行提交/推送 | 审查 `check-fix-service.js` 的 `CHECK_CODEX_FIX_SYSTEM_PROMPT` 与 `fixWithModel` Codex 分支 | 提示允许读取仓库、运行本地检查、直接修改源码做最小修复，明确不得自行 `git commit`/`git push`，无法安全修复则不改并说明；仍经 `stdinPrompt` 传递提示 | 部分自动化：代码审查确认；未单独用真实 Codex 跑完整检查修复轮（见 TEST_REPORT §26 限制）。 |
+| TC-UNCERTAIN-05 | P0 | 改动渲染文案后的真实 DSH 渲染冒烟（强制门禁） | 同步当前工作区插件到隔离副本；启动隔离 DSH Host 与无头 Chrome；打开代码审查 PR 详情，加载只读快照夹具；切换倒序/正序、打开审查日志、切回审查代码、展开模型设置 | 审查面板真实挂载可见，显示 PR、状态与轮次时间线/问题；排序、日志、切回、模型设置均正常；`consoleErrors:[]`，无未捕获异常、无 TDZ 或 `slot entry crashed`；未触发真实模型/写入 | 已执行（真实隔离 DSH）：`DSH_RETRY_PUSH_SMOKE_PASSED`，`consoleErrors:[]`，证据见 TEST_REPORT §26 与 `docs/prototype-shots/v366-dsh-*`。 |
+| TC-UNCERTAIN-06 | P1 | 全量自动化回归 | 在 `codex-review/` 执行 `npm test` | 退出码 0；`CHECK_FIX_TESTS_PASSED 10`；TDZ 静态门禁与原型 12 项通过；既有非代码阻断、暂停/恢复、停止、轮次上限、大日志 stdin 等场景不变 | 已自动化：`npm test` 全量退出码 0（结果见 TEST_REPORT §26）。 |

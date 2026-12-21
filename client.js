@@ -1065,10 +1065,42 @@ window.__ModuleLoader__.load({
       };
     }
 
+    function noSessionCwdHook(selector) {
+      return typeof selector === 'function' ? selector(undefined) : undefined;
+    }
+
+    // DSH 的 conversation.session.header.utilities 是 session 作用域的标准 slot：
+    // 它注入 sessionId/useProjection/useSessions/useWorkspaces，而不是 props.session。
+    // 从与内置「项目」行相同的来源取当前会话目录，避免后端误用 Host 的 process.cwd()。
+    function pickSessionCwd(values) {
+      const candidates = [values.workingDirectory, values.createdIn, values.workspacePath, values.legacyCwd];
+      for (const candidate of candidates) {
+        if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+      }
+      return '';
+    }
+
     function createTrigger(Panel) {
       return function CodexReviewTrigger(props) {
         usePanelStore();
         const sessionId = props.sessionId || (props.session && (props.session.id || (props.session.header && props.session.header.id)));
+        // 三个标准 hooks 必须稳定、无条件地调用；旧版/单测缺少它们时用无状态回退。
+        const useProjection = typeof props.useProjection === 'function' ? props.useProjection : noSessionCwdHook;
+        const useSessions = typeof props.useSessions === 'function' ? props.useSessions : noSessionCwdHook;
+        const useWorkspaces = typeof props.useWorkspaces === 'function' ? props.useWorkspaces : noSessionCwdHook;
+        const workingDirectory = useProjection('workingDirectory');
+        const createdIn = useSessions((snapshot) => (
+          snapshot && snapshot.byId && sessionId && snapshot.byId[sessionId]
+            ? snapshot.byId[sessionId].cwd
+            : undefined
+        ));
+        const workspacePath = useWorkspaces((snapshot) => {
+          if (!snapshot || !Array.isArray(snapshot.items) || !sessionId) return undefined;
+          const owner = snapshot.items.find((item) => item && Array.isArray(item.sessionIds) && item.sessionIds.includes(sessionId));
+          return owner ? owner.path : undefined;
+        });
+        const legacyCwd = props.sessionCwd || (props.session && props.session.header ? props.session.header.cwd : '');
+        const sessionCwd = pickSessionCwd({ workingDirectory, createdIn, workspacePath, legacyCwd });
         const active = Boolean(sessionId && panelStore.open && panelStore.sessionId === sessionId);
         const sameSession = Boolean(sessionId && panelStore.sessionId === sessionId);
         const color = sameSession ? panelStore.statusColor : '#9ca3af';
@@ -1118,7 +1150,7 @@ window.__ModuleLoader__.load({
           canPortal ? ReactDOM.createPortal(h(Panel, {
             key: sessionId,
             sessionId,
-            sessionCwd: props.session && props.session.header ? (props.session.header.cwd || '') : '',
+            sessionCwd,
           }), document.body) : null,
         );
       };
@@ -3702,7 +3734,7 @@ window.__ModuleLoader__.load({
           let cfOkLine = '';
           if (cfPhase === 'analyzing') {
             cfLabel = cfPausing ? '检查修复 · 正在暂停…' : '检查修复 · 分析日志';
-            cfDesc = '正在读取失败检查的日志与注解，判断失败是否属于可自动修复的代码缺陷…';
+            cfDesc = '正在读取失败检查日志并定位原因；随后会检查仓库并尝试自动修复可处理的代码问题。';
             cfProgress = 22;
           } else if (cfPhase === 'fixing') {
             cfTone = 'blue';
@@ -3741,10 +3773,10 @@ window.__ModuleLoader__.load({
             cfProgress = 100;
             cfDesc = `已自动修复 ${cfCommits.length} 轮，${cfFailedText} 仍失败。`;
             cfMeta = `最大修复轮次 ${cfMax}${cfLastSha ? ` · 最近修复提交 ${cfLastSha.slice(0, 10)}` : ''}`;
-            cfNote = '已停止自动修复并保留所有已推送的提交；请手动处理后重新分析。';
+            cfNote = '已停止自动修复并保留所有已推送的提交；可在处理后重新分析。';
           } else if (cfPhase === 'blocked') {
             cfTone = 'red';
-            cfLabel = '无法自动修复 · 需手动处理';
+            cfLabel = '自动修复已停止';
             cfDesc = cfReason.message || '当前失败无法安全地自动修复，已停止并等待手动处理。';
             cfMeta = cfCommits.length > 0
               ? `已推送 ${cfCommits.length} 轮${cfLastSha ? ` · 最近提交 ${cfLastSha.slice(0, 10)}` : ''}`
@@ -3761,7 +3793,7 @@ window.__ModuleLoader__.load({
           } else if (cfPhase === 'failed') {
             cfTone = 'red';
             cfLabel = `${cfFailed.length || 1} 项检查失败`;
-            cfDesc = '当前 PR 的检查未通过。可读取失败日志，仅修复可确认的代码缺陷；每个修复任务独立计算轮次。';
+            cfDesc = '当前 PR 的检查未通过。可读取失败日志并尝试自动修复；证据不足时会继续检查仓库，无法安全修复时保留现状并说明原因。';
           }
           if (!cfMeta && cfRound > 0) cfMeta = `第 ${cfRound}/${cfMax} 轮 · 已推送 ${cfCommits.length} 轮修复`;
           const cfBadgeStyle = CF_BADGE[cfTone] || CF_BADGE.gray;
