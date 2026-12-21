@@ -338,3 +338,9 @@ npm --prefix codex-review test
 - npm test 退出码 0。台账回归覆盖跨提交仅标题相似时分配新编号并保留候选关联，以及同文件描述一致时复用编号。面板 TDZ 检查通过。无头 Chrome 通过临时预加载脚本使用 --no-sandbox。
 - 隔离 DSH 加载当前插件并进入 PR 详情。GitHub GraphQL 连接被当前环境拒绝，详情显示「无法读取变更请求状态」，原生右栏渲染门禁未通过。
 - 使用临时右栏和只读快照验证面板挂载、正序与倒序切换、审查日志与审查代码切换及模型设置展开。CDP 捕获的 console.error 和未捕获异常均为 0。截图与控制台记录保存在 .tmp/round5-dsh/ 下的 native-pr.png、finding.png、logs.png、settings.png、native-console.json 和 cdp-console.json。
+
+## 16. 第 6 轮审查修复（2026-12-21）
+
+- `npm test` 退出码 0，面板 TDZ 检查通过。台账回归覆盖连续两次修复推送后描述改写仍沿用编号、描述区分多个同名候选，以及描述无法区分时保留歧义。
+- 隔离 DSH 加载当前插件并进入 PR 详情。环境拒绝连接 GitHub GraphQL，详情显示「无法读取变更请求状态」，原生右栏渲染门禁未通过。
+- 在同一 DSH 页面使用临时右栏和只读快照，验证面板挂载、正序与倒序切换、审查日志与审查代码切换及模型设置展开。CDP 捕获的 `console.error` 和未捕获异常均为 0。`.tmp/round6-dsh/` 保存了 `native-pr.png`、`finding.png`、`logs.png`、`settings.png`、`native-console.json` 和 `cdp-console.json`。

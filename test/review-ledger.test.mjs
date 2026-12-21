@@ -113,7 +113,7 @@ test('title similarity alone on a new head leaves issue identity uncertain', () 
 
   for (const finding of [
     { ...prior, title: 'Export leaks private record counts', line: 82 },
-    { ...prior, description: 'A different export now exposes customer data.' },
+    { ...prior, file: '', description: 'An export now exposes customer data.' },
   ]) {
     const second = recordReview(pushed, 2, 'bbb', [finding]);
     assert.deepEqual(second.reportedIds, ['i2']);
@@ -123,6 +123,32 @@ test('title similarity alone on a new head leaves issue identity uncertain', () 
     assert.deepEqual(second.ledger.issues[1].possibleMatchIds, ['i1']);
     assert.deepEqual(second.ledger.issues[1].occurrences, [{ round: 2, headSha: 'bbb', outcome: 'new' }]);
   }
+});
+
+test('an exact file and title retain the ID across fix pushes with reworded descriptions', () => {
+  let ledger = recordReview(emptyLedger(), 1, 'aaa', [A]).ledger;
+  for (const [round, head, finding] of [
+    [2, 'bbb', { ...A_ALT, line: 82 }],
+    [3, 'ccc', { ...A, line: 115, description: 'New submissions are excluded by the filter.' }],
+  ]) {
+    ledger = completeFix(beginFix(ledger, round - 1, ['i1']), round - 1, ['i1'], { commitSha: head });
+    const result = recordReview(ledger, round, head, [finding]);
+    assert.deepEqual(result.reportedIds, ['i1']);
+    assert.deepEqual(result.resolvedIds, []);
+    assert.equal(result.ledger.issues.length, 1);
+    assert.equal(result.ledger.issues[0].status, ISSUE_STATUS.STILL_OPEN);
+    ledger = result.ledger;
+  }
+});
+
+test('description distinguishes same-title candidates on a new head', () => {
+  const other = { ...A, line: 100, description: 'A separate filter excludes assigned work.' };
+  const first = recordReview(emptyLedger(), 1, 'aaa', [A, other]);
+  const pushed = completeFix(beginFix(first.ledger, 1, ['i1', 'i2']), 1, ['i1', 'i2'], { commitSha: 'bbb' });
+  const second = recordReview(pushed, 2, 'bbb', [{ ...other, line: A.line }]);
+  assert.deepEqual(second.reportedIds, ['i2']);
+  assert.deepEqual(second.resolvedIds, ['i1']);
+  assert.equal(second.ledger.issues[1].status, ISSUE_STATUS.STILL_OPEN);
 });
 
 test('a shifted finding on a new head can land on another issue’s old line', () => {

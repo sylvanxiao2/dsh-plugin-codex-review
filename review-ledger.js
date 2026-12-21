@@ -132,6 +132,7 @@ function validLine(value) {
  */
 function findIssueCandidates(issues, finding, usedIds, headSha) {
   const file = normalizeFile(finding?.file);
+  const title = normalizeTitle(finding?.title);
   const line = validLine(finding?.line);
   const description = String(finding?.description ?? '').trim();
   const matches = [];
@@ -151,15 +152,20 @@ function findIssueCandidates(issues, finding, usedIds, headSha) {
     const distance = comparable && sameFile && line !== null && issueLine !== null ? Math.abs(line - issueLine) : Infinity;
     const threshold = sameFile ? (distance <= 5 ? 0.60 : 0.72) : 0.85;
     if (similarity < threshold) continue;
-    // Across heads, raw line numbers are unreliable. An unchanged description
-    // in the same file can corroborate the title match.
-    const confirmed = comparable || Boolean(sameFile && description && description === String(issue.description ?? '').trim());
-    matches.push({ issue, similarity, distance, comparable, confirmed });
+    const exactFileTitle = Boolean(sameFile && title && [issue.title, ...aliases].some((value) => normalizeTitle(value) === title));
+    const sameDescription = Boolean(sameFile && description && description === String(issue.description ?? '').trim());
+    matches.push({ issue, similarity, distance, comparable, exactFileTitle, sameDescription });
     bestSimilarity = Math.max(bestSimilarity, similarity);
   }
   const best = matches.filter(({ similarity }) => bestSimilarity - similarity <= 1e-9);
-  // A matching old line can point to a different issue after edits shift the file.
-  if (best.some(({ comparable }) => !comparable)) return best;
+  // Across heads, old line numbers are unreliable. Prefer exact file/title
+  // matches and use the description to distinguish otherwise tied candidates.
+  if (best.some(({ comparable }) => !comparable)) {
+    const exact = best.filter(({ exactFileTitle }) => exactFileTitle);
+    const candidates = exact.length ? exact : best;
+    const corroborated = candidates.filter(({ sameDescription }) => sameDescription);
+    return corroborated.length === 1 ? corroborated : candidates;
+  }
   const closest = Math.min(...best.map(({ distance }) => distance));
   return best.filter(({ distance }) => distance === closest || (distance === Infinity && closest !== 0));
 }
@@ -204,7 +210,10 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
   for (const raw of Array.isArray(findings) ? findings : []) {
     const finding = normalizeFindingForLedger(raw);
     const candidates = findIssueCandidates(ledger.issues, finding, used, sha);
-    let issue = candidates.length === 1 && candidates[0].confirmed ? candidates[0].issue : null;
+    const [candidate] = candidates;
+    let issue = candidates.length === 1 && (candidate.comparable || candidate.exactFileTitle || candidate.sameDescription)
+      ? candidate.issue
+      : null;
     // A repeated ambiguous report still does not confirm which older issue it describes.
     const possibleMatchIds = issue
       ? issue.possibleMatchIds ?? []
