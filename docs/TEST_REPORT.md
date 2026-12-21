@@ -736,3 +736,10 @@ npm --prefix codex-review test
 - 默认 `npm test` 在无头 Chrome 的 CDP `Page.enable` 处退出。通过临时启动参数为测试浏览器添加 `--no-sandbox` 后，完整 `npm test` 退出码为 0。
 - 隔离 DSH 加载本轮插件，通过无头 Chrome 打开「代码审查」及 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载仍受阻。同一会话中，真实插件通过临时右栏和只读快照挂载，显示「推送失败」和两轮记录。正序与倒序、审查日志、返回审查代码、展开模型设置均通过，CDP 捕获的未处理异常与 `console.error` 均为 0。
 - 证据保存在 `%TEMP%/dsh-repo-r1-84652072/`。其中 `native-pr.png` 记录原生详情加载结果，`push-failed.png`、`logs.png` 和 `settings.png` 记录插件面板。无头 Chrome 的 DevTools 界面截图为空白，控制台结果保留在 `cdp-console.json`，定向回调检查保留在 `panel-regression.mjs`。
+
+## 33. 只读建议修复与截断复审（审查第 2 轮）
+
+- 定向回归覆盖通过的只读审查在启动修复模型前拒绝请求，以及复审差异截断时记录已报告的新问题、保留未报告的建议与再次修复入口。
+- 默认 `npm test` 在无头 Chrome 的 CDP `Page.enable` 处退出。通过临时启动参数 `--no-sandbox` 重跑，并在两项原型测试通过后用 CDP 关闭测试浏览器。完整测试退出码为 0，Dock TDZ 检查通过。
+- 隔离 DSH 加载本轮插件，无头 Chrome 打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，因此通过临时右栏和只读快照验证真实插件面板。PR、通过状态与两轮审查记录可见，建议修复按钮隐藏。轮次正序和倒序、审查日志、切回审查代码与展开模型设置均通过。CDP 捕获的未处理异常、`console.error` 和浏览器错误日志均为 0。
+- 证据保存在 `%TEMP%/dsh-review-round2-bbf9da6/`，包含 `read-only-dock.png`、`advisory-logs.png`、`advisory-settings.png`、`devtools-console.png` 和 `cdp-console.json`。

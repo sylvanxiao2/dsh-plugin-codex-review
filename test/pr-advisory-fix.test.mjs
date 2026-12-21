@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { ReviewService } from '../review-service.js';
+import { canManualAdvisoryFix } from '../review-ledger.js';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-review-advisory-'));
 const selection = { provider: 'fake-provider', model: 'fake-model', reasoningEffort: 'medium' };
@@ -189,7 +190,66 @@ const advisoryFix = {
 };
 
 try {
-  // 1. 只读审查通过（仅有非阻塞建议）→ 手动修复 → 推送 → 复审未再报告 → 已解决。
+  {
+    const repo = makeRepo('read-only');
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview] });
+    const service = makeService('read-only', { forge, llm, config: { prAutoFix: false } });
+    const url = 'https://github.com/acme/demo/pull/306';
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      assert.equal(before.status, 'clean');
+      assert.equal(before.readOnly, true);
+      await assert.rejects(
+        () => service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id }),
+        /本次审查为只读/,
+      );
+      const after = await service.statusPr(url);
+      assert.deepEqual(after.issues, before.issues);
+      assert.deepEqual(after.fixRounds, []);
+      assert.equal(after.status, 'clean');
+      assert.equal(llm.calls.length, 1);
+      pass('clean read-only review rejects manual fixes before changing state');
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  {
+    const repo = makeRepo('truncated');
+    const forge = makeForge(repo);
+    const visible = { ...advisory, title: 'Missing file header', file: 'README.md', line: 1 };
+    const llm = makeLlm({
+      reviews: [advisoryReview, { ...stillReview, findings: [visible] }],
+      fixes: [{
+        ...advisoryFix,
+        edits: [{ file: 'README.md', oldText: '# demo', newText: `# demo\n${'padding\n'.repeat(12000)}` }],
+      }],
+    });
+    const service = makeService('truncated', { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/307';
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', final.error);
+      assert.equal(final.contextTruncated, true);
+      assert.equal(final.fixRounds[0].pushed, true);
+      assert.deepEqual(final.reviewRounds[1].findings.map((finding) => finding.file), ['README.md']);
+      assert.equal(final.issues[0].lastReportedRound, before.issues[0].lastReportedRound);
+      assert.equal(final.issues[0].status, 'advisory');
+      assert.equal(final.issues[0].reason, 'review_diff_truncated');
+      assert.equal(final.reviewRounds[0].findings[0].canFix, true);
+      assert.equal(canManualAdvisoryFix(final, 1), true);
+      pass('truncated re-review records visible findings and preserves omitted advisory for retry');
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  // 1. 审查通过（仅有非阻塞建议）→ 手动修复 → 推送 → 复审未再报告 → 已解决。
   {
     const repo = makeRepo('resolved');
     const forge = makeForge(repo);

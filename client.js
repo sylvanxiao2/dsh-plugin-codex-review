@@ -3375,7 +3375,7 @@ window.__ModuleLoader__.load({
           const note = item.note ? String(item.note) : defaultNote;
           const noteColor = meta.tone === 'green' ? DOCK_C.greenText : meta.tone === 'red' ? DOCK_C.redText : DOCK_C.muted;
           const resolved = statusKey === 'resolved';
-          const canManualFix = item.canFix === true && statusKey === 'advisory';
+          const canManualFix = snapshot?.readOnly !== true && item.canFix === true && statusKey === 'advisory';
           const manualFixDisabled = busy || Boolean(actionBusy) || running
             || (snapshot && (snapshot.commenting === true || snapshot.commentStatus === 'pending'));
           const manualFixLabel = item.fixLabel ? String(item.fixLabel) : '修复此建议';

@@ -206,7 +206,7 @@ function issueStatusForBlocking(blocking, hasFix) {
  * 记录一轮审查结果，并更新台账。
  * 返回新的台账以及带有 id/status 的发现列表（供 reviewRounds 持久化）。
  */
-export function recordReview(ledgerInput, round, headSha, findings, blockingSet = DEFAULT_BLOCKING_SEVERITIES, renamesByHead = new Map()) {
+export function recordReview(ledgerInput, round, headSha, findings, blockingSet = DEFAULT_BLOCKING_SEVERITIES, renamesByHead = new Map(), { diffTruncated = false } = {}) {
   const ledger = ledgerInput ? clone(ledgerInput) : emptyLedger();
   ledger.issues = Array.isArray(ledger.issues) ? ledger.issues : [];
   ledger.pushedFixRounds = Array.isArray(ledger.pushedFixRounds) ? ledger.pushedFixRounds : [];
@@ -316,9 +316,19 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
     ISSUE_STATUS.STILL_OPEN, ISSUE_STATUS.ADVISORY,
   ]);
   for (const issue of ledger.issues) {
-    if (reportedIds.has(issue.id) || ambiguousIds.has(issue.id)) continue;
+    if (reportedIds.has(issue.id)) continue;
     if (!unresolvedStates.has(issue.status)) continue;
     if ((issue.lastReportedRound || 0) >= round) continue;
+    if (diffTruncated) {
+      // Prior line numbers cannot establish coverage after an edit shifts the diff.
+      if (issue.status === ISSUE_STATUS.ADVISORY
+        || (issue.status === ISSUE_STATUS.PENDING_REVIEW && issue.lastFixMode === 'manual_advisory')) {
+        issue.status = ISSUE_STATUS.ADVISORY;
+        issue.reason = 'review_diff_truncated';
+      }
+      continue;
+    }
+    if (ambiguousIds.has(issue.id)) continue;
     const occurrences = Array.isArray(issue.occurrences) ? issue.occurrences : [];
     const lastOccurrence = [...occurrences].reverse().find((item) => item.round === issue.lastReportedRound);
     const previousSha = lastOccurrence?.headSha || null;
@@ -494,6 +504,7 @@ export function canManualAdvisoryFix(ledgerInput, issueNo) {
   const issues = Array.isArray(ledger.issues) ? ledger.issues : [];
   const issue = issues.find((item) => String(item.no) === String(issueNo) || item.id === issueNo);
   if (!issue || issue.status !== ISSUE_STATUS.ADVISORY) return false;
+  if (issue.reason === 'review_diff_truncated') return true;
   const latestRound = issues.reduce((max, item) => Math.max(max, Number(item.lastReportedRound) || 0), 0);
   const reportedRound = Number(issue.lastReportedRound) || 0;
   if (reportedRound === 0 || reportedRound !== latestRound) return false;
@@ -571,6 +582,7 @@ export function issueNote(issue, jobStatus = '') {
     return issue.resolvedByRound ? `第 ${issue.resolvedByRound} 轮复审未再报告` : '后续复审未再报告';
   }
   if (status === ISSUE_STATUS.ADVISORY) {
+    if (issue.reason === 'review_diff_truncated') return '复审差异已截断，尚未确认解决 · 可再次发起修复';
     if (issue.lastFixMode === 'manual_advisory') {
       if (issue.reason === 'manual_push_failed') {
         return `手动修复已提交到本地 ${shortSha(issue.lastFixSha)}，但推送失败，仍为非阻塞建议`;

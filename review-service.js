@@ -3402,6 +3402,7 @@ export class ReviewService {
     if (job.status !== 'clean') {
       throw new Error('只有当前审查已通过、没有待处理阻塞问题时，才能手动修复非阻塞建议。');
     }
+    if (job.readOnly === true) throw new Error('本次审查为只读，无法手动修复非阻塞建议。');
     if (this.checkFix?.isWriteActive?.(url)) throw new Error('该 PR 正在执行检查修复任务，请等待完成后再修复该建议。');
     if (typeof this.forge.fetchChecks !== 'function') throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法修复该建议。');
     const ledger = this.ledgerOf(job);
@@ -3414,7 +3415,7 @@ export class ReviewService {
     const fixCount = job.fixRounds.length;
     // 手动修复前必须核对远端 head：只允许基于当前审查结论对应的提交进行。
     const snapshot = await this.forge.fetchChecks(ref);
-    if (this.prJobs.get(url) !== job || job.status !== 'clean' || this.prCommentPending(job)
+    if (this.prJobs.get(url) !== job || job.status !== 'clean' || job.readOnly === true || this.prCommentPending(job)
       || job.reviewRounds.at(-1) !== lastReview || job.fixRounds.length !== fixCount
       || this.prResumings.has(url) || this.checkFix?.isWriteActive?.(url)) {
       throw new Error(staleMessage);
@@ -3790,6 +3791,7 @@ export class ReviewService {
       const localDiff = await this.prDiffForReview(job, job.pr);
       if (job.cancelRequested) throw abortError();
       if (job.pauseRequested) throw pauseError();
+      const diffTruncated = localDiff.length > MAX_PR_REVIEW_DIFF_CHARS;
       let review;
       if (!localDiff.trim()) {
         review = { verdict: 'clean', summary: '手动修复推送后 PR 无代码差异。', findings: [] };
@@ -3821,7 +3823,6 @@ export class ReviewService {
             }).finish({});
           }
         }
-        const diffTruncated = localDiff.length > MAX_PR_REVIEW_DIFF_CHARS;
         const descTruncated = description.length > MAX_PR_DESCRIPTION_CHARS;
         const prompt = buildPrReviewPrompt(job, {
           diff: localDiff.slice(0, MAX_PR_REVIEW_DIFF_CHARS),
@@ -3870,7 +3871,9 @@ export class ReviewService {
       }
       if (job.cancelRequested) throw abortError();
       if (job.pauseRequested) throw pauseError();
-      const recorded = recordReview(this.ledgerOf(job), displayRound, job.pr.headSha, review.findings, this.blockingSet());
+      const recorded = recordReview(this.ledgerOf(job), displayRound, job.pr.headSha, review.findings, this.blockingSet(), undefined, {
+        diffTruncated,
+      });
       Object.assign(job, this.ledgerPatch(recorded.ledger));
       review = { ...review, findings: recorded.findings };
       job.reviewRounds.push({
@@ -3881,7 +3884,8 @@ export class ReviewService {
       const canContinueFix = job.autoFix === true && job.readOnly !== true;
       const currentTarget = this.ledgerOf(job).issues.find((item) => item.id === issueId);
       const resolved = currentTarget?.status === ISSUE_STATUS.RESOLVED;
-      const outcomeText = resolved ? '未再报告，已标记为已解决' : '仍被报告，保持非阻塞建议';
+      const outcomeText = resolved ? '未再报告，已标记为已解决'
+        : currentTarget?.reason === 'review_diff_truncated' ? '因差异截断尚未确认，仍可再次修复' : '仍被报告，保持非阻塞建议';
       this.logEvent(job, {
         source: 'review', round: displayRound, phase: 'review',
         level: blocking.length ? 'warning' : 'success',
@@ -3911,7 +3915,7 @@ export class ReviewService {
           error: null,
           message: finalResolved
             ? `PR 复审通过：手动修复建议 #${issueNo} 已解决。`
-            : `PR 复审通过：手动修复建议 #${issueNo} 仍被报告，保持非阻塞建议，不影响合并。`,
+            : `PR 复审通过：手动修复建议 #${issueNo} ${outcomeText}。`,
           finishedAt: nowIso(),
         });
         this.log(job, `PR 复审通过（手动修复建议 #${issueNo} ${finalResolved ? '已解决' : '仍存在，保持非阻塞建议'}）`);
@@ -3920,7 +3924,7 @@ export class ReviewService {
           text: `PR 复审通过（手动修复建议 #${issueNo} ${finalResolved ? '已解决' : '仍存在'}）`,
           detail: finalResolved
             ? `第 ${displayRound} 轮复审未再报告建议 #${issueNo}`
-            : `第 ${displayRound} 轮复审仍报告建议 #${issueNo}，保持非阻塞建议，不会自动继续修复`,
+            : `建议 #${issueNo} ${outcomeText}`,
           next: '发布审查说明到 PR 评论区',
         }).finish({});
         await this.publishPrComment(job, ref);
