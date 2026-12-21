@@ -729,3 +729,10 @@ npm --prefix codex-review test
 - 隔离 DSH 加载本轮插件，通过无头 Chrome 打开「代码审查」与 PR 详情。GitHub GraphQL 连接被环境拒绝，原生 PR 渲染门禁仍受阻。
 - 同一 DSH 会话通过临时右栏与只读快照挂载真实插件面板。可见 PR、审查状态和两轮记录，完成正序与倒序切换、打开审查日志、返回审查代码及展开模型设置。CDP 捕获的未捕获异常、`console.error` 和浏览器错误日志均为 0。
 - 证据保存在 `%TEMP%/dsh-review-round2-DQxLug/`。`native-pr.png` 与 `native-console.json` 记录原生详情加载结果，`advisory-dock.png`、`advisory-logs.png`、`advisory-settings.png` 与 `advisory-console.json` 记录面板渲染与交互。
+
+## 32. 本地仓库切换与状态请求（审查第 1 轮）
+
+- `node --check client.js`、仓库路径与会话目录测试、Dock TDZ 检查均通过。定向面板回调检查覆盖无路径时延迟读取、拒绝过期响应、无效切换保留原仓库并显示错误、仅大小写不同的路径可以切换，以及失效的已存覆盖值回退到会话目录。
+- 默认 `npm test` 在无头 Chrome 的 CDP `Page.enable` 处退出。通过临时启动参数为测试浏览器添加 `--no-sandbox` 后，完整 `npm test` 退出码为 0。
+- 隔离 DSH 加载本轮插件，通过无头 Chrome 打开「代码审查」及 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载仍受阻。同一会话中，真实插件通过临时右栏和只读快照挂载，显示「推送失败」和两轮记录。正序与倒序、审查日志、返回审查代码、展开模型设置均通过，CDP 捕获的未处理异常与 `console.error` 均为 0。
+- 证据保存在 `%TEMP%/dsh-repo-r1-84652072/`。其中 `native-pr.png` 记录原生详情加载结果，`push-failed.png`、`logs.png` 和 `settings.png` 记录插件面板。无头 Chrome 的 DevTools 界面截图为空白，控制台结果保留在 `cdp-console.json`，定向回调检查保留在 `panel-regression.mjs`。

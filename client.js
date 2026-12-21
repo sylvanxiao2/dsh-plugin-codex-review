@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const ReactDOM = require('react-dom');
     const h = React.createElement;
-    const { useState, useEffect, useCallback, useRef } = React;
+    const { useState, useEffect, useLayoutEffect, useCallback, useRef } = React;
 
     const STATUS_META = {
       running: { label: '运行中', color: '#f59e0b' },
@@ -127,7 +127,7 @@ window.__ModuleLoader__.load({
       const value = String(typed || '').trim();
       const cwd = String(sessionCwd || '').trim();
       if (!value) return '';
-      if (cwd && value.toLowerCase() === cwd.toLowerCase()) return '';
+      if (value === cwd) return '';
       return value;
     }
 
@@ -638,9 +638,15 @@ window.__ModuleLoader__.load({
         const [repoInput, setRepoInput] = useState(() => defaultRepoInput(readStoredRepo(sessionId), sessionCwd));
         const [repoSelection, setRepoSelection] = useState(() => ({
           path: normalizeRepoOverride(readStoredRepo(sessionId), sessionCwd),
+          fromStorage: true,
         }));
         const repoPath = repoSelection.path;
+        const effectiveRepoPath = repoPath || sessionCwd;
         const repoSelectionRef = useRef(repoSelection);
+        const repoContextRef = useRef({ effectiveRepoPath, sessionCwd });
+        const stateRequestRef = useRef(0);
+        const validatedRepoRef = useRef(null);
+        const switchingRef = useRef(false);
         const [expanded, setExpanded] = useState(false);
         const [confirmMerge, setConfirmMerge] = useState(false);
         const [reviewConfig, setReviewConfig] = useState(REVIEW_CONFIG_DEFAULT);
@@ -650,7 +656,7 @@ window.__ModuleLoader__.load({
         const aliveRef = useRef(true);
         const pollingRef = useRef(false);
 
-        useEffect(() => {
+        useLayoutEffect(() => {
           aliveRef.current = true;
           return () => { aliveRef.current = false; };
         }, []);
@@ -684,6 +690,10 @@ window.__ModuleLoader__.load({
           if (!repoPath && sessionCwd) setRepoInput(sessionCwd);
         }, [sessionCwd, repoPath]);
 
+        useLayoutEffect(() => {
+          repoContextRef.current = { effectiveRepoPath, sessionCwd };
+        }, [effectiveRepoPath, sessionCwd]);
+
         const setRepoPath = useCallback((path) => {
           // Invalidate the previous selection before React renders the new one.
           const selection = { path };
@@ -692,14 +702,18 @@ window.__ModuleLoader__.load({
         }, []);
 
         const fetchState = useCallback(async (silent) => {
-          if (!sessionId || !aliveRef.current || repoSelectionRef.current !== repoSelection) return;
+          const isCurrentRepo = () => aliveRef.current && repoSelectionRef.current === repoSelection
+            && repoContextRef.current.effectiveRepoPath === effectiveRepoPath;
+          if (!sessionId || !effectiveRepoPath || !isCurrentRepo()) return;
+          const request = ++stateRequestRef.current;
+          const isCurrentRequest = () => isCurrentRepo() && stateRequestRef.current === request;
           if (!silent) {
             setError('');
             setNotice('');
           }
           try {
-            const result = await reviewApi('state', { repoPath: repoPath || sessionCwd });
-            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
+            const result = await reviewApi('state', { repoPath: effectiveRepoPath });
+            if (!isCurrentRequest()) return;
             // A successful state response with snapshot=null means this local
             // workspace has no previous review job yet. Refreshing must keep
             // showing the empty state instead of a false "读取状态失败" error.
@@ -710,49 +724,75 @@ window.__ModuleLoader__.load({
               setSnapshot(null);
             }
           } catch (err) {
-            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
+            if (!isCurrentRequest()) return;
             const message = err && err.message ? err.message : String(err);
             if (!silent) setError(message);
             else if (isRepoPathError(message)) {
-              if (repoPath) {
+              if (repoPath && repoSelection.fromStorage && !switchingRef.current) {
                 try {
                   const key = repoStorageKey(sessionId);
                   if (key) window.localStorage.removeItem(key);
                 } catch { /* ignore */ }
-                setRepoInput(sessionCwd);
+                setRepoInput(repoContextRef.current.sessionCwd);
                 setRepoPath('');
                 return;
               }
-              setNotice('当前会话工作区未找到可审查的本地 Git 仓库。请在「仓库路径」中填写本地 Git 仓库目录，或切换到 Git 仓库后点击「刷新」。');
+              if (repoPath) setError(message);
+              else setNotice('当前会话工作区未找到可审查的本地 Git 仓库。请在「仓库路径」中填写本地 Git 仓库目录，或切换到 Git 仓库后点击「刷新」。');
             }
           } finally {
-            if (aliveRef.current && repoSelectionRef.current === repoSelection) setLoaded(true);
+            if (isCurrentRequest()) setLoaded(true);
           }
-        }, [sessionId, sessionCwd, repoPath, repoSelection, setRepoPath]);
+        }, [sessionId, effectiveRepoPath, repoPath, repoSelection, setRepoPath]);
 
-        useEffect(() => {
-          setSnapshot(null);
-          setLoaded(false);
+        useLayoutEffect(() => {
+          const validated = validatedRepoRef.current;
+          validatedRepoRef.current = null;
+          const hasValidatedState = validated && validated.path === effectiveRepoPath;
+          setSnapshot(hasValidatedState ? validated.snapshot : null);
+          setLoaded(Boolean(hasValidatedState));
           setExpanded(false);
           setConfirmMerge(false);
-          setNotice('');
-          fetchState(true);
-        }, [fetchState]);
-
-        const applyRepo = useCallback(() => {
-          const next = normalizeRepoOverride(repoInput, sessionCwd);
-          const key = repoStorageKey(sessionId);
-          try {
-            if (key && next) window.localStorage.setItem(key, next);
-            else if (key) window.localStorage.removeItem(key);
-          } catch {
-            // localStorage may be unavailable in privacy mode; the input still works for this session.
-          }
           setError('');
-          setRepoInput(next || sessionCwd);
-          if (next === repoPath) fetchState(false);
-          else setRepoPath(next);
-        }, [sessionId, sessionCwd, repoInput, repoPath, fetchState, setRepoPath]);
+          setNotice('');
+          if (!hasValidatedState) fetchState(true);
+          return () => { stateRequestRef.current += 1; };
+        }, [effectiveRepoPath, fetchState]);
+
+        const applyRepo = useCallback(async () => {
+          if (busy || switchingRef.current || repoSelectionRef.current !== repoSelection) return;
+          const next = normalizeRepoOverride(repoInput, sessionCwd);
+          const nextPath = next || sessionCwd;
+          switchingRef.current = true;
+          setBusy(true);
+          setError('');
+          try {
+            if (!nextPath) throw new Error('会话工作区尚未就绪，请填写本地 Git 仓库目录。');
+            const result = await reviewApi('state', { repoPath: nextPath });
+            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
+            if (!next && repoContextRef.current.sessionCwd !== sessionCwd) {
+              throw new Error('会话工作区已变更，请确认仓库路径后重试。');
+            }
+            try {
+              const key = repoStorageKey(sessionId);
+              if (key && next) window.localStorage.setItem(key, next);
+              else if (key) window.localStorage.removeItem(key);
+            } catch {
+              // The selection still works when localStorage is unavailable.
+            }
+            setRepoInput(nextPath);
+            validatedRepoRef.current = { path: nextPath, snapshot: result };
+            setRepoPath(next);
+          } catch (err) {
+            if (aliveRef.current && repoSelectionRef.current === repoSelection) {
+              setRepoInput(repoContextRef.current.effectiveRepoPath);
+              setError(err && err.message ? err.message : String(err));
+            }
+          } finally {
+            switchingRef.current = false;
+            if (aliveRef.current) setBusy(false);
+          }
+        }, [sessionId, sessionCwd, repoInput, repoSelection, busy, setRepoPath]);
 
         const saveReviewConfig = useCallback(async (next) => {
           if (configSaving) return;
@@ -782,12 +822,14 @@ window.__ModuleLoader__.load({
         }, [status, fetchState]);
 
         const act = useCallback(async (action, extra, options) => {
-          if (!sessionId || busy) return;
+          const isCurrentRepo = () => aliveRef.current && repoSelectionRef.current === repoSelection
+            && repoContextRef.current.effectiveRepoPath === effectiveRepoPath;
+          if (!sessionId || !effectiveRepoPath || !loaded || busy || switchingRef.current || !isCurrentRepo()) return;
           setBusy(true);
           setError('');
           setConfirmMerge(false);
           try {
-            const payload = Object.assign({ repoPath: repoPath || sessionCwd }, extra || {});
+            const payload = Object.assign({ repoPath: effectiveRepoPath }, extra || {});
             if (action === 'start') {
               const modelSelection = await resolvePanelModelSelection(sessionId);
               if (modelSelection) payload.modelSelection = modelSelection;
@@ -795,19 +837,20 @@ window.__ModuleLoader__.load({
               payload.model = reviewConfig.model;
             }
             if (action === 'merge') payload.confirmed = true;
+            if (!isCurrentRepo()) return;
             const result = await reviewApi(action, payload);
-            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
+            if (!isCurrentRepo()) return;
             if (result) setSnapshot(result);
             if (options && options.expand) setExpanded(true);
             await fetchState(true);
           } catch (err) {
-            if (aliveRef.current && repoSelectionRef.current === repoSelection) {
+            if (isCurrentRepo()) {
               setError(err && err.message ? err.message : String(err));
             }
           } finally {
             if (aliveRef.current) setBusy(false);
           }
-        }, [sessionId, sessionCwd, busy, fetchState, repoPath, repoSelection, reviewConfig]);
+        }, [sessionId, effectiveRepoPath, loaded, busy, fetchState, repoSelection, reviewConfig]);
 
         const meta = STATUS_META[status] || { label: '尚未审查', color: '#9ca3af' };
         useEffect(() => {
@@ -826,7 +869,8 @@ window.__ModuleLoader__.load({
         const target = (snapshot && (snapshot.mergeTarget || snapshot.targetBranch)) || 'main';
 
         let headline;
-        if (!loaded) headline = '正在读取审查状态…';
+        if (!effectiveRepoPath) headline = '等待会话工作区…';
+        else if (!loaded) headline = '正在读取审查状态…';
         else if (!snapshot) headline = '尚未运行审查';
         else if (running) {
           headline = `${PHASE_LABEL[snapshot.phase] || snapshot.phase || '处理中'}${snapshot.round ? ' · 第 ' + snapshot.round + '/' + snapshot.maxRounds + ' 轮' : ''}`;
@@ -848,7 +892,7 @@ window.__ModuleLoader__.load({
         const buttons = [];
         if (!snapshot || (!running && status !== 'awaiting_merge')) {
           buttons.push(h('button', {
-            key: 'start', type: 'button', disabled: busy,
+            key: 'start', type: 'button', disabled: busy || !loaded || !effectiveRepoPath,
             style: Object.assign({}, primaryButtonStyle, busy ? { opacity: 0.55, cursor: 'default' } : null),
             title: '审查当前工作区的全部改动（未提交、已暂存、未跟踪）',
             onClick: () => act('start'),
@@ -886,7 +930,7 @@ window.__ModuleLoader__.load({
           }, '再想想'));
         }
         buttons.push(h('button', {
-          key: 'refresh', type: 'button', disabled: busy || running,
+          key: 'refresh', type: 'button', disabled: busy || running || !effectiveRepoPath,
           style: Object.assign({}, ghostButtonStyle(false), (busy || running) ? { opacity: 0.45, cursor: 'default' } : null),
           title: '刷新状态',
           onClick: () => fetchState(false),
@@ -937,6 +981,7 @@ window.__ModuleLoader__.load({
           h('input', {
             type: 'text',
             value: repoInput,
+            disabled: busy,
             placeholder: '默认使用当前会话工作区，可填写其他本地 Git 仓库目录',
             spellCheck: false,
             'aria-label': '仓库路径',
