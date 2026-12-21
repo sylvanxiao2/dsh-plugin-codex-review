@@ -38,7 +38,7 @@ function delay(ms, signal) {
   });
 }
 
-function makeRepo(name) {
+function makeRepo(name, { mathOnBase = false } = {}) {
   const seed = path.join(root, `${name}-seed`);
   const bare = path.join(root, `${name}.git`);
   execFileSync('git', ['init', '-b', 'main', seed], { stdio: 'ignore' });
@@ -48,6 +48,10 @@ function makeRepo(name) {
   execFileSync('git', ['init', '--bare', bare], { stdio: 'ignore' });
   git(seed, ['remote', 'add', 'origin', bare]);
   writeFileSync(path.join(seed, 'README.md'), '# demo\n', 'utf8');
+  if (mathOnBase) {
+    mkdirSync(path.join(seed, 'src'));
+    writeFileSync(path.join(seed, 'src', 'math.js'), 'export function add(a, b) {\n  return a + b;\n}\n', 'utf8');
+  }
   git(seed, ['add', '-A']);
   git(seed, ['commit', '-m', 'chore: initial commit']);
   const baseSha = git(seed, ['rev-parse', 'HEAD']);
@@ -325,6 +329,36 @@ try {
       assert.equal(llm.fixCalls(), 0);
       assert.equal(before.fixRounds.length, 0);
       pass('manual advisory fix is rejected while blocking issues remain');
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  {
+    const repo = makeRepo('empty-diff', { mathOnBase: true });
+    const forge = makeForge(repo);
+    forge.diff = async () => git(repo.bare, ['diff', `${repo.baseSha}...${repo.headSha}`]);
+    const restoreBase = {
+      summary: 'Restore the base implementation',
+      edits: [{ file: 'src/math.js', oldText: 'return a - b;', newText: 'return a + b;' }],
+    };
+    const llm = makeLlm({ reviews: [advisoryReview], fixes: [restoreBase] });
+    const service = makeService('empty-diff', { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/305';
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', final.error);
+      assert.equal(final.fixRounds[0].pushed, true);
+      assert.equal(git(repo.bare, ['diff', `${repo.baseSha}...fix/math`]), '');
+      assert.equal(final.issues[0].status, 'resolved');
+      assert.equal(final.reviewRounds.length, 2);
+      assert.deepEqual(final.reviewRounds[1].findings, []);
+      assert.equal(llm.reviewCalls(), 1);
+      assert.equal(final.commentStatus, 'published');
+      pass('an empty post-fix diff completes review and resolves the advisory');
     } finally {
       await service.dispose?.();
     }

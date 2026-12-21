@@ -691,3 +691,11 @@ npm --prefix codex-review test
 - 默认 `npm test` 在无头 Chrome 的 CDP `Page.enable` 处退出。重跑时通过临时启动参数为测试浏览器添加 `--no-sandbox`，两个原型测试完成后通过 CDP 关闭各自的浏览器实例，完整测试退出码为 0。
 - 在隔离 DSH 的真实 PR 详情中，用临时右栏和只读快照挂载本次修改的插件。验证建议确认弹层的打开和取消、轮次正序与倒序、审查日志、返回审查代码、展开模型设置。未发起修复或保存设置。CDP 记录的未捕获异常、`console.error` 和浏览器错误日志均为 0。
 - 原始 CDP 记录和截图保存在 `%TEMP%/dsh-advisory-pr-bbf9da6/`，包括 `advisory-console.json`、`advisory-dock.png`、`advisory-dialog.png`、`advisory-logs.png` 和 `advisory-settings.png`。
+
+## 26. 重推取消、远端回退与空差异复审（审查第 2 轮）
+
+- 回归用例覆盖取消预检时保留已跟踪和未跟踪文件、远端回退后复审最新提交且不重复推送，以及手动建议修复清空差异后通过复审并结案。
+- `npm test` 退出码为 0，Dock TDZ 检查通过。无头 Chrome 使用临时启动参数 `--no-sandbox`，两个原型测试完成后通过 CDP 关闭测试浏览器。
+- 隔离 DSH 加载本轮插件，通过无头 Chrome 打开「代码审查」与 PR 详情。GitHub GraphQL 连接被环境拒绝，原生 PR 渲染门禁仍受阻。
+- 同一 DSH 会话通过临时右栏与只读快照挂载真实插件面板。可见 PR、审查状态和两轮记录，完成正序与倒序切换、打开审查日志、返回审查代码及展开模型设置。CDP 捕获的未捕获异常、`console.error` 和浏览器错误日志均为 0。
+- 证据保存在 `%TEMP%/dsh-review-round2-DQxLug/`。`native-pr.png` 与 `native-console.json` 记录原生详情加载结果，`advisory-dock.png`、`advisory-logs.png`、`advisory-settings.png` 与 `advisory-console.json` 记录面板渲染与交互。

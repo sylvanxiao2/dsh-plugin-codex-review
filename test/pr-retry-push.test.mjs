@@ -186,11 +186,11 @@ async function waitTerminal(service, url, timeoutMs = 30000) {
 }
 
 /** Start an auto-fix review whose first push fails, leaving a real local fix commit. */
-async function startFailedPush(name) {
+async function startFailedPush(name, reReview = cleanReview) {
   const repo = makeRepo(name);
   const url = `https://github.com/acme/demo/pull/${300 + passed}`;
   const forge = makeForge(repo);
-  const llm = makeLlm({ reviews: [issueReview, cleanReview], fixes: [goodFix] });
+  const llm = makeLlm({ reviews: [issueReview, reReview], fixes: [goodFix] });
   const service = makeService(name, { forge, llm });
   const started = await service.startPr({ url, modelSelection: selection, remoteUrl: repo.seed });
   const failed = await waitTerminal(service, url);
@@ -389,6 +389,68 @@ try {
       assert.equal(final.status, 'clean');
       await assert.rejects(() => service.retryPushPr(url), /只有修复已提交但推送失败/);
       pass('clean PR rejects retry-push with an explicit error');
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  {
+    const { repo, url, service, localSha, workspace } = await startFailedPush('cancel-preflight');
+    try {
+      writeFileSync(path.join(workspace, 'README.md'), 'uncommitted edit\n');
+      writeFileSync(path.join(workspace, 'draft.txt'), 'untracked draft\n');
+      const dirty = git(workspace, ['status', '--porcelain']);
+      const runGit = service.runPrGit.bind(service);
+      const preflight = Promise.withResolvers();
+      service.runPrGit = async (job, args, options) => {
+        if (args[0] === 'status') {
+          preflight.resolve();
+          await delay(10000, job.abortController.signal);
+        }
+        return runGit(job, args, options);
+      };
+      await service.retryPushPr(url);
+      await preflight.promise;
+      await service.cancelPr(url);
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'cancelled');
+      assert.equal(git(workspace, ['status', '--porcelain']), dirty);
+      assert.equal(await fs.readFile(path.join(workspace, 'README.md'), 'utf8'), 'uncommitted edit\n');
+      assert.equal(await fs.readFile(path.join(workspace, 'draft.txt'), 'utf8'), 'untracked draft\n');
+      assert.equal(git(workspace, ['rev-parse', 'HEAD']), localSha);
+      assert.equal(git(repo.bare, ['rev-parse', 'fix/add']), repo.headSha);
+      pass('cancelling during preflight preserves tracked and untracked edits');
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  {
+    const { repo, url, forge, llm, service, localSha, workspace } = await startFailedPush('remote-reverted', issueReview);
+    try {
+      repairPushPermission(workspace, repo);
+      git(workspace, ['push', 'origin', 'HEAD:refs/heads/fix/add']);
+      git(repo.seed, ['pull', '--ff-only', 'origin', 'fix/add']);
+      git(repo.seed, ['revert', '--no-edit', localSha]);
+      git(repo.seed, ['push', 'origin', 'fix/add']);
+      const revertHead = git(repo.seed, ['rev-parse', 'HEAD']);
+      const reviewedHeads = [];
+      forge.diff = async (ref, head) => {
+        reviewedHeads.push(head);
+        return PR_DIFF;
+      };
+      await service.retryPushPr(url);
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'issues_found', final.error);
+      assert.equal(llm.fixCalls(), 1);
+      assert.equal(git(repo.bare, ['rev-parse', 'fix/add']), revertHead);
+      assert.deepEqual(reviewedHeads, [revertHead]);
+      assert.equal(final.reviewRounds.at(-1).headSha, revertHead);
+      assert.equal(final.fixRounds[0].commitSha, localSha);
+      assert.equal(final.commits[0].sha, localSha);
+      assert.equal(final.fixRounds[0].rebasedFromSha, undefined);
+      assert.equal(final.pushedFixCommits['1'], localSha);
+      pass('a fix in remote history is reviewed at the revert head without replaying it');
     } finally {
       await service.dispose?.();
     }
