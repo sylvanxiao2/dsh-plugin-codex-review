@@ -3507,8 +3507,8 @@ export class ReviewService {
         throw new Error('该建议的修复状态已变化，无法继续手动修复。');
       }
       if (fixRecord.commitSha) {
-        const alreadyPushed = await this.reconcileManualAdvisoryCommit(job, ref, fixRecord.commitSha);
-        await this.finishManualAdvisoryCommit(job, ref, { fixRecord, issueId, round, alreadyPushed });
+        const pushedHead = await this.reconcileManualAdvisoryCommit(job, ref, fixRecord.commitSha);
+        await this.finishManualAdvisoryCommit(job, ref, { fixRecord, issueId, round, pushedHead });
         return;
       }
       const targetFinding = {
@@ -3664,7 +3664,8 @@ export class ReviewService {
         await this.handleManualAdvisoryCancelled(job, ref, { fixRecord, issueId, round });
         return;
       }
-      if (fixRecord?.pushed === null) {
+      const staleHead = error?.code === 'MANUAL_ADVISORY_STALE_HEAD';
+      if (fixRecord?.pushed === null && !staleHead) {
         fixRecord.error = '无法确认手动修复是否已推送';
         this.logEvent(job, {
           source: 'fix', round, phase: 'push', level: 'warning',
@@ -3684,6 +3685,7 @@ export class ReviewService {
       const ledgerAfter = completeManualAdvisoryFix(this.ledgerOf(job), round, issueId, { outcome: 'failed', reason: 'manual_fix_failed' });
       await this.settleManualAdvisoryFailure(job, ref, {
         fixRecord, ledger: ledgerAfter,
+        skipComment: staleHead,
         message: `手动修复建议 #${issueNo} 失败：${reason}；建议仍为非阻塞。`,
         event: {
           level: 'error', text: `手动修复建议 #${issueNo} 失败`,
@@ -3695,7 +3697,7 @@ export class ReviewService {
     }
   }
 
-  /** 核对已提交的手动修复。远端有其他提交时，要求重新审查。 */
+  /** 返回已包含修复的远端 head；基线未变且仍待推送时返回 null。 */
   async reconcileManualAdvisoryCommit(job, ref, sha) {
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha) || !job.workspaceDir) {
       throw new Error('手动修复提交或本地工作副本不可用，请重新审查。');
@@ -3709,18 +3711,40 @@ export class ReviewService {
     if (job.cancelRequested) throw abortError();
     if (isForgeFailure(remote)) throw new Error(formatForgeFailure(remote));
     if (!remote?.headSha) throw new Error('Forge 未返回该 PR 的 head 提交信息，无法继续手动修复。');
-    if (remote.headSha === sha) return true;
-    if (remote.headSha !== job.pr?.headSha) throw new Error('PR 已有新的提交，无法继续手动修复，请重新审查。');
+    let remoteHead = remote.headSha;
+    if (remoteHead !== sha && remoteHead !== job.pr?.headSha) {
+      await this.runPrGit(job, ['fetch', 'origin', `refs/heads/${job.branch}`], { timeoutMs: 2 * 60 * 1000 });
+      remoteHead = (await this.runPrGit(job, ['rev-parse', 'FETCH_HEAD'], gitOptions)).stdout.trim();
+      const ancestry = await this.runPrGit(job, ['merge-base', '--is-ancestor', sha, remoteHead], { ...gitOptions, allowExitCode: 1 });
+      if (job.pauseRequested) throw pauseError();
+      if (ancestry.code === 0) return remoteHead;
+      if (remoteHead !== job.pr?.headSha) {
+        // A fresh review replaces the isolated checkout, so keep the commit beside it.
+        const bundle = path.join(job.dir, `manual-fix-${sha}.bundle`);
+        let preservation = `本地修复提交 ${sha.slice(0, 7)} 已保留在 ${bundle}`;
+        try {
+          await this.runPrGit(job, ['bundle', 'create', bundle, 'HEAD', `^${sha}^`], gitOptions);
+        } catch (error) {
+          if (job.pauseRequested) throw pauseError();
+          if (job.cancelRequested || error?.name === 'AbortError') throw error;
+          preservation = `本地修复提交 ${sha.slice(0, 7)} 仍在工作副本，归档失败。${truncate(error?.message || error, 200)}。请先从工作副本备份该提交`;
+        }
+        throw Object.assign(new Error(`PR 已有新的提交。${preservation}，请重新审查最新提交。`), {
+          code: 'MANUAL_ADVISORY_STALE_HEAD',
+        });
+      }
+    }
+    if (remoteHead === sha) return sha;
     const parent = (await this.runPrGit(job, ['show', '-s', '--format=%P', sha], gitOptions)).stdout.trim();
-    if (parent !== remote.headSha) throw new Error('手动修复提交与 PR 源分支基线不匹配，请重新审查。');
-    return false;
+    if (parent !== remoteHead) throw new Error('手动修复提交与 PR 源分支基线不匹配，请重新审查。');
+    return null;
   }
 
-  async finishManualAdvisoryCommit(job, ref, { fixRecord, issueId, round, alreadyPushed = false }) {
+  async finishManualAdvisoryCommit(job, ref, { fixRecord, issueId, round, pushedHead = null }) {
     const { commitSha: sha, targetIssueNo: issueNo } = fixRecord;
     if (job.pauseRequested) throw pauseError();
     if (job.cancelRequested) throw abortError();
-    if (!alreadyPushed) {
+    if (!pushedHead) {
       // Git can lose the acknowledgment after the remote accepts the commit.
       fixRecord.pushed = null;
       await this.update(job, {
@@ -3729,17 +3753,19 @@ export class ReviewService {
         fixRounds: job.fixRounds,
       });
     }
-    let pushFailed = false;
     try {
-      if (!alreadyPushed) await this.pushPrFix(job, sha);
+      if (!pushedHead) {
+        await this.pushPrFix(job, sha);
+        pushedHead = sha;
+      }
     } catch (error) {
       if (job.pauseRequested) throw pauseError();
       if (job.cancelRequested || error?.name === 'AbortError') throw error;
       fixRecord.technicalError = truncate(error?.message || String(error), 1200);
       await this.update(job, { fixRounds: job.fixRounds });
-      pushFailed = !(await this.reconcileManualAdvisoryCommit(job, ref, sha));
+      pushedHead = await this.reconcileManualAdvisoryCommit(job, ref, sha);
     }
-    if (pushFailed) {
+    if (!pushedHead) {
       const rawReason = fixRecord.technicalError;
       const userReason = `第 ${round} 轮手动修复未能推送到 PR 源分支`;
       fixRecord.status = 'push_failed';
@@ -3762,9 +3788,11 @@ export class ReviewService {
     fixRecord.pushed = true;
     fixRecord.status = 'pushed';
     delete fixRecord.technicalError;
-    const ledgerAfterPush = completeManualAdvisoryFix(this.ledgerOf(job), round, issueId, { outcome: 'pushed', commitSha: sha });
+    const ledgerAfterPush = completeManualAdvisoryFix(this.ledgerOf(job), round, issueId, {
+      outcome: 'pushed', commitSha: sha, reviewHeadSha: pushedHead,
+    });
     Object.assign(job, this.ledgerPatch(ledgerAfterPush));
-    job.pr = { ...job.pr, headSha: sha };
+    job.pr = { ...job.pr, headSha: pushedHead };
     job.pushed = true;
     job.pushNote = '手动修复已推送到 PR 源分支';
     await this.update(job, {
@@ -3778,7 +3806,7 @@ export class ReviewService {
     this.logEvent(job, {
       source: 'fix', round, phase: 'push', level: 'success',
       text: `已推送手动修复建议 #${issueNo}`,
-      detail: `PR 源分支已更新到 ${sha.slice(0, 7)}；建议 #${issueNo} 等待复审确认`,
+      detail: `PR 源分支 ${pushedHead.slice(0, 7)} 已包含修复提交 ${sha.slice(0, 7)}；建议 #${issueNo} 等待复审确认`,
       next: '读取最新差异并进行复审',
     }).finish({});
     if (job.pauseRequested) throw pauseError();
@@ -3791,7 +3819,7 @@ export class ReviewService {
    * 被选中的建议回到 advisory，不影响合并，并同步更新 PR 评论。
    */
   async settleManualAdvisoryFailure(job, ref, options) {
-    const { fixRecord, ledger, message, event, logLine } = options;
+    const { fixRecord, ledger, message, event, logLine, skipComment } = options;
     Object.assign(job, this.ledgerPatch(ledger));
     const ledgerFields = this.finalizeJobLedger(job, 'clean', { round: Number(fixRecord?.round) || 1 });
     this.logEvent(job, {
@@ -3810,6 +3838,7 @@ export class ReviewService {
       finishedAt: nowIso(),
     });
     this.log(job, logLine);
+    if (skipComment) return;
     try {
       await this.publishPrComment(job, ref);
     } catch (error) {
@@ -3846,6 +3875,7 @@ export class ReviewService {
         detail: `提交 ${String(job.pr.headSha || '').slice(0, 7)}，引擎 ${engineLabel}`,
         next: '读取最新差异并调用审查模型',
       }).finish({});
+      if (fixRecord.commitSha !== job.pr.headSha) await this.ensurePrWorkspace(job, job.pr);
       const localDiff = await this.prDiffForReview(job, job.pr);
       if (job.cancelRequested) throw abortError();
       if (job.pauseRequested) throw pauseError();

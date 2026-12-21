@@ -792,3 +792,10 @@ npm --prefix codex-review test
 - 建议修复集成测试通过 17 个场景。差异截断且可见范围内无阻塞问题时，任务显示复审未完成，已报告的问题保留在台账，再次发起建议修复需先完成审查。完整复审的测试核对了历史索引、复审提交、台账、日志和 PR 评论的轮次。
 - 隔离 DSH 加载本轮插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照挂载真实插件，面板显示「复审未完成」及两轮审查记录。正序与倒序、审查日志、切回审查代码及展开模型设置均通过。CDP 捕获的 `console.error`、未捕获异常和浏览器错误日志均为 0。
 - 证据保存在 `%TEMP%/dsh-review-r7-c3aee7cd/`，包括 `incomplete-review.png`、`logs.png`、`settings.png`、`native-pr.png`、`devtools-console.png` 和 `cdp-console.json`。
+
+### 手动修复遇到并发推送（审查第 8 轮）
+
+- 完整 `npm test` 退出码为 0，包含 19 个建议修复场景、Dock TDZ 检查及两套原型测试。默认运行在原型测试的 CDP `Page.enable` 处退出，复跑时仅给隔离测试浏览器添加 `--no-sandbox`，并在断言通过后经 CDP 关闭浏览器。
+- 集成测试覆盖推送被拒绝及恢复时发现远端已前进的情况。过期任务结束并提示重新审查，回归测试确认本地提交仍在工作副本中，且可从 Git bundle 中找到。远端后续提交已包含该修复时，任务记录推送成功并复审最新提交。远端状态暂时无法确认时，仍可暂停后重试核对。
+- 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照挂载真实插件面板，确认 PR、推送失败状态及两轮记录可见。正序与倒序、审查日志、切回审查代码和展开模型设置均通过，CDP 捕获的 `console.error`、未捕获异常和浏览器错误日志均为 0。
+- 证据保存在 `%TEMP%/dsh-review-r8-final/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`native-pr.png`、`devtools-console.png` 和 `cdp-console.json`。

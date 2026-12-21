@@ -505,13 +505,14 @@ try {
       }
       await service.resumePr(url);
       const final = await service.statusPr(url, { waitSeconds: 10 });
-      assert.equal(final.status, checkpoint === 'advanced' ? 'paused' : 'clean');
+      assert.equal(final.status, 'clean');
       assert.equal(final.fixRounds.length, 1);
       assert.equal(final.fixRounds[0].commitSha, commitSha);
       assert.equal(llm.fixCalls(), 1);
       assert.equal(pushAttempts, checkpoint === 'local' ? 2 : 1);
       if (checkpoint === 'advanced') {
-        assert.equal(final.fixRounds[0].pushed, null);
+        assert.equal(final.fixRounds[0].pushed, false);
+        assert.match(final.message, /已保留.*重新审查最新提交/);
         assert.ok(final.logEvents.some((event) => event.detail?.includes('PR 已有新的提交')));
         assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), forge.state.headSha);
         assert.equal(llm.reviewCalls(), 1);
@@ -528,7 +529,7 @@ try {
     }
   }
 
-  for (const outcome of ['accepted', 'rejected', 'unknown', 'cancelled', 'aborted']) {
+  for (const outcome of ['accepted', 'accepted_then_advanced', 'rejected', 'stale', 'unknown', 'cancelled', 'aborted']) {
     const repo = makeRepo(`push-${outcome}`);
     const forge = makeForge(repo);
     const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
@@ -543,12 +544,21 @@ try {
       return fetchChecks(ref);
     };
     const interrupted = outcome === 'cancelled' || outcome === 'aborted';
+    const stale = outcome === 'stale';
     service.pushPrFix = async (job, sha) => {
       pushAttempts += 1;
       assert.equal(job.fixRounds[0].pushed, null);
-      if (outcome !== 'rejected') {
+      if (outcome !== 'rejected' && !stale) {
         await push(job, sha);
         forge.state.headSha = sha;
+      }
+      if (stale || outcome === 'accepted_then_advanced') {
+        git(repo.seed, ['pull', '--ff-only', 'origin', 'fix/math']);
+        writeFileSync(path.join(repo.seed, 'README.md'), 'Concurrent branch update\n', 'utf8');
+        git(repo.seed, ['commit', '-am', 'docs: update readme']);
+        git(repo.seed, ['push', 'origin', 'fix/math']);
+        forge.state.headSha = git(repo.seed, ['rev-parse', 'HEAD']);
+        if (stale) await push(job, sha);
       }
       if (interrupted) {
         job.cancelRequested = outcome === 'cancelled';
@@ -591,14 +601,30 @@ try {
       assert.equal(final.status, 'clean');
       assert.equal(pushAttempts, 1);
       assert.equal(llm.fixCalls(), 1);
-      if (outcome === 'rejected') {
+      if (stale) {
+        assert.equal(final.fixRounds[0].status, 'fix_failed');
+        assert.equal(final.fixRounds[0].pushed, false);
+        assert.equal(final.issues[0].status, 'advisory');
+        assert.match(final.message, /已保留.*重新审查最新提交/);
+        assert.equal(final.pr.headSha, repo.headSha);
+        const job = await service.loadPr(url);
+        assert.equal(git(job.workspaceDir, ['rev-parse', 'HEAD']), commitSha);
+        assert.equal(git(repo.seed, ['bundle', 'list-heads', path.join(job.dir, `manual-fix-${commitSha}.bundle`)]), `${commitSha} HEAD`);
+        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), forge.state.headSha);
+        assert.equal(llm.reviewCalls(), 1);
+        assert.equal(forge.state.submissions.length, 1);
+      } else if (outcome === 'rejected') {
         assert.equal(final.fixRounds[0].status, 'push_failed');
         assert.equal(final.fixRounds[0].pushed, false);
         assert.equal(final.pr.headSha, repo.headSha);
         assert.equal(llm.reviewCalls(), 1);
       } else {
         assert.equal(final.fixRounds[0].pushed, true);
-        assert.equal(final.reviewRounds.at(-1).headSha, commitSha);
+        assert.equal(final.reviewRounds.at(-1).headSha, forge.state.headSha);
+        if (outcome === 'accepted_then_advanced') {
+          assert.notEqual(forge.state.headSha, commitSha);
+          assert.match(JSON.stringify(llm.calls.at(-1).request), /Concurrent branch update/);
+        }
         assert.equal(final.issues[0].status, 'resolved');
         assert.equal(llm.reviewCalls(), 2);
       }
