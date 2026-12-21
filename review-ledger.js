@@ -123,37 +123,39 @@ function validLine(value) {
 
 /**
  * 在台账中查找与一条新发现对应的问题。
- * - 同文件 + 归一化标题完全一致：匹配（忽略行号与级别）；
+ * - 同文件 + 归一化标题完全一致：可匹配；
  * - 同文件 + 标题相似度 ≥ 0.72：匹配；
  * - 同文件 + 行号相差 ≤ 5 + 相似度 ≥ 0.60：匹配；
  * - 任一方缺少文件：仅相似度 ≥ 0.85 时匹配。
+ * - 标题相似度相同时，用同文件行号消除歧义。
  */
-export function findIssueMatch(issues, finding, usedIds = new Set()) {
-  const title = normalizeTitle(finding?.title);
+function findIssueCandidates(issues, finding, usedIds) {
   const file = normalizeFile(finding?.file);
   const line = validLine(finding?.line);
-  let best = null;
+  const matches = [];
+  let bestSimilarity = 0;
   for (const issue of issues || []) {
     if (!issue || usedIds.has(issue.id)) continue;
     const issueFile = normalizeFile(issue.file);
+    if (file && issueFile && file !== issueFile) continue;
     const similarity = titleSimilarity(finding?.title, issue.title);
-    let matched = false;
-    if (file && issueFile) {
-      if (file !== issueFile) continue;
-      const issueLine = validLine(issue.line);
-      const closeLine = line !== null && issueLine !== null && Math.abs(line - issueLine) <= 5;
-      matched = similarity >= 0.72 || (closeLine && similarity >= 0.60);
-    } else {
-      matched = similarity >= 0.85;
-    }
-    if (!matched) continue;
-    if (!best
-      || similarity > best.similarity + 1e-9
-      || (Math.abs(similarity - best.similarity) <= 1e-9 && (issue.lastReportedRound || 0) > (best.issue.lastReportedRound || 0))) {
-      best = { issue, similarity };
-    }
+    const sameFile = Boolean(file && issueFile);
+    const issueLine = validLine(issue.line);
+    const distance = sameFile && line !== null && issueLine !== null ? Math.abs(line - issueLine) : Infinity;
+    const threshold = sameFile ? (distance <= 5 ? 0.60 : 0.72) : 0.85;
+    if (similarity < threshold) continue;
+    matches.push({ issue, similarity, distance });
+    bestSimilarity = Math.max(bestSimilarity, similarity);
   }
-  return best ? best.issue : null;
+  const best = matches.filter(({ similarity }) => bestSimilarity - similarity <= 1e-9);
+  const closest = Math.min(...best.map(({ distance }) => distance));
+  return best.filter(({ distance }) => distance === closest || (distance === Infinity && closest !== 0))
+    .map(({ issue }) => issue);
+}
+
+export function findIssueMatch(issues, finding, usedIds = new Set()) {
+  const candidates = findIssueCandidates(issues, finding, usedIds);
+  return candidates.length === 1 ? candidates[0] : null;
 }
 
 function normalizeFindingForLedger(raw) {
@@ -184,12 +186,17 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
   const blocking = normalizeBlockingSet(blockingSet);
   const used = new Set();
   const reportedIds = new Set();
+  const ambiguousIds = new Set();
   const sha = headSha ? String(headSha) : null;
   const decorated = [];
 
   for (const raw of Array.isArray(findings) ? findings : []) {
     const finding = normalizeFindingForLedger(raw);
-    let issue = findIssueMatch(ledger.issues, finding, used);
+    const candidates = findIssueCandidates(ledger.issues, finding, used);
+    let issue = candidates.length === 1 ? candidates[0] : null;
+    // A repeated ambiguous report still does not confirm which older issue it describes.
+    const possibleMatchIds = issue?.possibleMatchIds ?? (issue ? [] : candidates.map(({ id }) => id));
+    for (const id of possibleMatchIds) ambiguousIds.add(id);
     let outcome;
     if (issue) {
       const wasResolved = issue.status === ISSUE_STATUS.RESOLVED;
@@ -242,6 +249,7 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
         reopenCount: 0,
         reason: null,
       };
+      if (possibleMatchIds.length) issue.possibleMatchIds = possibleMatchIds;
       ledger.issues.push(issue);
     }
     used.add(issue.id);
@@ -261,7 +269,7 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
     ISSUE_STATUS.STILL_OPEN, ISSUE_STATUS.ADVISORY,
   ]);
   for (const issue of ledger.issues) {
-    if (reportedIds.has(issue.id)) continue;
+    if (reportedIds.has(issue.id) || ambiguousIds.has(issue.id)) continue;
     if (!unresolvedStates.has(issue.status)) continue;
     if ((issue.lastReportedRound || 0) >= round) continue;
     const occurrences = Array.isArray(issue.occurrences) ? issue.occurrences : [];

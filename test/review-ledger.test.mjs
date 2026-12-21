@@ -72,6 +72,34 @@ test('匹配规则：同文件+标题/行号阈值，缺文件需更高相似度
   assert.equal(findIssueMatch(first.issues, { ...closeLine, line: 30 }), null, '行号相差 >5 且相似度 <0.72 不匹配');
 });
 
+test('same-title findings match by line proximity after a pushed fix', () => {
+  const first = recordReview(emptyLedger(), 1, 'aaa', [{ ...A, line: 20 }, { ...A, line: 200 }]);
+  const fixing = beginFix(first.ledger, 1, ['i1']);
+  const pushed = completeFix(fixing, 1, ['i1'], { outcome: 'pushed', commitSha: 'bbb' });
+  for (const line of [200, 198]) {
+    const second = recordReview(pushed, 2, 'bbb', [{ ...A, line }]);
+    assert.deepEqual(second.reportedIds, ['i2']);
+    assert.deepEqual(second.resolvedIds, ['i1']);
+    assert.equal(second.ledger.issues[1].status, ISSUE_STATUS.OPEN);
+  }
+});
+
+test('ambiguous same-title findings keep prior entries unresolved', () => {
+  const first = recordReview(emptyLedger(), 1, 'aaa', [{ ...A, line: 20 }, { ...A, line: 200 }]);
+  const fixing = beginFix(first.ledger, 1, ['i1']);
+  const pushed = completeFix(fixing, 1, ['i1'], { outcome: 'pushed', commitSha: 'bbb' });
+  for (const line of [0, 110]) {
+    const second = recordReview(pushed, 2, 'bbb', [{ ...A, line }]);
+    assert.deepEqual(second.reportedIds, ['i3']);
+    assert.deepEqual(second.resolvedIds, []);
+    assert.deepEqual(second.ledger.issues.map(({ status }) => status), [
+      ISSUE_STATUS.PENDING_REVIEW, ISSUE_STATUS.OPEN, ISSUE_STATUS.OPEN,
+    ]);
+    const third = recordReview(second.ledger, 3, 'bbb', [{ ...A, line }]);
+    assert.deepEqual(third.resolvedIds, []);
+  }
+});
+
 test('首轮记录：阻塞 open、非阻塞 advisory，编号递增且无重复', () => {
   const { ledger, findings } = recordReview(emptyLedger(), 1, 'aaa', [A, B, C]);
   assert.equal(ledger.issues.length, 3);

@@ -312,3 +312,10 @@ npm --prefix codex-review test
 - 隔离 DSH 加载本次修改后的插件，再通过无头 Chrome 进入代码审查的 PR 详情。环境拒绝访问 GitHub GraphQL，原生 PR 右栏未生成，真实 PR 冒烟门禁仍待通过。
 - 在同一 DSH 页面使用临时右栏和只读审查快照。由检查修复服务生成的实时事件和迁移事件均显示正文及时间。用 Enter 展开问题详情可读到完整描述，正序和倒序切换了两轮卡片的顺序，审查日志、审查代码及模型设置均可打开。CDP 记录的 `console.error` 和未捕获异常均为零。
 - 本机临时目录 `%TEMP%/dsh-dock-smoke-c0d22d7401184238b91b7184516a1cb3/` 保存了 `finding.png`、`logs.png`、`settings.png` 和 `cdp-console.json`。
+
+## 12. 第 2 轮审查修复：同标题问题匹配（2026-12-21）
+
+- `npm test` 退出码 0，台账 24 项与面板 TDZ 检查均通过。原型套件使用临时预加载脚本为无头 Chrome 追加 `--no-sandbox`。
+- 台账回归覆盖同文件同标题问题的精确行号匹配、行号偏移、缺少行号、距离相同及重复报告歧义。复审只报告第 200 行附近的问题时，该问题保留为待修复，第 20 行的问题结案。
+- 隔离 DSH 加载了本次插件。在 PR 详情页，GitHub GraphQL 请求被当前环境拒绝，原生右栏未生成，真实 PR 冒烟门禁仍未通过。
+- 在同一页面使用临时右栏和只读审查快照，验证面板挂载、正序和倒序切换、审查日志和审查代码切换、模型设置展开。CDP 捕获到的 `console.error` 和未捕获异常均为零。证据保存在本地 `.tmp/ledger-dsh-smoke/` 的 `finding.png`、`logs.png`、`settings.png` 和 `cdp-console.json`。
