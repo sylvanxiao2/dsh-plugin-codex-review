@@ -68,12 +68,12 @@ export function normalizeTitle(title) {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** 文件路径归一化：统一斜杠、去掉前导 ./ 与盘符、忽略大小写。 */
+/** 文件路径归一化：统一斜杠、去掉前导 ./ 与盘符，保留 Git 路径的大小写。 */
 export function normalizeFile(file) {
   let text = String(file ?? '').trim().replace(/\\/g, '/');
   text = text.replace(/^[a-zA-Z]:\//, '');
   text = text.replace(/^(?:\.\/)+/, '').replace(/^\/+/, '').replace(/\/{2,}/g, '/');
-  return text.toLowerCase();
+  return text;
 }
 
 function bigrams(text) {
@@ -123,6 +123,7 @@ function validLine(value) {
 
 /**
  * 在台账中查找与一条新发现对应的问题。
+ * - 标题相似度取原标题与已记录别名中的最高值；
  * - 同文件 + 归一化标题完全一致：可匹配；
  * - 同文件 + 标题相似度 ≥ 0.72：匹配；
  * - 同文件 + 行号相差 ≤ 5 + 相似度 ≥ 0.60：匹配；
@@ -138,7 +139,11 @@ function findIssueCandidates(issues, finding, usedIds) {
     if (!issue || usedIds.has(issue.id)) continue;
     const issueFile = normalizeFile(issue.file);
     if (file && issueFile && file !== issueFile) continue;
-    const similarity = titleSimilarity(finding?.title, issue.title);
+    let similarity = titleSimilarity(finding?.title, issue.title);
+    const aliases = Array.isArray(issue.aliases) ? issue.aliases : [];
+    for (const alias of aliases) {
+      similarity = Math.max(similarity, titleSimilarity(finding?.title, alias));
+    }
     const sameFile = Boolean(file && issueFile);
     const issueLine = validLine(issue.line);
     const distance = sameFile && line !== null && issueLine !== null ? Math.abs(line - issueLine) : Infinity;

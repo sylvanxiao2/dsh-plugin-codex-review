@@ -319,3 +319,9 @@ npm --prefix codex-review test
 - 台账回归覆盖同文件同标题问题的精确行号匹配、行号偏移、缺少行号、距离相同及重复报告歧义。复审只报告第 200 行附近的问题时，该问题保留为待修复，第 20 行的问题结案。
 - 隔离 DSH 加载了本次插件。在 PR 详情页，GitHub GraphQL 请求被当前环境拒绝，原生右栏未生成，真实 PR 冒烟门禁仍未通过。
 - 在同一页面使用临时右栏和只读审查快照，验证面板挂载、正序和倒序切换、审查日志和审查代码切换、模型设置展开。CDP 捕获到的 `console.error` 和未捕获异常均为零。证据保存在本地 `.tmp/ledger-dsh-smoke/` 的 `finding.png`、`logs.png`、`settings.png` 和 `cdp-console.json`。
+
+## 13. 第 3 轮审查修复（2026-12-21）
+
+- `npm test` 退出码 0，台账 26 项和面板 TDZ 检查均通过。无头 Chrome 使用临时预加载脚本追加 `--no-sandbox`。新增回归覆盖大小写不同的 Git 路径各自保留编号，以及第三轮复审通过第二轮记录的标题别名沿用编号。
+- 隔离 DSH 加载了本次插件。GitHub GraphQL 请求被当前环境拒绝，PR 详情页未生成原生右栏，真实 PR 冒烟门禁仍未通过。
+- 同一页面使用临时右栏和只读审查快照，验证面板挂载、正序与倒序切换、审查日志与审查代码切换及模型设置展开。CDP 捕获的 `console.error` 和未捕获异常均为零。截图和控制台记录保存在 `.tmp/round3-dsh/` 的 `finding.png`、`logs.png`、`settings.png` 和 `cdp-console.json`。

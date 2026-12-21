@@ -34,7 +34,7 @@ function test(name, fn) {
 }
 
 const A = { severity: 'high', title: 'Pending acceptance filter hides newly submitted work', file: 'src/filter.js', line: 12, description: 'blocking A', suggestion: 'fix A' };
-const A_ALT = { severity: 'high', title: 'Fix: pending acceptance filter hides newly submitted work!', file: './src\\Filter.js', line: 15, description: 'blocking A again', suggestion: 'fix A again' };
+const A_ALT = { severity: 'high', title: 'Fix: pending acceptance filter hides newly submitted work!', file: './src\\filter.js', line: 15, description: 'blocking A again', suggestion: 'fix A again' };
 const A_PARAPHRASE = { severity: 'blocker', title: 'Pending acceptance filters are hiding newly submitted work', file: 'src/filter.js', line: 18, description: 'paraphrased A', suggestion: 'fix A' };
 const B = { severity: 'medium', title: 'Recorded evaluations remain marked pending', file: 'src/eval.js', line: 40, description: 'advisory B', suggestion: 'fix B' };
 const C = { severity: 'medium', title: 'Score export includes assignments excluded from project scoring', file: 'src/score.js', line: 88, description: 'advisory C', suggestion: 'fix C' };
@@ -43,8 +43,8 @@ const D = { severity: 'low', title: 'Rename helper for clarity', file: 'src/util
 test('标题与路径归一化', () => {
   assert.equal(normalizeTitle('Fix: Pending acceptance filter hides newly submitted work!'), normalizeTitle('pending acceptance filter hides newly submitted work'));
   assert.equal(normalizeTitle('[bug] 修复：待验收筛选隐藏新提交作业'), normalizeTitle('修复：待验收筛选隐藏新提交作业'));
-  assert.equal(normalizeFile('./src\\Filter.js'), 'src/filter.js');
-  assert.equal(normalizeFile('C:\\repo\\SRC\\filter.js'), 'repo/src/filter.js');
+  assert.equal(normalizeFile('./src\\Filter.js'), 'src/Filter.js');
+  assert.equal(normalizeFile('C:\\repo\\SRC\\filter.js'), 'repo/SRC/filter.js');
   assert.equal(normalizeFile('/src//filter.js'), 'src/filter.js');
 });
 
@@ -70,6 +70,31 @@ test('匹配规则：同文件+标题/行号阈值，缺文件需更高相似度
   assert.ok(titleSimilarity(closeLine.title, A.title) < 0.72 && titleSimilarity(closeLine.title, A.title) >= 0.60);
   assert.equal(findIssueMatch(first.issues, closeLine)?.id, issue.id, '行号相差 ≤5 且相似度 ≥0.60');
   assert.equal(findIssueMatch(first.issues, { ...closeLine, line: 30 }), null, '行号相差 >5 且相似度 <0.72 不匹配');
+});
+
+test('same-title findings in case-distinct Git paths have separate IDs', () => {
+  const first = recordReview(emptyLedger(), 1, 'aaa', [{ ...A, file: 'src/Auth.js' }]);
+  const fixing = beginFix(first.ledger, 1, ['i1']);
+  const pushed = completeFix(fixing, 1, ['i1'], { outcome: 'pushed', commitSha: 'bbb' });
+  const second = recordReview(pushed, 2, 'bbb', [{ ...A, file: 'src/auth.js' }]);
+  assert.deepEqual(second.reportedIds, ['i2']);
+  assert.deepEqual(second.resolvedIds, ['i1']);
+  assert.deepEqual(second.ledger.issues.map(({ file }) => file), ['src/Auth.js', 'src/auth.js']);
+});
+
+test('a paraphrase of a recorded alias retains the issue ID after a pushed fix', () => {
+  const finding = { ...A, title: 'Expired sessions stay active' };
+  const alias = `${finding.title} because stale login credentials remain valid`;
+  const first = recordReview(emptyLedger(), 1, 'aaa', [finding]);
+  const firstFix = completeFix(beginFix(first.ledger, 1, ['i1']), 1, ['i1'], { commitSha: 'bbb' });
+  const second = recordReview(firstFix, 2, 'bbb', [{ ...finding, title: alias }]);
+  assert.deepEqual(second.ledger.issues[0].aliases, [alias]);
+
+  const secondFix = completeFix(beginFix(second.ledger, 2, ['i1']), 2, ['i1'], { commitSha: 'ccc' });
+  const third = recordReview(secondFix, 3, 'ccc', [{ ...finding, title: 'Stale login credentials remain valid' }]);
+  assert.deepEqual(third.reportedIds, ['i1']);
+  assert.deepEqual(third.resolvedIds, []);
+  assert.equal(third.ledger.issues[0].status, ISSUE_STATUS.STILL_OPEN);
 });
 
 test('same-title findings match by line proximity after a pushed fix', () => {
