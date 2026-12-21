@@ -512,3 +512,4 @@ npm --prefix codex-review test
 - **未在真实 PR 上点击「继续修复」触发真实模型/真实推送**：自动化服务测试使用真实本地 bare Git 远端、真实 clone/commit/push 与模拟模型/Forge，验证了同任务继续、复用审查结论、预算不变、自动修复循环与评论更新；真实 DSH 冒烟只验证入口渲染、提示文案、历史/日志展示与基础交互，未点击继续按钮。真实模型修复质量、真实 GitHub 权限/分支保护/网络异常留待真实 PR 端到端验证。
 - **未自动化或仅部分覆盖**（见 `TEST_CASES.md` 第 20 节）：`TC-CF-01` 中无待处理阻塞/只读/达到 10 轮的按钮隐藏分支未逐一断言；`TC-CF-02` 评论发布中与 API 层逐项错误映射未全部专项断言；`TC-CF-05`「继续后复审仍有阻塞 → 未达上限继续 / 达到上限 `max_rounds`」沿用既有自动修复路径但未由新增 continue 专项断言；`TC-CF-07` 检查期间 head 再次变化的预算回滚与 warning 事件未自动化；`TC-CF-08` `issues_found` 继续运行中的并发重复请求/评论发布中 409 未专项测试；`TC-CF-11` 缺少 v3.6.3 新字段的旧快照未单独新增用例。
 - 本工作树同时包含同会话并行工作的 v3.6.2 本地审查仓库路径修复与 EBUSY 工作副本回退修复（报告 §21）；上述 `npm test` 与真实 DSH 冒烟在合并后的最终工作树上执行，未回滚这些改动。
+- **交付记录**：v3.6.3 与同工作树的 v3.6.2/EBUSY 修复已提交为 `8733168`（`feat: continue pending fixes and harden PR workspace recovery`）并推送到 `origin/feat/review-ledger-and-render-fix`；推送后核对远端 head 与本地一致，工作树干净。
