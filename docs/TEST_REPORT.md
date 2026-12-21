@@ -325,3 +325,10 @@ npm --prefix codex-review test
 - `npm test` 退出码 0，台账 26 项和面板 TDZ 检查均通过。无头 Chrome 使用临时预加载脚本追加 `--no-sandbox`。新增回归覆盖大小写不同的 Git 路径各自保留编号，以及第三轮复审通过第二轮记录的标题别名沿用编号。
 - 隔离 DSH 加载了本次插件。GitHub GraphQL 请求被当前环境拒绝，PR 详情页未生成原生右栏，真实 PR 冒烟门禁仍未通过。
 - 同一页面使用临时右栏和只读审查快照，验证面板挂载、正序与倒序切换、审查日志与审查代码切换及模型设置展开。CDP 捕获的 `console.error` 和未捕获异常均为零。截图和控制台记录保存在 `.tmp/round3-dsh/` 的 `finding.png`、`logs.png`、`settings.png` 和 `cdp-console.json`。
+-placeholder
+
+## 14. 第 4 轮审查修复（2026-12-21）
+
+- `npm test` 退出码 0。台账 28 项通过，覆盖跨提交行号重合、复审 SHA 与已推送修复不符、历史记录缺少复审 SHA；面板 TDZ 检查通过。无头 Chrome 使用临时预加载脚本追加 `--no-sandbox`。
+- 隔离 DSH 加载当前插件后进入 PR 详情。环境拒绝 GitHub GraphQL 连接，详情显示「无法读取变更请求状态」，未生成原生右栏。真实 PR 渲染门禁未通过。
+- 在同一详情页使用临时右栏和只读快照，验证面板挂载、正序与倒序切换、审查日志与审查代码切换、模型设置展开。交互期间 CDP 捕获的 `console.error` 与未捕获异常均为 0。截图和记录保存在 `.tmp/round4-dsh/` 下的 `native-pr.png`、`finding.png`、`logs.png`、`settings.png`、`native-console.json` 和 `cdp-console.json`。

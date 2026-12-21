@@ -37,7 +37,7 @@ export const TERMINAL_STATUSES = new Set([
 ]);
 
 export function emptyLedger() {
-  return { version: LEDGER_VERSION, nextNo: 1, issues: [], pushedFixRounds: [] };
+  return { version: LEDGER_VERSION, nextNo: 1, issues: [], pushedFixRounds: [], pushedFixCommits: {} };
 }
 
 function clone(value) {
@@ -130,7 +130,7 @@ function validLine(value) {
  * - 任一方缺少文件：仅相似度 ≥ 0.85 时匹配。
  * - 标题相似度相同时，用同文件行号消除歧义。
  */
-function findIssueCandidates(issues, finding, usedIds) {
+function findIssueCandidates(issues, finding, usedIds, headSha) {
   const file = normalizeFile(finding?.file);
   const line = validLine(finding?.line);
   const matches = [];
@@ -146,13 +146,16 @@ function findIssueCandidates(issues, finding, usedIds) {
     }
     const sameFile = Boolean(file && issueFile);
     const issueLine = validLine(issue.line);
-    const distance = sameFile && line !== null && issueLine !== null ? Math.abs(line - issueLine) : Infinity;
+    const comparable = headSha === undefined || Boolean(headSha && headSha === issue.occurrences?.at(-1)?.headSha);
+    const distance = comparable && sameFile && line !== null && issueLine !== null ? Math.abs(line - issueLine) : Infinity;
     const threshold = sameFile ? (distance <= 5 ? 0.60 : 0.72) : 0.85;
     if (similarity < threshold) continue;
-    matches.push({ issue, similarity, distance });
+    matches.push({ issue, similarity, distance, comparable });
     bestSimilarity = Math.max(bestSimilarity, similarity);
   }
   const best = matches.filter(({ similarity }) => bestSimilarity - similarity <= 1e-9);
+  // A matching old line can point to a different issue after edits shift the file.
+  if (best.some(({ comparable }) => !comparable)) return best.map(({ issue }) => issue);
   const closest = Math.min(...best.map(({ distance }) => distance));
   return best.filter(({ distance }) => distance === closest || (distance === Infinity && closest !== 0))
     .map(({ issue }) => issue);
@@ -197,10 +200,12 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
 
   for (const raw of Array.isArray(findings) ? findings : []) {
     const finding = normalizeFindingForLedger(raw);
-    const candidates = findIssueCandidates(ledger.issues, finding, used);
+    const candidates = findIssueCandidates(ledger.issues, finding, used, sha);
     let issue = candidates.length === 1 ? candidates[0] : null;
     // A repeated ambiguous report still does not confirm which older issue it describes.
-    const possibleMatchIds = issue?.possibleMatchIds ?? (issue ? [] : candidates.map(({ id }) => id));
+    const possibleMatchIds = issue
+      ? issue.possibleMatchIds ?? []
+      : [...new Set(candidates.flatMap(({ id, possibleMatchIds }) => [id, ...(possibleMatchIds || [])]))];
     for (const id of possibleMatchIds) ambiguousIds.add(id);
     let outcome;
     if (issue) {
@@ -283,7 +288,8 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
     const headChanged = Boolean(sha && previousSha && sha !== previousSha);
     // 不要求该问题自己进过自动修复：非阻塞建议不会被修复，但同一轮推送修复后的
     // 新提交复审未再报告它，同样说明它已不再是问题。
-    const pushedAfter = ledger.pushedFixRounds.some((fixRound) => fixRound >= (issue.lastReportedRound || 0)
+    const pushedAfter = Object.entries(ledger.pushedFixCommits || {}).some(([fixRound, commitSha]) =>
+      commitSha === sha && fixRound >= (issue.lastReportedRound || 0)
       && fixRound < round);
     // 必须是「修复推送之后、基于新 headSha 的复审」；同一提交的重复审查
     // 或没有修复推送的外部提交都不足以把问题标绿。
@@ -348,7 +354,13 @@ export function completeFix(ledgerInput, round, issueIds, options = {}) {
       issue.reason = outcome;
     }
   }
-  if (outcome === 'pushed' && !ledger.pushedFixRounds.includes(round)) ledger.pushedFixRounds.push(round);
+  if (outcome === 'pushed') {
+    if (!ledger.pushedFixRounds.includes(round)) ledger.pushedFixRounds.push(round);
+    if (commitSha) {
+      ledger.pushedFixCommits ??= {};
+      ledger.pushedFixCommits[round] = commitSha;
+    }
+  }
   return ledger;
 }
 
@@ -562,6 +574,14 @@ function matchFixTitles(ledger, round, fix) {
   return ids;
 }
 
+export function pushedFixCommitsFromSnapshot(snapshot) {
+  if (snapshot.pushedFixCommits) return { ...snapshot.pushedFixCommits };
+  const fixes = Array.isArray(snapshot.fixRounds) ? snapshot.fixRounds : [];
+  return Object.fromEntries(fixes
+    .filter((fix) => fix?.pushed === true && fix.commitSha && Number.isFinite(Number(fix.round)))
+    .map((fix) => [Number(fix.round), fix.commitSha]));
+}
+
 /**
  * 旧快照（只有 reviewRounds / fixRounds，没有 issues 台账）迁移。
  * 纯函数：输入 snapshot，输出 { ledger, migrated, hadRounds }。
@@ -575,6 +595,7 @@ export function buildLedgerFromSnapshot(snapshot) {
         nextNo: Number(snapshot.nextIssueNo) || 1,
         issues: clone(snapshot.issues),
         pushedFixRounds: Array.isArray(snapshot.pushedFixRounds) ? [...snapshot.pushedFixRounds] : [],
+        pushedFixCommits: pushedFixCommitsFromSnapshot(snapshot),
       },
       migrated: false,
       hadRounds: Array.isArray(snapshot.reviewRounds) && snapshot.reviewRounds.length > 0,
@@ -598,7 +619,7 @@ export function buildLedgerFromSnapshot(snapshot) {
   for (const review of orderedReviews) {
     const reviewRound = Number(review.round);
     // 旧快照的 reviewRounds.round 是 0 起的索引，台账统一转成 1 起的展示轮次。
-    ledger = recordReview(ledger, reviewRound + 1, review.headSha || snapshot.pr?.headSha || null, review.findings || [], blocking).ledger;
+    ledger = recordReview(ledger, reviewRound + 1, review.headSha || null, review.findings || [], blocking).ledger;
     // 真实顺序：第 N 轮审查 → 第 N 轮修复 → 推送 → 第 N+1 轮审查。修复记录在它对应的下一轮审查之前重放。
     for (const fix of fixes) {
       if (!processedFixes.has(fix) && Number(fix.round) === reviewRound + 1) applyFix(fix);

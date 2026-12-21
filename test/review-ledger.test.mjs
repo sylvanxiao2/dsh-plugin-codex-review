@@ -97,16 +97,22 @@ test('a paraphrase of a recorded alias retains the issue ID after a pushed fix',
   assert.equal(third.ledger.issues[0].status, ISSUE_STATUS.STILL_OPEN);
 });
 
-test('same-title findings match by line proximity after a pushed fix', () => {
+test('same-title findings match by line proximity on the same head', () => {
   const first = recordReview(emptyLedger(), 1, 'aaa', [{ ...A, line: 20 }, { ...A, line: 200 }]);
-  const fixing = beginFix(first.ledger, 1, ['i1']);
-  const pushed = completeFix(fixing, 1, ['i1'], { outcome: 'pushed', commitSha: 'bbb' });
   for (const line of [200, 198]) {
-    const second = recordReview(pushed, 2, 'bbb', [{ ...A, line }]);
+    const second = recordReview(first.ledger, 2, 'aaa', [{ ...A, line }]);
     assert.deepEqual(second.reportedIds, ['i2']);
-    assert.deepEqual(second.resolvedIds, ['i1']);
-    assert.equal(second.ledger.issues[1].status, ISSUE_STATUS.OPEN);
+    assert.deepEqual(second.resolvedIds, []);
   }
+});
+
+test('a shifted finding on a new head can land on another issue’s old line', () => {
+  const first = recordReview(emptyLedger(), 1, 'aaa', [{ ...A, line: 10 }, { ...A, line: 100 }]);
+  const pushed = completeFix(beginFix(first.ledger, 1, ['i1', 'i2']), 1, ['i1', 'i2'], { commitSha: 'bbb' });
+  const second = recordReview(pushed, 2, 'bbb', [{ ...A, line: 100 }]);
+  assert.deepEqual(second.reportedIds, ['i3']);
+  assert.deepEqual(second.resolvedIds, []);
+  assert.deepEqual(second.ledger.issues[2].possibleMatchIds, ['i1', 'i2']);
 });
 
 test('ambiguous same-title findings keep prior entries unresolved', () => {
@@ -344,9 +350,26 @@ test('旧快照迁移：通过链路全部已解决', () => {
   assert.equal(ledger.issues.length, 3);
   assert.deepEqual(ledger.issues.map((item) => item.status), ['resolved', 'resolved', 'resolved']);
   assert.deepEqual(ledger.pushedFixRounds, [1, 2]);
+  assert.deepEqual(ledger.pushedFixCommits, { 1: 'bbb', 2: 'ccc' });
   const again = buildLedgerFromSnapshot({ ...snapshot, schemaVersion: 2, issues: ledger.issues, nextIssueNo: ledger.nextNo, pushedFixRounds: ledger.pushedFixRounds });
   assert.equal(again.migrated, false);
+  assert.deepEqual(again.ledger.pushedFixCommits, ledger.pushedFixCommits);
   assert.deepEqual(again.ledger.issues.map((item) => item.id), ['i1', 'i2', 'i3']);
+  const withoutReviewedHead = buildLedgerFromSnapshot({
+    ...snapshot,
+    reviewRounds: [...snapshot.reviewRounds.slice(0, 2), { round: 2, findings: [] }],
+  }).ledger;
+  assert.equal(withoutReviewedHead.issues[0].status, ISSUE_STATUS.UNRESOLVED);
+});
+
+test('an unrelated review head and a legacy push without a SHA cannot resolve issues', () => {
+  const first = recordReview(emptyLedger(), 1, 'aaa', [A, B]);
+  const fixing = beginFix(first.ledger, 1, ['i1']);
+  const pushed = completeFix(fixing, 1, ['i1'], { commitSha: 'bbb' });
+  assert.deepEqual(recordReview(pushed, 2, 'rewritten', []).resolvedIds, []);
+  assert.deepEqual(recordReview(pushed, 2, 'bbb', []).resolvedIds, ['i1', 'i2']);
+  const { pushedFixCommits, ...legacy } = pushed;
+  assert.deepEqual(recordReview(legacy, 2, 'bbb', []).resolvedIds, []);
 });
 
 test('旧快照迁移：推送失败/最大轮次/运行中修复', () => {

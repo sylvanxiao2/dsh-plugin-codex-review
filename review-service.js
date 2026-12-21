@@ -18,6 +18,7 @@ import {
   finalizeLedger,
   issueNote,
   pruneLogEvents,
+  pushedFixCommitsFromSnapshot,
   recordReview,
   sortLogEvents,
   summarizeLedger,
@@ -703,6 +704,7 @@ export class ReviewService {
       snapshot.schemaVersion = LEDGER_VERSION;
       snapshot.nextIssueNo = ledger.nextNo;
       snapshot.pushedFixRounds = [...ledger.pushedFixRounds];
+      snapshot.pushedFixCommits = ledger.pushedFixCommits;
       snapshot.issues = ledger.issues.map((issue) => ({ ...issue, note: issueNote(issue, job.status) }));
       snapshot.reviewRounds = decorateRounds(ledger.issues, snapshot.reviewRounds || [], job.status);
       snapshot.ledgerSummary = summarizeLedger(ledger, snapshot);
@@ -809,6 +811,7 @@ export class ReviewService {
         nextNo: Number(job.nextIssueNo) || 1,
         issues: job.issues,
         pushedFixRounds: Array.isArray(job.pushedFixRounds) ? job.pushedFixRounds : [],
+        pushedFixCommits: pushedFixCommitsFromSnapshot(job),
       };
     }
     return buildLedgerFromSnapshot(job).ledger;
@@ -820,6 +823,7 @@ export class ReviewService {
       issues: ledger.issues,
       nextIssueNo: ledger.nextNo,
       pushedFixRounds: ledger.pushedFixRounds,
+      pushedFixCommits: ledger.pushedFixCommits,
     };
   }
 
