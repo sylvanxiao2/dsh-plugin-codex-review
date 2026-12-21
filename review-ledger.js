@@ -128,15 +128,14 @@ function validLine(value) {
  * - 同文件 + 标题相似度 ≥ 0.72：匹配；
  * - 同文件 + 行号相差 ≤ 5 + 相似度 ≥ 0.60：匹配；
  * - 任一方缺少文件：仅相似度 ≥ 0.85 时匹配。
- * - 标题相似度相同时，用同文件行号消除歧义。
+ * - 跨提交复用编号须有同文件且一致的非空描述。
+ * - 同一提交内标题相似度相同时，用同文件行号消除歧义。
  */
 function findIssueCandidates(issues, finding, usedIds, headSha) {
   const file = normalizeFile(finding?.file);
-  const title = normalizeTitle(finding?.title);
   const line = validLine(finding?.line);
   const description = String(finding?.description ?? '').trim();
   const matches = [];
-  let bestSimilarity = 0;
   for (const issue of issues || []) {
     if (!issue || usedIds.has(issue.id)) continue;
     const issueFile = normalizeFile(issue.file);
@@ -152,20 +151,15 @@ function findIssueCandidates(issues, finding, usedIds, headSha) {
     const distance = comparable && sameFile && line !== null && issueLine !== null ? Math.abs(line - issueLine) : Infinity;
     const threshold = sameFile ? (distance <= 5 ? 0.60 : 0.72) : 0.85;
     if (similarity < threshold) continue;
-    const exactFileTitle = Boolean(sameFile && title && [issue.title, ...aliases].some((value) => normalizeTitle(value) === title));
     const sameDescription = Boolean(sameFile && description && description === String(issue.description ?? '').trim());
-    matches.push({ issue, similarity, distance, comparable, exactFileTitle, sameDescription });
-    bestSimilarity = Math.max(bestSimilarity, similarity);
+    matches.push({ issue, similarity, distance, comparable, sameDescription });
   }
-  const best = matches.filter(({ similarity }) => bestSimilarity - similarity <= 1e-9);
-  // Across heads, old line numbers are unreliable. Prefer exact file/title
-  // matches and use the description to distinguish otherwise tied candidates.
-  if (best.some(({ comparable }) => !comparable)) {
-    const exact = best.filter(({ exactFileTitle }) => exactFileTitle);
-    const candidates = exact.length ? exact : best;
-    const corroborated = candidates.filter(({ sameDescription }) => sameDescription);
-    return corroborated.length === 1 ? corroborated : candidates;
-  }
+  // Keep title-only candidates for ambiguity tracking when identity is uncertain.
+  const eligible = matches.filter(({ comparable, sameDescription }) => comparable || sameDescription);
+  const candidates = eligible.length ? eligible : matches;
+  const bestSimilarity = Math.max(...candidates.map(({ similarity }) => similarity));
+  const best = candidates.filter(({ similarity }) => bestSimilarity - similarity <= 1e-9);
+  if (best.some(({ comparable }) => !comparable)) return best;
   const closest = Math.min(...best.map(({ distance }) => distance));
   return best.filter(({ distance }) => distance === closest || (distance === Infinity && closest !== 0));
 }
@@ -211,7 +205,7 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
     const finding = normalizeFindingForLedger(raw);
     const candidates = findIssueCandidates(ledger.issues, finding, used, sha);
     const [candidate] = candidates;
-    let issue = candidates.length === 1 && (candidate.comparable || candidate.exactFileTitle || candidate.sameDescription)
+    let issue = candidates.length === 1 && (candidate.comparable || candidate.sameDescription)
       ? candidate.issue
       : null;
     // A repeated ambiguous report still does not confirm which older issue it describes.

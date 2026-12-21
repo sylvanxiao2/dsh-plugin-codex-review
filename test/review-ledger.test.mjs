@@ -125,11 +125,11 @@ test('title similarity alone on a new head leaves issue identity uncertain', () 
   }
 });
 
-test('an exact file and title retain the ID across fix pushes with reworded descriptions', () => {
+test('the same description retains the ID when lines shift across fix pushes', () => {
   let ledger = recordReview(emptyLedger(), 1, 'aaa', [A]).ledger;
   for (const [round, head, finding] of [
-    [2, 'bbb', { ...A_ALT, line: 82 }],
-    [3, 'ccc', { ...A, line: 115, description: 'New submissions are excluded by the filter.' }],
+    [2, 'bbb', { ...A_ALT, line: 82, description: A.description }],
+    [3, 'ccc', { ...A, line: 115 }],
   ]) {
     ledger = completeFix(beginFix(ledger, round - 1, ['i1']), round - 1, ['i1'], { commitSha: head });
     const result = recordReview(ledger, round, head, [finding]);
@@ -139,6 +139,22 @@ test('an exact file and title retain the ID across fix pushes with reworded desc
     assert.equal(result.ledger.issues[0].status, ISSUE_STATUS.STILL_OPEN);
     ledger = result.ledger;
   }
+});
+
+test('an exact file and generic title do not merge defects in different functions across heads', () => {
+  const prior = { ...A, title: 'Missing null check', description: 'loadUser dereferences a missing user.' };
+  const first = recordReview(emptyLedger(), 1, 'aaa', [prior]);
+  const pushed = completeFix(beginFix(first.ledger, 1, ['i1']), 1, ['i1'], { commitSha: 'bbb' });
+  const finding = { ...prior, line: 82, description: 'saveProfile dereferences a missing profile.' };
+  const second = recordReview(pushed, 2, 'bbb', [finding]);
+
+  assert.deepEqual(second.reportedIds, ['i2']);
+  assert.deepEqual(second.ledger.issues.map(({ description }) => description), [prior.description, finding.description]);
+  assert.deepEqual(second.ledger.issues.map(({ occurrences }) => occurrences), [
+    [{ round: 1, headSha: 'aaa', outcome: 'new' }],
+    [{ round: 2, headSha: 'bbb', outcome: 'new' }],
+  ]);
+  assert.equal(second.ledger.issues[0].status, ISSUE_STATUS.PENDING_REVIEW);
 });
 
 test('description distinguishes same-title candidates on a new head', () => {
