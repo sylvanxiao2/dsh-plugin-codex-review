@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 let failures = 0;
 function test(name, fn) {
@@ -144,6 +144,8 @@ test('dock renders structured logs with key/technical modes and per-event detail
   assert.match(panel, /\['key', '关键事件'\], \['technical', '含技术输出'\]/);
   assert.match(panel, /'data-codex-review-log-group': group\.key/);
   assert.match(panel, /'data-codex-review-log-event': ev\.id \|\| key/);
+  assert.match(panel, /ev\.text \|\| ev\.title/);
+  assert.match(panel, /dockClock\(ev\.at \|\| ev\.time\)/);
   assert.match(panel, /'data-codex-review-log-technical-toggle': ev\.id \|\| key/);
   assert.match(panel, /'data-codex-review-log-technical': 'true'/);
   assert.match(panel, /'data-codex-review-log-jump': 'true'/);
@@ -153,6 +155,13 @@ test('dock renders structured logs with key/technical modes and per-event detail
   assert.match(panel, /const logCount = logEvents\.length > 0 \? logEvents\.length : logs\.length/);
   assert.match(panel, /onScroll: onLogScroll/);
   assert.match(panel, /followRef\.current/);
+});
+
+test('dock exposes finding descriptions in a native disclosure', () => {
+  const start = source.indexOf('const renderIssueRow = ');
+  const end = source.indexOf('const renderReviewCard = ', start);
+  assert.ok(start >= 0 && end > start, 'finding renderer not found');
+  assert.match(source.slice(start, end), /item\.description \? h\('details',[\s\S]*?h\('summary',[\s\S]*?String\(item\.description\)/);
 });
 
 test('dock keeps review model settings reachable from the auto-review panel', () => {

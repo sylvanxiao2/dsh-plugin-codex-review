@@ -3229,7 +3229,11 @@ window.__ModuleLoader__.load({
               dockStatusPill(meta.tone, `${meta.icon} ${meta.label}`),
               item.file ? dockTag(`${item.file}${item.line ? ':' + item.line : ''}`, 'gray', true) : null
             ),
-            note ? h('div', { style: { marginTop: 3, fontSize: 10.5, lineHeight: 1.55, color: noteColor, wordBreak: 'break-word' } }, note) : null
+            note ? h('div', { style: { marginTop: 3, fontSize: 10.5, lineHeight: 1.55, color: noteColor, wordBreak: 'break-word' } }, note) : null,
+            item.description ? h('details', { style: { marginTop: 4, fontSize: 11, color: DOCK_C.muted } },
+              h('summary', { style: { cursor: 'pointer' }, 'aria-label': `问题 #${no} 详情` }, '问题详情'),
+              h('div', { style: { marginTop: 3, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, String(item.description))
+            ) : null
           );
         };
 
@@ -3953,6 +3957,7 @@ window.__ModuleLoader__.load({
           const meta = DOCK_LEVEL[ev.level] || DOCK_LEVEL.info;
           const expanded = expandedEvents[key] === true;
           const technical = typeof ev.technical === 'string' && ev.technical.length > 0;
+          const clock = dockClock(ev.at || ev.time);
           return h('div', {
             key,
             'data-codex-review-log-event': ev.id || key,
@@ -3965,10 +3970,10 @@ window.__ModuleLoader__.load({
             }, meta.icon),
             h('div', { style: { flex: '1 1 auto', minWidth: 0 } },
               h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' } },
-                h('span', { style: { color: meta.color, fontWeight: 600, fontSize: 11.5, lineHeight: 1.6, wordBreak: 'break-word' } }, ev.title || ''),
-                ev.time ? h('span', {
+                h('span', { style: { color: meta.color, fontWeight: 600, fontSize: 11.5, lineHeight: 1.6, wordBreak: 'break-word' } }, ev.text || ev.title || ''),
+                clock ? h('span', {
                   style: { marginLeft: 'auto', color: DOCK_C.dim, fontSize: 10, fontFamily: DOCK_MONO, whiteSpace: 'nowrap' },
-                }, dockClock(ev.time)) : null
+                }, clock) : null
               ),
               ev.detail ? h('div', { style: { marginTop: 1, color: DOCK_C.muted, fontSize: 11, lineHeight: 1.6, wordBreak: 'break-word' } }, ev.detail) : null,
               ev.next ? h('div', { style: { marginTop: 1, color: DOCK_C.blueText, fontSize: 10.5, lineHeight: 1.6, wordBreak: 'break-word' } }, '下一步：' + ev.next) : null,
