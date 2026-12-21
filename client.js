@@ -620,7 +620,9 @@ window.__ModuleLoader__.load({
         const [historyLoading, setHistoryLoading] = useState(false);
         const [historyError, setHistoryError] = useState('');
         const [repoInput, setRepoInput] = useState(() => readStoredRepo(sessionId));
-        const [repoPath, setRepoPath] = useState(() => readStoredRepo(sessionId));
+        const [repoSelection, setRepoSelection] = useState(() => ({ path: repoInput }));
+        const repoPath = repoSelection.path;
+        const repoSelectionRef = useRef(repoSelection);
         const [expanded, setExpanded] = useState(false);
         const [confirmMerge, setConfirmMerge] = useState(false);
         const [reviewConfig, setReviewConfig] = useState(REVIEW_CONFIG_DEFAULT);
@@ -659,15 +661,22 @@ window.__ModuleLoader__.load({
           return () => { stale = true; };
         }, [sessionId, ctx]);
 
+        const setRepoPath = useCallback((path) => {
+          // Invalidate the previous selection before React renders the new one.
+          const selection = { path };
+          repoSelectionRef.current = selection;
+          setRepoSelection(selection);
+        }, []);
+
         const fetchState = useCallback(async (silent) => {
-          if (!sessionId) return;
+          if (!sessionId || !aliveRef.current || repoSelectionRef.current !== repoSelection) return;
           if (!silent) {
             setError('');
             setNotice('');
           }
           try {
             const result = await reviewApi('state', { repoPath: repoPath || sessionCwd });
-            if (!aliveRef.current) return;
+            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
             // A successful state response with snapshot=null means this local
             // workspace has no previous review job yet. Refreshing must keep
             // showing the empty state instead of a false "读取状态失败" error.
@@ -678,7 +687,7 @@ window.__ModuleLoader__.load({
               setSnapshot(null);
             }
           } catch (err) {
-            if (!aliveRef.current) return;
+            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
             const message = err && err.message ? err.message : String(err);
             if (!silent) setError(message);
             else if (isRepoPathError(message)) {
@@ -694,9 +703,9 @@ window.__ModuleLoader__.load({
               setNotice('当前会话目录不是 Git 仓库或不存在。请在「仓库路径」中填写本地 Git 仓库目录，或切换到 Git 仓库后点击「刷新」。');
             }
           } finally {
-            if (aliveRef.current) setLoaded(true);
+            if (aliveRef.current && repoSelectionRef.current === repoSelection) setLoaded(true);
           }
-        }, [sessionId, sessionCwd, repoPath]);
+        }, [sessionId, sessionCwd, repoPath, repoSelection, setRepoPath]);
 
         useEffect(() => {
           setSnapshot(null);
@@ -719,7 +728,7 @@ window.__ModuleLoader__.load({
           setError('');
           if (next === repoPath) fetchState(false);
           else setRepoPath(next);
-        }, [sessionId, repoInput, repoPath, fetchState]);
+        }, [sessionId, repoInput, repoPath, fetchState, setRepoPath]);
 
         const saveReviewConfig = useCallback(async (next) => {
           if (configSaving) return;
@@ -763,16 +772,18 @@ window.__ModuleLoader__.load({
             }
             if (action === 'merge') payload.confirmed = true;
             const result = await reviewApi(action, payload);
-            if (!aliveRef.current) return;
+            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
             if (result) setSnapshot(result);
             if (options && options.expand) setExpanded(true);
             await fetchState(true);
           } catch (err) {
-            if (aliveRef.current) setError(err && err.message ? err.message : String(err));
+            if (aliveRef.current && repoSelectionRef.current === repoSelection) {
+              setError(err && err.message ? err.message : String(err));
+            }
           } finally {
             if (aliveRef.current) setBusy(false);
           }
-        }, [sessionId, sessionCwd, busy, fetchState, repoPath, reviewConfig]);
+        }, [sessionId, sessionCwd, busy, fetchState, repoPath, repoSelection, reviewConfig]);
 
         const meta = STATUS_META[status] || { label: '尚未审查', color: '#9ca3af' };
         useEffect(() => {
