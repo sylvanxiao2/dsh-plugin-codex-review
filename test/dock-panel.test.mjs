@@ -239,6 +239,69 @@ test('prototype demonstrates continue fixing in the same task with budget event 
   assert.match(continued, /id:'#3'[\s\S]*?st:'resolved'[\s\S]*?id:'#2'[\s\S]*?st:'resolved'/);
 });
 
+test('prototype demonstrates manual advisory fix with confirmation, targeted fix card and re-review outcomes', () => {
+  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  // 入口：是否可手动修复由问题当前状态与任务状态决定，而不是由「是否最新一轮」决定。
+  assert.match(prototype, /const fixLabel = d && d\.allowAdvisoryFix && it\.st === 'advisory'/);
+  assert.match(prototype, /\? \(d\.advisoryFixAttempted \? '再次修复' : '修复此建议'\)/);
+  assert.match(prototype, /\(fixLabel \? '<div class="issue-actions"><button class="issue-fix-btn" type="button" data-fix="' \+ esc\(it\.id\) \+ '"/);
+  assert.doesNotMatch(prototype, /canFix/, 'prototype must not mark only the latest round row as fixable');
+  assert.match(prototype, /c\.items\.map\(function\(it\)\{ return issueHtml\(it, d\); \}\)/);
+  const passed = prototype.slice(prototype.indexOf('passed: {'), prototype.indexOf('fixing: {'));
+  assert.match(passed, /allowAdvisoryFix:true/);
+  assert.equal((passed.match(/id:'#1', title:T\.C, sev:'中', sevCls:'mid', st:'advisory'/g) || []).length, 2, 'both round 1 and round 2 report unresolved advisory #1');
+  assert.match(passed, /所有报告过它的轮次卡片（第 1 轮和第 2 轮）行尾都提供「修复此建议」/);
+  const autoFixing = prototype.slice(prototype.indexOf('fixing: {'), prototype.indexOf('push_failed: {'));
+  assert.doesNotMatch(autoFixing, /allowAdvisoryFix/, 'busy auto-fix state must not offer a concurrent manual fix');
+  assert.match(autoFixing, /id:'#1'[^\n]*st:'advisory'/, 'advisory #1 is still open while auto-fix is running');
+  // 确认弹层与交互。
+  assert.match(prototype, /id="fixModal" role="dialog" aria-modal="true" aria-labelledby="fixModalTitle"/);
+  assert.match(prototype, /data-modal="cancel"/);
+  assert.match(prototype, /data-modal="confirm"/);
+  assert.match(prototype, /模型修改代码 → 运行已配置的测试命令 → 提交并推送到 PR 源分支 → 自动复审/);
+  assert.match(prototype, /不会自动合并 PR，也不会改动其他未选中的建议/);
+  assert.match(prototype, /无论从哪一轮卡片点击，修复的都是上方这个问题的当前状态，基于 PR 最新提交/);
+  assert.match(prototype, /function openFixModal\(it\)\{/);
+  assert.match(prototype, /if \(t\.dataset\.modal === 'confirm'\) \{\s*const pending = state\.pendingFix;[\s\S]*?state\.cur = 'advisory_fixing';/);
+  assert.match(prototype, /if \(e\.key === 'Escape' && !fixModal\.classList\.contains\('hidden'\)\) closeFixModal\(\);/);
+  // 手动修复卡片使用独立标题，与自动修复区分。
+  assert.match(prototype, /\(c\.manual \? '手动修复' : '自动修复'\)/);
+  // 场景：进行中、复审后已解决、复审后仍存在。
+  assert.match(prototype, /DATA\.advisory_fixing = \{/);
+  assert.match(prototype, /DATA\.advisory_resolved = \{/);
+  assert.match(prototype, /DATA\.advisory_still = \{/);
+  const fixing = prototype.slice(prototype.indexOf('DATA.advisory_fixing = {'), prototype.indexOf('DATA.advisory_resolved = {'));
+  assert.match(fixing, /ledgerSub:'2 轮审查 · 2 轮修复'/);
+  assert.match(fixing, /type:'fix', round:2, manual:true/);
+  assert.match(fixing, /仅针对建议 #1/);
+  assert.match(fixing, /st:'fixing'[\s\S]*?st:'fixing'/);
+  assert.match(fixing, /events:advisoryFixInProgressLogs\(\)/);
+  assert.match(prototype, /用户手动请求修复非阻塞建议 #1/);
+  assert.match(prototype, /只把选中的建议交给模型/);
+  const resolved = prototype.slice(prototype.indexOf('DATA.advisory_resolved = {'), prototype.indexOf('DATA.advisory_still = {'));
+  assert.match(resolved, /ledgerSub:'3 轮审查 · 2 轮修复'/);
+  assert.match(resolved, /type:'fix', round:2, manual:true/);
+  assert.match(resolved, /type:'review', round:3/);
+  assert.match(resolved, /id:'#1'[\s\S]*?st:'resolved'[\s\S]*?第 3 轮复审未再报告/);
+  assert.match(resolved, /events:advisoryFixDoneLogs\(\)/);
+  assert.match(resolved, /events:r3ReviewLogsResolved\(\)/);
+  assert.match(prototype, /第 3 轮复审完成：未发现阻塞问题/);
+  assert.match(prototype, /共 3 轮审查、2 轮修复（1 轮自动 \+ 1 轮手动）/);
+  const stillStart = prototype.indexOf('DATA.advisory_still = {');
+  const still = prototype.slice(stillStart, prototype.indexOf('\nDATA.', stillStart + 10));
+  assert.match(still, /allowAdvisoryFix:true/);
+  assert.match(still, /advisoryFixAttempted:true/);
+  assert.equal((still.match(/id:'#1', title:T\.C, sev:'中', sevCls:'mid', st:'advisory'/g) || []).length, 3, 'round 1, 2 and 3 all report unresolved advisory #1');
+  assert.match(still, /所有报告过 #1 且当前仍未解决的轮次卡片上（第 1、2、3 轮都显示）/);
+  assert.match(still, /type:'fix', round:2, manual:true/);
+  assert.match(still, /type:'review', round:3/);
+  assert.match(still, /st:'advisory'[\s\S]*?已尝试手动修复，可再次发起/);
+  assert.match(still, /events:r3ReviewLogsStillAdvisory\(\)/);
+  assert.match(prototype, /建议 #1 仍存在，保持非阻塞建议/);
+  assert.match(prototype, /不会自动继续修复；复审仍报告，因此不标为已解决/);
+  assert.match(still, /ledgerSub:'3 轮审查 · 2 轮修复'/);
+});
+
 test('dock is a normal card that fills the native rail width', () => {
   assert.match(dockSource, /position: 'relative', width: '100%', minWidth: 0/);
   assert.match(dockSource, /background: 'var\(--dsw-alias-bg-layer-1, Canvas\)', color: 'var\(--dsw-alias-label-primary, CanvasText\)'/);

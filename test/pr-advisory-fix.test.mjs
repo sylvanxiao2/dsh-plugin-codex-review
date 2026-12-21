@@ -1,0 +1,328 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { ReviewService } from '../review-service.js';
+
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-review-advisory-'));
+const selection = { provider: 'fake-provider', model: 'fake-model', reasoningEffort: 'medium' };
+let passed = 0;
+
+function pass(name, details = '') {
+  passed += 1;
+  console.log(`PASS advisory fix ${name}${details ? `: ${details}` : ''}`);
+}
+
+function git(cwd, args) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+function delay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    }, { once: true });
+  });
+}
+
+function makeRepo(name) {
+  const seed = path.join(root, `${name}-seed`);
+  const bare = path.join(root, `${name}.git`);
+  execFileSync('git', ['init', '-b', 'main', seed], { stdio: 'ignore' });
+  git(seed, ['config', 'user.name', 'Test Author']);
+  git(seed, ['config', 'user.email', 'author@example.test']);
+  git(seed, ['config', 'commit.gpgsign', 'false']);
+  execFileSync('git', ['init', '--bare', bare], { stdio: 'ignore' });
+  git(seed, ['remote', 'add', 'origin', bare]);
+  writeFileSync(path.join(seed, 'README.md'), '# demo\n', 'utf8');
+  git(seed, ['add', '-A']);
+  git(seed, ['commit', '-m', 'chore: initial commit']);
+  const baseSha = git(seed, ['rev-parse', 'HEAD']);
+  git(seed, ['checkout', '-b', 'fix/math']);
+  mkdirSync(path.join(seed, 'src'), { recursive: true });
+  writeFileSync(path.join(seed, 'src', 'math.js'), 'export function add(a, b) {\n  return a - b;\n}\n', 'utf8');
+  git(seed, ['add', '-A']);
+  git(seed, ['commit', '-m', 'fix: change add helper']);
+  const headSha = git(seed, ['rev-parse', 'HEAD']);
+  git(seed, ['push', 'origin', 'main', 'fix/math']);
+  git(bare, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+  return { seed, bare, baseSha, headSha };
+}
+
+const PR_DIFF = [
+  'diff --git a/src/math.js b/src/math.js',
+  'new file mode 100644',
+  '--- /dev/null',
+  '+++ b/src/math.js',
+  '@@ -0,0 +1,3 @@',
+  '+export function add(a, b) {',
+  '+  return a - b;',
+  '+}',
+  '',
+].join('\n');
+
+function makeForge(repo) {
+  const state = { headSha: repo.headSha, submissions: [] };
+  return {
+    state,
+    changeRequestFromUrl(raw) {
+      const match = String(raw || '').match(/^https:\/\/github\.com\/acme\/demo\/pull\/(\d+)(?:[/?#].*)?$/);
+      if (!match) return undefined;
+      return {
+        repository: { forge: 'github', host: 'github.com', owner: 'acme', name: 'demo' },
+        number: Number(match[1]),
+      };
+    },
+    changeRequestUrl(ref) {
+      return `https://github.com/${ref.repository.owner}/${ref.repository.name}/pull/${ref.number}`;
+    },
+    async fetchChecks(ref) {
+      return {
+        headSha: state.headSha,
+        title: `fix: add helper (PR #${ref.number})`,
+        url: `https://github.com/acme/demo/pull/${ref.number}`,
+        author: 'octocat',
+        state: 'open',
+        draft: false,
+        headBranch: 'fix/math',
+        baseBranch: 'main',
+        baseSha: repo.baseSha,
+        additions: 3,
+        deletions: 0,
+      };
+    },
+    async diff() { return PR_DIFF; },
+    async readDescription() { return { body: 'This PR adds an add helper.' }; },
+    async submitReview(ref, request) {
+      state.submissions.push({ ref, request });
+      return { ok: true, url: `https://github.com/acme/demo/pull/${ref.number}#pullrequestreview-2001` };
+    },
+  };
+}
+
+function makeLlm({ reviews, fixes = [] }) {
+  const calls = [];
+  const reviewQueue = [...reviews];
+  const fixQueue = [...fixes];
+  return {
+    calls,
+    reviewCalls: () => calls.filter((item) => item.kind === 'review').length,
+    fixCalls: () => calls.filter((item) => item.kind === 'fix').length,
+    stream(request) {
+      return (async function* () {
+        await delay(10, request.signal);
+        const system = String(request.system || '');
+        let payload;
+        if (system.includes('fixing blocking code review findings')) {
+          if (fixQueue.length === 0) throw new Error('fake LLM: unexpected fix call');
+          payload = fixQueue.shift();
+          calls.push({ kind: 'fix', request });
+        } else {
+          if (reviewQueue.length === 0) throw new Error('fake LLM: unexpected review call');
+          payload = reviewQueue.shift();
+          calls.push({ kind: 'review', request });
+        }
+        const text = JSON.stringify(payload);
+        yield { type: 'text-delta', index: 0, text };
+        yield { type: 'block-end', index: 0, block: { type: 'text', text } };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      })();
+    },
+  };
+}
+
+function makeService(name, { forge, llm, config = {} }) {
+  const service = new ReviewService({
+    config: { engine: 'auto', autoFix: true, prAutoFix: true, ...config },
+    forge,
+    llm,
+    stateRoot: path.join(root, `state-${name}`),
+    logger: { warn() {}, error() {} },
+  });
+  service.resolveCodexExecutable = async () => { throw new Error('Codex CLI not installed (simulated)'); };
+  return service;
+}
+
+async function waitTerminal(service, url, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  let snapshot;
+  while (Date.now() < deadline) {
+    snapshot = await service.statusPr(url, { waitSeconds: 1 });
+    if (snapshot && snapshot.status !== 'running' && !snapshot.commenting
+      && !['none', 'pending'].includes(snapshot.commentStatus)) return snapshot;
+    await delay(20);
+  }
+  throw new Error(`Timed out waiting for terminal PR review: ${JSON.stringify(snapshot && { status: snapshot.status, phase: snapshot.phase, message: snapshot.message, error: snapshot.error, commentStatus: snapshot.commentStatus })}`);
+}
+
+const advisory = {
+  severity: 'medium',
+  title: 'subtract 参数命名不清',
+  file: 'src/math.js',
+  line: 1,
+  description: '参数 a、b 命名过于笼统，难以看出含义。',
+  suggestion: '把参数改名为 left 与 right。',
+};
+const advisoryReview = { verdict: 'clean', summary: '未发现阻塞问题，但有 1 条非阻塞建议。', findings: [advisory] };
+const stillReview = { verdict: 'clean', summary: '复审通过，仍有 1 条非阻塞建议。', findings: [advisory] };
+const cleanReview = { verdict: 'clean', summary: '复审通过，建议已解决。', findings: [] };
+const advisoryFix = {
+  summary: '把参数改名为 left 与 right',
+  edits: [{ file: 'src/math.js', oldText: 'export function add(a, b) {', newText: 'export function add(left, right) {' }],
+};
+
+try {
+  // 1. 只读审查通过（仅有非阻塞建议）→ 手动修复 → 推送 → 复审未再报告 → 已解决。
+  {
+    const repo = makeRepo('resolved');
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
+    const service = makeService('resolved', { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/301';
+    try {
+      const initial = await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      assert.equal(initial.status, 'running');
+      assert.equal(before.status, 'clean');
+      assert.equal(before.issues.length, 1);
+      assert.equal(before.issues[0].status, 'advisory');
+      assert.equal(before.fixRounds.length, 0, 'advisory must not trigger automatic fixes');
+      assert.equal(before.reviewRounds[0].findings[0].canFix, true);
+
+      const started = await service.fixAdvisoryPr(url, 1);
+      assert.equal(started.status, 'running');
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ error: final.error, message: final.message }));
+      assert.equal(final.jobId, before.jobId, 'manual fix must stay in the same job');
+      assert.equal(final.issues[0].status, 'resolved');
+      assert.equal(final.issues[0].manualFixAttempts, 1);
+      assert.equal(final.issues[0].lastFixMode, 'manual_advisory');
+      assert.equal(final.fixRounds.length, 1);
+      assert.equal(final.fixRounds[0].mode, 'manual_advisory');
+      assert.equal(final.fixRounds[0].pushed, true);
+      assert.deepEqual(final.fixRounds[0].issueNos, [1]);
+      assert.equal(final.reviewRounds.length, 2);
+      assert.equal(final.reviewRounds[0].findings[0].status, 'resolved', 'historical row is refreshed by the ledger');
+      assert.equal(llm.fixCalls(), 1);
+      assert.equal(llm.reviewCalls(), 2);
+      assert.equal(git(repo.bare, ['rev-parse', 'refs/heads/fix/math']), final.fixRounds[0].commitSha);
+      assert.match(git(repo.bare, ['show', 'fix/math:src/math.js']), /function add\(left, right\)/);
+      assert.equal(final.commentStatus, 'published');
+      const comment = forge.state.submissions.at(-1).request.body;
+      assert.match(comment, /手动修复/);
+      assert.match(comment, /仅建议 #1/);
+      assert.match(comment, /已解决/);
+      assert.ok(final.logEvents.some((event) => /手动修复建议 #1/.test(event.text || '')));
+      pass('targeted advisory fix resolves the issue after re-review and updates the PR comment', JSON.stringify({ fixRound: final.fixRounds[0].round, commit: final.fixRounds[0].commitSha.slice(0, 7) }));
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  // 2. 手动修复已推送，但复审仍报告该建议 → 保持非阻塞建议，可再次修复，不影响合并。
+  {
+    const repo = makeRepo('still');
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview, stillReview], fixes: [advisoryFix] });
+    const service = makeService('still', { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/302';
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      assert.equal(before.status, 'clean');
+      await service.fixAdvisoryPr(url, 1);
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ error: final.error, message: final.message }));
+      assert.equal(final.issues[0].status, 'advisory');
+      assert.equal(final.issues[0].manualFixAttempts, 1);
+      assert.equal(final.issues[0].lastFixRound, 2);
+      assert.match(final.issues[0].note || '', /已尝试手动修复/);
+      assert.equal(final.fixRounds[0].pushed, true);
+      assert.equal(final.reviewRounds.length, 2);
+      assert.equal(final.reviewRounds[0].findings[0].status, 'advisory');
+      assert.equal(final.reviewRounds[0].findings[0].canFix, true, 'all rounds reporting the still-open advisory expose manual fix');
+      assert.equal(final.reviewRounds[1].findings[0].canFix, true);
+      assert.equal(final.reviewRounds[1].findings[0].fixLabel, '再次修复');
+      assert.equal(final.blockingFindings.length, 0);
+      assert.equal(final.commentStatus, 'published');
+      const comment = forge.state.submissions.at(-1).request.body;
+      assert.match(comment, /手动修复/);
+      assert.match(comment, /仍报告建议 #1/);
+      pass('re-review still reporting the advisory keeps it non-blocking and offers another attempt', JSON.stringify({ status: final.issues[0].status, attempts: final.issues[0].manualFixAttempts }));
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  // 3. 手动修复的本地测试失败 → 不提交、不推送，建议回到 advisory，可再次发起。
+  {
+    const repo = makeRepo('testfail');
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview], fixes: [advisoryFix] });
+    const service = makeService('testfail', { forge, llm, config: { prTestCommand: 'node -e process.exit(1)' } });
+    const url = 'https://github.com/acme/demo/pull/303';
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      assert.equal(before.status, 'clean');
+      await service.fixAdvisoryPr(url, 1);
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ error: final.error, message: final.message, testCommand: final.testCommand, fixRounds: final.fixRounds, testResult: final.testResult }));
+      assert.equal(final.issues[0].status, 'advisory');
+      assert.equal(final.issues[0].manualFixAttempts, 1);
+      assert.equal(final.fixRounds[0].status, 'fix_failed');
+      assert.equal(final.fixRounds[0].commitSha, null);
+      assert.equal(final.fixRounds[0].pushed, false);
+      assert.equal(final.fixRounds[0].testOk, false);
+      assert.equal(git(repo.bare, ['rev-parse', 'refs/heads/fix/math']), repo.headSha, 'remote branch must not change when local tests fail');
+      assert.equal(final.reviewRounds.length, 1, 'no re-review after a failed local test');
+      assert.equal(final.reviewRounds[0].findings[0].canFix, true, 'failed attempt can be retried');
+      assert.equal(final.commentStatus, 'published');
+      assert.match(final.logEvents.map((event) => event.text || '').join('\n'), /未通过本地测试|测试失败/);
+      pass('failed local test stops before commit/push and leaves the advisory retryable');
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  // 4. 前置校验：审查有阻塞问题、建议不存在或 issueNo 非法时拒绝，不启动模型。
+  {
+    const repo = makeRepo('guards');
+    const forge = makeForge(repo);
+    const blocking = { ...advisory, severity: 'high', title: 'add 返回差值', description: '返回 -1 而不是 5。' };
+    const blockingReview = { verdict: 'issues', summary: '存在阻塞问题。', findings: [blocking] };
+    const llm = makeLlm({ reviews: [blockingReview], fixes: [] });
+    const service = makeService('guards', { forge, llm, config: { prAutoFix: false } });
+    const url = 'https://github.com/acme/demo/pull/304';
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      assert.equal(before.status, 'issues_found');
+      await assert.rejects(() => service.fixAdvisoryPr(url, 1), /只有当前审查已通过/);
+      await assert.rejects(() => service.fixAdvisoryPr(url, 0), /issueNo 必须是正整数/);
+      await assert.rejects(() => service.fixAdvisoryPr(url, '1'), /issueNo 必须是正整数/);
+      assert.equal(llm.fixCalls(), 0);
+      assert.equal(before.fixRounds.length, 0);
+      pass('manual advisory fix is rejected while blocking issues remain');
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  console.log(`All advisory fix tests passed (${passed} scenarios).`);
+} finally {
+  await fs.rm(root, { recursive: true, force: true });
+}

@@ -2765,6 +2765,7 @@ window.__ModuleLoader__.load({
         const [logMode, setLogMode] = useState('key');
         const [timelineOrder, setTimelineOrder] = useState('desc');
         const [showJump, setShowJump] = useState(false);
+        const [pendingFix, setPendingFix] = useState(null);
         const aliveRef = useRef(true);
         const pollingRef = useRef(false);
         const autoProbeRef = useRef(null);
@@ -2833,6 +2834,7 @@ window.__ModuleLoader__.load({
           setExpandedEvents({});
           setLogMode('key');
           setShowJump(false);
+          setPendingFix(null);
           followRef.current = true;
           let autoMode = true;
           try { autoMode = window.localStorage.getItem('codex-review:prAuto') !== '0'; } catch { /* default on */ }
@@ -2977,6 +2979,22 @@ window.__ModuleLoader__.load({
           setError('');
           try {
             const result = await prApi(action, prUrl);
+            if (!aliveRef.current) return;
+            applySnapshot(result);
+          } catch (err) {
+            if (aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setActionBusy('');
+          }
+        };
+
+        const controlFixAdvisory = async (issueNo) => {
+          if (!prUrl || busy || actionBusy) return;
+          setPendingFix(null);
+          setActionBusy(`fix-advisory:${issueNo}`);
+          setError('');
+          try {
+            const result = await prApi('fix-advisory', prUrl, undefined, { issueNo });
             if (!aliveRef.current) return;
             applySnapshot(result);
           } catch (err) {
@@ -3204,6 +3222,10 @@ window.__ModuleLoader__.load({
           const note = item.note ? String(item.note) : defaultNote;
           const noteColor = meta.tone === 'green' ? DOCK_C.greenText : meta.tone === 'red' ? DOCK_C.redText : DOCK_C.muted;
           const resolved = statusKey === 'resolved';
+          const canManualFix = item.canFix === true && statusKey === 'advisory';
+          const manualFixDisabled = busy || Boolean(actionBusy) || running
+            || (snapshot && (snapshot.commenting === true || snapshot.commentStatus === 'pending'));
+          const manualFixLabel = item.fixLabel ? String(item.fixLabel) : '修复此建议';
           return h('div', {
             key: item.id || `issue-${no}-${index}`,
             'data-codex-review-issue': String(no),
@@ -3233,6 +3255,23 @@ window.__ModuleLoader__.load({
             item.description ? h('details', { style: { marginTop: 4, fontSize: 11, color: DOCK_C.muted } },
               h('summary', { style: { cursor: 'pointer' }, 'aria-label': `问题 #${no} 详情` }, '问题详情'),
               h('div', { style: { marginTop: 3, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, String(item.description))
+            ) : null,
+            canManualFix ? h('div', { style: { marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 } },
+              h('button', {
+                type: 'button',
+                'data-codex-review-fix-advisory': String(no),
+                disabled: manualFixDisabled,
+                title: manualFixDisabled ? '当前审查仍在进行，完成后才能发起手动修复' : '仅修复这一条非阻塞建议',
+                onClick: () => setPendingFix({ no, title: item.title ? String(item.title) : '未命名建议' }),
+                style: {
+                  display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 9px', borderRadius: 6,
+                  border: `1px solid ${manualFixDisabled ? DOCK_C.line : dockTint(DOCK_C.blue, 45, DOCK_C.line)}`,
+                  background: manualFixDisabled ? DOCK_C.button : dockTint(DOCK_C.blue, 10, DOCK_C.panel),
+                  color: manualFixDisabled ? DOCK_C.dim : DOCK_C.blueText,
+                  fontSize: 10.5, fontWeight: 650, lineHeight: 1.5, fontFamily: 'inherit',
+                  cursor: manualFixDisabled ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap',
+                },
+              }, actionBusy === `fix-advisory:${no}` ? '正在开始…' : `✎ ${manualFixLabel}`)
             ) : null
           );
         };
@@ -3310,11 +3349,12 @@ window.__ModuleLoader__.load({
           if (outcome === 'running' && status === 'paused') outcome = 'paused';
           else if (outcome === 'running' && status === 'interrupted') outcome = 'interrupted';
           else if (outcome === 'running' && status === 'cancelled') outcome = 'cancelled';
+          const manualFix = fix.mode === 'manual_advisory';
           let tone = 'blue';
           let label = '修复中';
           if (fix.pushed === true || outcome === 'pushed') { tone = 'green'; label = '已推送'; }
           else if (outcome === 'push_failed') { tone = 'red'; label = '推送失败'; }
-          else if (outcome === 'failed') { tone = 'red'; label = '失败'; }
+          else if (outcome === 'failed' || outcome === 'fix_failed') { tone = 'red'; label = '失败'; }
           else if (outcome === 'paused') { tone = 'amber'; label = '已暂停'; }
           else if (outcome === 'interrupted') { tone = 'amber'; label = '已中断'; }
           else if (outcome === 'cancelled') { tone = 'gray'; label = '已取消'; }
@@ -3329,9 +3369,16 @@ window.__ModuleLoader__.load({
               : []);
           const nosText = fixIssueNos.length > 0 ? fixIssueNos.map((no) => `#${no}`).join('、') : '';
           let fact = '本轮修复尚未完成';
-          if (fix.pushed === true || outcome === 'pushed') fact = nosText ? `已修复阻塞问题 ${nosText}，并推送到 PR 分支` : '已修复阻塞问题并推送到 PR 分支';
+          if (manualFix) {
+            if (fix.pushed === true || outcome === 'pushed') fact = `已修复建议 ${nosText} 并推送到 PR 分支，等待复审确认`;
+            else if (outcome === 'push_failed') fact = `建议 ${nosText} 的修复已提交到本地，但未能推送`;
+            else if (outcome === 'failed' || outcome === 'fix_failed') fact = `本轮手动修复未产生可提交的改动，建议 ${nosText} 仍待修复`;
+            else if (outcome === 'paused' || outcome === 'interrupted') fact = `建议 ${nosText} 的手动修复已暂停，尚未推送`;
+            else if (outcome === 'cancelled') fact = `建议 ${nosText} 的手动修复已取消，尚未推送`;
+            else if (outcome === 'running') fact = `正在定向修复建议 ${nosText}`;
+          } else if (fix.pushed === true || outcome === 'pushed') fact = nosText ? `已修复阻塞问题 ${nosText}，并推送到 PR 分支` : '已修复阻塞问题并推送到 PR 分支';
           else if (outcome === 'push_failed') fact = nosText ? `阻塞问题 ${nosText} 的修复已提交到本地，但未能推送` : '修复已提交到本地，但未能推送';
-          else if (outcome === 'failed') fact = '本轮修复未产生可提交的改动';
+          else if (outcome === 'failed' || outcome === 'fix_failed') fact = '本轮修复未产生可提交的改动';
           else if (outcome === 'paused' || outcome === 'interrupted') fact = nosText ? `阻塞问题 ${nosText} 的修复已暂停，尚未推送` : '修复已暂停，尚未推送';
           else if (outcome === 'cancelled') fact = '本轮修复已取消，尚未推送';
           else if (outcome === 'running') fact = nosText ? `正在修复阻塞问题 ${nosText}` : '正在修复阻塞问题';
@@ -3373,7 +3420,7 @@ window.__ModuleLoader__.load({
             );
           }
           let failureBox = null;
-          if (outcome === 'push_failed' || outcome === 'failed') {
+          if (outcome === 'push_failed' || outcome === 'failed' || outcome === 'fix_failed') {
             const rawReason = outcome === 'push_failed'
               ? (fix.pushError || fix.error || (snapshot && snapshot.error) || '远端拒绝了推送')
               : (fix.error || '未产生可提交的改动');
@@ -3381,10 +3428,10 @@ window.__ModuleLoader__.load({
             const reasonShort = reason.length > 200 ? `${reason.slice(0, 200)}…` : reason;
             const now = outcome === 'push_failed'
               ? `提交 ${dockShortSha(fix.commitSha) || '（未知）'} 已保存在本地工作副本，尚未推送，也还没有经过复审；流程已停止。`
-              : '阻塞问题仍未解决；流程已停止。';
+              : (manualFix ? '建议仍未解决；流程已停止。' : '阻塞问题仍未解决；流程已停止。');
             const next = outcome === 'push_failed'
               ? '请检查分支保护、推送权限或远端状态后，点击「继续审查」重试推送或重新审查；本地提交会保留。'
-              : '请查看问题详情，必要时手动修复后重新审查。';
+              : (manualFix ? '请查看问题详情，必要时人工修改后重新审查；也可以再次尝试修复这条建议。' : '请查看问题详情，必要时手动修复后重新审查。');
             failureBox = h('div', {
               'data-codex-review-fix-failure': outcome,
               style: {
@@ -3411,7 +3458,8 @@ window.__ModuleLoader__.load({
                   background: DOCK_BADGE.amber.bg, color: DOCK_BADGE.amber.fg, whiteSpace: 'nowrap',
                 },
               }, `第 ${entry.round} 轮`),
-              h('span', { style: { fontSize: 12, fontWeight: 650, color: DOCK_C.text, whiteSpace: 'nowrap' } }, '自动修复'),
+              h('span', { style: { fontSize: 12, fontWeight: 650, color: DOCK_C.text, whiteSpace: 'nowrap' } }, manualFix ? '手动修复' : '自动修复'),
+              manualFix ? h('span', { style: { fontSize: 10.5, color: DOCK_C.muted, whiteSpace: 'nowrap' } }, `仅针对建议 ${nosText}`) : null,
               h('span', { style: { marginLeft: 'auto', display: 'inline-flex', minWidth: 0 } }, dockStatusPill(tone, label))
             ),
             h('div', { style: { marginTop: 7, fontSize: 11.5, lineHeight: 1.6, color: DOCK_C.text, wordBreak: 'break-word' } }, fact),
@@ -4139,10 +4187,57 @@ window.__ModuleLoader__.load({
         if (settingsOpen) pane = settingsPane;
         else if (activeTab === 'logs') pane = logsPane;
 
+        const fixDialog = pendingFix ? h('div', {
+          'data-codex-review-fix-modal': 'true',
+          style: {
+            position: 'absolute', inset: 0, zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            padding: 14, boxSizing: 'border-box', background: 'rgba(15, 23, 42, 0.42)',
+          },
+          onClick: (event) => { if (event.target === event.currentTarget) setPendingFix(null); },
+        },
+          h('div', {
+            role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'codex-review-fix-dialog-title',
+            'data-codex-review-fix-dialog': 'true',
+            onKeyDown: (event) => { if (event.key === 'Escape') setPendingFix(null); },
+            style: {
+              width: '100%', maxWidth: 330, maxHeight: '100%', overflow: 'auto', boxSizing: 'border-box',
+              padding: '14px 14px 12px', borderRadius: 12, background: DOCK_C.panel,
+              border: `1px solid ${DOCK_C.line}`, boxShadow: '0 12px 32px rgba(15, 23, 42, 0.26)',
+            },
+          },
+            h('div', { id: 'codex-review-fix-dialog-title', style: { fontSize: 13, fontWeight: 700, color: DOCK_C.text } }, `修复建议 #${pendingFix.no}`),
+            h('div', { style: { marginTop: 8, fontSize: 11.5, lineHeight: 1.6, color: DOCK_C.text, wordBreak: 'break-word' } }, `仅修复这一条非阻塞建议：${pendingFix.title}`),
+            h('div', { style: { marginTop: 8, fontSize: 11, lineHeight: 1.65, color: DOCK_C.muted } }, '模型修改代码 → 运行已配置的测试命令 → 提交并推送到 PR 源分支 → 自动复审'),
+            h('div', { style: { marginTop: 6, fontSize: 10.5, lineHeight: 1.6, color: DOCK_C.muted } }, '不会自动合并 PR，也不会改动其他未选中的建议。'),
+            h('div', { style: { marginTop: 12, display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+              h('button', {
+                type: 'button', 'data-codex-review-action': 'fix-advisory-cancel',
+                onClick: () => setPendingFix(null),
+                style: {
+                  padding: '5px 12px', borderRadius: 6, border: `1px solid ${DOCK_C.line}`, background: DOCK_C.button,
+                  color: DOCK_C.text, fontSize: 11.5, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
+                },
+              }, '取消'),
+              h('button', {
+                type: 'button', 'data-codex-review-action': 'fix-advisory-confirm',
+                disabled: Boolean(actionBusy),
+                onClick: () => controlFixAdvisory(pendingFix.no),
+                style: {
+                  padding: '5px 12px', borderRadius: 6, border: `1px solid ${DOCK_C.accent}`, background: DOCK_C.accent,
+                  color: '#ffffff', fontSize: 11.5, fontWeight: 650, fontFamily: 'inherit',
+                  cursor: actionBusy ? 'not-allowed' : 'pointer', opacity: actionBusy ? 0.6 : 1,
+                },
+              }, actionBusy === `fix-advisory:${pendingFix.no}`
+                ? '正在开始…'
+                : (pendingFix.label === '再次修复' ? '再次修复' : '开始修复'))
+            )
+          )
+        ) : null;
+
         return h('div', {
           'data-codex-review-panel': 'true',
           style: {
-            display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, minWidth: 0,
+            position: 'relative', display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, minWidth: 0,
             background: DOCK_C.bg, color: DOCK_C.text, fontFamily: 'inherit', fontSize: 12, lineHeight: 1.5, overflow: 'hidden',
           },
         },
@@ -4172,6 +4267,7 @@ window.__ModuleLoader__.load({
             }, '⚙ 模型设置'),
           ),
           pane,
+          fixDialog,
         );
       }
       return {

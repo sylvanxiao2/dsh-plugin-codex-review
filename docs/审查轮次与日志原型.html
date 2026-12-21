@@ -79,8 +79,20 @@ button{font-family:inherit}
 .btn.primary{background:var(--primary-bg);border-color:var(--primary-bg);color:var(--primary-fg)}
 .btn.danger{color:var(--red-fg);border-color:var(--red-bd)}
 .btn.wide{flex-basis:100%}
+.btn:disabled{opacity:.55;cursor:not-allowed}
 .toast{position:absolute;left:50%;bottom:62px;transform:translateX(-50%) translateY(6px);background:var(--primary-bg);color:var(--primary-fg);font-size:11px;padding:6px 12px;border-radius:8px;opacity:0;pointer-events:none;transition:all .2s;white-space:nowrap;z-index:5}
 .toast.show{opacity:.94;transform:translateX(-50%) translateY(0)}
+.modal-mask{position:absolute;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:14px;background:rgba(15,23,42,.42)}
+.modal-mask.hidden{display:none}
+.modal{width:100%;background:var(--dock-bg);border:1px solid var(--dock-border);border-radius:12px;box-shadow:var(--shadow);padding:14px 14px 12px}
+.modal-kicker{font-size:10.5px;font-weight:700;letter-spacing:.4px;color:var(--accent);margin-bottom:6px}
+.modal-title{font-size:14px;font-weight:700;line-height:1.4;margin:0 0 6px}
+.modal-issue{display:flex;gap:5px;font-size:12px;line-height:1.55;color:var(--text);padding:8px 9px;border:1px solid var(--line-soft);border-radius:8px;background:var(--surface);margin-bottom:9px}
+.modal-body{font-size:11.5px;line-height:1.6;color:var(--text-2);margin:0 0 6px}
+.modal-flow{font-size:11px;line-height:1.65;color:var(--text);background:var(--blue-bg);border:1px solid var(--blue-bd);border-radius:8px;padding:7px 9px;margin-bottom:7px}
+.modal-note{font-size:10.5px;line-height:1.6;color:var(--text-3)}
+.modal-actions{display:flex;gap:8px;margin-top:12px}
+.modal-actions .btn{height:32px}
 
 /* ============ review pane ============ */
 .pr-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
@@ -88,6 +100,7 @@ button{font-family:inherit}
 .pr-name{font-size:13px;font-weight:700;color:var(--text);margin-left:4px}
 .badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
 .badge .bdot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.badge .spin{width:8px;height:8px}
 .badge.green{background:var(--green-bg);color:var(--green-fg);border-color:var(--green-bd)}
 .badge.red{background:var(--red-bg);color:var(--red-fg);border-color:var(--red-bd)}
 .badge.blue{background:var(--blue-bg);color:var(--blue-fg);border-color:var(--blue-bd)}
@@ -130,12 +143,15 @@ button{font-family:inherit}
 .ledger-note.red .nd{background:#e5484d}
 .ledger-note.red{color:var(--red-fg)}
 .ledger-note.blue{color:var(--blue-fg)}
+.ledger-note.warn .nd{background:#d98a0b}
+.ledger-note.warn{color:var(--amber-fg)}
 
 .card{background:var(--dock-bg);border:1px solid var(--line);border-left:3px solid var(--line);border-radius:10px;padding:9px 10px 9px 9px;margin-bottom:8px}
 .card.review{border-left-color:#c3ccd9}
 .card.fix{border-left-color:var(--accent)}
 .card.fix.green{border-left-color:#1fa463}
 .card.fix.red{border-left-color:#e5484d}
+.card.fix.blue{border-left-color:#3b82f6}
 .card-head{display:flex;align-items:center;gap:6px;min-height:22px}
 button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;text-align:left;cursor:pointer;color:inherit}
 .rbadge{font-size:10.5px;font-weight:700;line-height:1;color:var(--text);background:var(--surface-2);border-radius:5px;padding:4px 6px;white-space:nowrap;flex:none}
@@ -171,6 +187,10 @@ button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;t
 .status.open{background:var(--amber-bg);color:var(--amber-fg)}
 .status .spin{width:8px;height:8px}
 .inote{font-size:10.5px;color:var(--text-3);line-height:1.5;margin-top:4px}
+.issue-actions{display:flex;justify-content:flex-end;margin-top:6px}
+.issue-fix-btn{appearance:none;display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:var(--dock-bg);color:var(--text-2);font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.issue-fix-btn:hover{border-color:var(--accent);color:var(--accent)}
+.issue-fix-btn:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .card-foot{margin-top:2px;padding-top:8px;border-top:1px dashed var(--line);font-size:11px;line-height:1.55;font-weight:500}
 .card-foot.ok{color:var(--green-fg)}
 .card-foot.bad{color:var(--red-fg)}
@@ -282,6 +302,20 @@ button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;t
       <div class="pane" id="pane"></div>
       <div class="dock-foot" id="dockFoot"></div>
       <div class="toast" id="toast"></div>
+      <div class="modal-mask hidden" id="fixModal" role="dialog" aria-modal="true" aria-labelledby="fixModalTitle">
+        <div class="modal">
+          <div class="modal-kicker">手动发起 · 仅修复选中的建议</div>
+          <div class="modal-title" id="fixModalTitle">修复建议 #1</div>
+          <div class="modal-issue"><span class="inum" id="fixModalNo">#1</span><span id="fixModalIssue"></span></div>
+          <p class="modal-body">将针对这条非阻塞建议发起一次修复：</p>
+          <div class="modal-flow">模型修改代码 → 运行已配置的测试命令 → 提交并推送到 PR 源分支 → 自动复审</div>
+          <div class="modal-note">无论从哪一轮卡片点击，修复的都是上方这个问题的当前状态，基于 PR 最新提交。不会自动合并 PR，也不会改动其他未选中的建议；只有修复推送后的复审未再报告它，才会标为「已解决」。</div>
+          <div class="modal-actions">
+            <button class="btn" type="button" data-modal="cancel">取消</button>
+            <button class="btn primary" type="button" data-modal="confirm" id="fixModalConfirm">开始修复</button>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="side" id="side"></div>
   </div>
@@ -359,12 +393,122 @@ function r2ReviewLogsMaxRounds(){
     { level:'ok', time:'22:03:04', text:'已发布审查说明到 PR 评论区', detail:'结论：仍有未解决的阻塞问题，附完整问题清单与解决情况' }
   ];
 }
+function fix1PushFailedLogs(){
+  return [
+    { level:'ok', time:'22:01:50', text:'已准备隔离的修复工作副本', detail:'基于提交 a1b2c3d · 不影响你当前的工作区',
+      tech:'git worktree add --detach ~/.dsh/codex-review/…/worktrees/pr-57 a1b2c3d\nHEAD is now at a1b2c3d feat: acceptance workflow' },
+    { level:'ok', time:'22:01:58', text:'修复模型已修改 1 个文件', detail:'src/acceptance.ts · 针对阻塞问题 #3',
+      tech:'apply_patch src/acceptance.ts\n src/acceptance.ts | 18 +++++++++++-------\n 1 file changed, 11 insertions(+), 7 deletions(-)' },
+    { level:'ok', time:'22:02:10', text:'本地测试通过', detail:'npm test · 12 项全部通过',
+      tech:'> npm test\n\n> node --test\n# tests 12\n# pass 12\n# fail 0\n# duration_ms 8421' },
+    { level:'ok', time:'22:02:14', text:'已提交修复 8c41e2d', detail:'fix: keep newly submitted work visible in acceptance filter（仅保存在本地）',
+      tech:'git commit -m "fix: keep newly submitted work visible in acceptance filter"\n[detached HEAD 8c41e2d] fix: keep newly submitted work visible in acceptance filter\n 1 file changed, 11 insertions(+), 7 deletions(-)' },
+    { level:'err', time:'22:02:26', text:'推送失败：远端分支已有新提交', detail:'origin/strategy 比本地多 1 个提交 7b3e9d1 · 普通推送被拒绝（fetch first）',
+      next:'修复提交 8c41e2d 已保存在本地工作副本，尚未推送，也还没有经过复审。点击「重新推送」会先整合远端新提交再普通推送，不会丢弃本地提交。',
+      tech:'git push origin HEAD:refs/heads/strategy\nTo https://github.com/sylvanxiao2/strategy.git\n ! [rejected]        HEAD -> strategy (fetch first)\nerror: failed to push some refs to \'https://github.com/sylvanxiao2/strategy.git\'\nhint: Updates were rejected because the remote contains work that you do not have locally.' },
+    { level:'warn', time:'22:02:27', text:'流程已停止，等待人工处理', detail:'阻塞问题 #3 尚未推送，也未进入复审；#2、#1 为非阻塞建议' },
+    { level:'ok', time:'22:02:28', text:'已发布审查说明到 PR 评论区', detail:'写明了已提交的修复与推送失败原因，方便在 PR 中跟进' }
+  ];
+}
+function retryPushInProgressLogs(){
+  return [
+    { level:'ok', time:'22:03:10', text:'用户请求重新推送第 1 轮修复', detail:'同一任务继续 · 保留本地修复提交 8c41e2d · 不重新调用模型' },
+    { level:'ok', time:'22:03:11', text:'已获取远端最新提交', detail:'origin/strategy 新增 1 个提交：7b3e9d1（chore: update monthly assessment fixtures）',
+      tech:'git fetch origin strategy\nFrom https://github.com/sylvanxiao2/strategy\n   a1b2c3d..7b3e9d1  strategy -> origin/strategy' },
+    { level:'ok', time:'22:03:12', text:'已将本地修复整合到远端最新提交', detail:'变基后生成新提交 9d2f6a1（原 8c41e2d）· 无冲突',
+      tech:'git rebase origin/strategy\nSuccessfully rebased and updated refs/heads/strategy.\nHEAD is now at 9d2f6a1 fix: keep newly submitted work visible in acceptance filter' },
+    { level:'run', time:'22:03:13', text:'正在推送修复到 PR 分支', detail:'普通推送，不使用 force · origin/strategy',
+      tech:'git push origin HEAD:refs/heads/strategy\n   ← 进行中' }
+  ];
+}
+function retryPushLogs(){
+  return [
+    { level:'ok', time:'22:03:10', text:'用户请求重新推送第 1 轮修复', detail:'同一任务继续 · 保留本地修复提交 8c41e2d · 不重新调用模型' },
+    { level:'ok', time:'22:03:11', text:'已获取远端最新提交', detail:'origin/strategy 新增 1 个提交：7b3e9d1（chore: update monthly assessment fixtures）' },
+    { level:'ok', time:'22:03:12', text:'已将本地修复整合到远端最新提交', detail:'变基后生成新提交 9d2f6a1（原 8c41e2d）· 无冲突',
+      tech:'git fetch origin strategy\ngit rebase origin/strategy\nSuccessfully rebased and updated refs/heads/strategy.\nHEAD is now at 9d2f6a1 fix: keep newly submitted work visible in acceptance filter' },
+    { level:'ok', time:'22:03:15', text:'已推送修复到 PR 分支', detail:'origin/strategy · PR #57 已更新到 9d2f6a1（普通推送，未使用 force）',
+      tech:'git push origin HEAD:refs/heads/strategy\nTo https://github.com/sylvanxiao2/strategy.git\n   7b3e9d1..9d2f6a1  HEAD -> strategy' },
+    { level:'ok', time:'22:03:16', text:'自动进入第 2 轮复审', detail:'基于重新推送后的新提交 9d2f6a1 · 验证上轮问题是否解决' }
+  ];
+}
+function retryPushConflictLogs(){
+  return [
+    { level:'ok', time:'22:03:10', text:'用户请求重新推送第 1 轮修复', detail:'同一任务继续 · 保留本地修复提交 8c41e2d · 不重新调用模型' },
+    { level:'ok', time:'22:03:11', text:'已获取远端最新提交', detail:'origin/strategy 新增 1 个提交：7b3e9d1（chore: update monthly assessment fixtures）' },
+    { level:'err', time:'22:03:13', text:'自动整合远端新提交失败：存在冲突', detail:'文件 src/acceptance.ts 冲突 · 已自动中止变基并恢复本地修复提交 8c41e2d',
+      next:'远端分支没有被修改，也没有强制推送；请手动解决冲突后再重新推送，或重新审查',
+      tech:'git rebase origin/strategy\nAuto-merging src/acceptance.ts\nCONFLICT (content): Merge conflict in src/acceptance.ts\nerror: could not apply 8c41e2d... fix: keep newly submitted work visible in acceptance filter\ngit rebase --abort\nHEAD is now at 8c41e2d fix: keep newly submitted work visible in acceptance filter' },
+    { level:'warn', time:'22:03:14', text:'流程已停止，等待人工处理', detail:'阻塞问题 #3 尚未推送，也未进入复审；本地修复提交 8c41e2d 已保留' }
+  ];
+}
+function r2ReviewLogsRetriedInProgress(){
+  return [
+    { level:'run', time:'22:03:20', text:'正在第 2 轮复审', detail:'基于重新推送后的新提交 9d2f6a1 · 验证上轮问题是否解决',
+      tech:'codex exec -s read-only --output-schema review.schema.json\nReading prompt from stdin...\n[stderr] 2026-12-20T22:03:21Z  INFO codex_core::session: model=gpt-5-codex sandbox=read-only   ← 进行中' }
+  ];
+}
+function r2ReviewLogsRetriedPassed(){
+  return [
+    { level:'ok', time:'22:03:20', text:'开始第 2 轮复审', detail:'基于重新推送后的新提交 9d2f6a1 · 验证上轮问题是否解决' },
+    { level:'ok', time:'22:04:02', text:'第 2 轮复审完成：未发现阻塞问题', detail:'已解决 2 项（#3、#2）· 仍存在 1 条建议（#1）',
+      tech:'{\n  "verdict": "clean",\n  "summary": "上轮阻塞问题已解决，仅剩 1 条非阻塞建议",\n  "issues": [\n    { "severity": "medium", "title": "Score export includes assignments excluded from project scoring" }\n  ]\n}' },
+    { level:'ok', time:'22:04:03', text:'审查通过', detail:'共 2 轮审查、1 轮修复 · 所有阻塞问题已解决' },
+    { level:'ok', time:'22:04:05', text:'已发布审查说明到 PR 评论区', detail:'最终结论：审查通过，附完整问题清单与解决情况' }
+  ];
+}
+function advisoryFixInProgressLogs(){
+  return [
+    { level:'ok', time:'22:04:10', text:'用户手动请求修复非阻塞建议 #1', detail:'仅针对选中的建议 · 不影响其他建议 · 不自动合并 PR' },
+    { level:'ok', time:'22:04:11', text:'已准备隔离的修复工作副本', detail:'基于提交 8c41e2d · 不影响你当前的工作区',
+      tech:'git worktree add --detach ~/.dsh/codex-review/…/worktrees/pr-57 8c41e2d\nHEAD is now at 8c41e2d fix: keep newly submitted work visible in acceptance filter' },
+    { level:'run', time:'22:04:18', text:'正在修复非阻塞建议 #1', detail:'只把选中的建议交给模型，要求最小改动；通常需要 1–3 分钟',
+      tech:'codex exec -s workspace-write --output-schema fix.schema.json\nReading prompt from stdin...\n[stderr] 2026-12-20T22:04:19Z  INFO codex_core::session: model=gpt-5-codex sandbox=workspace-write\napply_patch src/export.ts   ← 进行中' }
+  ];
+}
+function advisoryFixDoneLogs(){
+  return [
+    { level:'ok', time:'22:04:10', text:'用户手动请求修复非阻塞建议 #1', detail:'仅针对选中的建议 · 不影响其他建议 · 不自动合并 PR' },
+    { level:'ok', time:'22:04:11', text:'已准备隔离的修复工作副本', detail:'基于提交 8c41e2d · 不影响你当前的工作区',
+      tech:'git worktree add --detach ~/.dsh/codex-review/…/worktrees/pr-57 8c41e2d\nHEAD is now at 8c41e2d fix: keep newly submitted work visible in acceptance filter' },
+    { level:'ok', time:'22:04:24', text:'修复模型已修改 1 个文件', detail:'src/export.ts · 仅针对非阻塞建议 #1',
+      tech:'apply_patch src/export.ts\n src/export.ts | 12 ++++++------\n 1 file changed, 6 insertions(+), 6 deletions(-)' },
+    { level:'ok', time:'22:04:41', text:'本地测试通过', detail:'npm test · 12 项全部通过',
+      tech:'> npm test\n\n> node --test\n# tests 12\n# pass 12\n# fail 0\n# duration_ms 8421' },
+    { level:'ok', time:'22:04:45', text:'已提交修复 3d9a6f2', detail:'fix: apply project scoring scope to score export',
+      tech:'git commit -m "fix: apply project scoring scope to score export"\n[detached HEAD 3d9a6f2] fix: apply project scoring scope to score export\n 1 file changed, 6 insertions(+), 6 deletions(-)' },
+    { level:'ok', time:'22:05:02', text:'已推送修复到 PR 分支', detail:'origin/strategy · PR #57 已更新到 3d9a6f2',
+      tech:'git push origin HEAD:refs/heads/strategy\nTo https://github.com/sylvanxiao2/strategy.git\n   8c41e2d..3d9a6f2  HEAD -> strategy' },
+    { level:'ok', time:'22:05:03', text:'已发布审查说明到 PR 评论区', detail:'写明手动修复建议 #1 与提交 3d9a6f2，等待第 3 轮复审' }
+  ];
+}
+function r3ReviewLogsResolved(){
+  return [
+    { level:'ok', time:'22:05:06', text:'开始第 3 轮复审', detail:'基于修复后的新提交 3d9a6f2 · 验证建议 #1 是否解决' },
+    { level:'ok', time:'22:06:02', text:'第 3 轮复审完成：未发现阻塞问题', detail:'已解决 1 项（#1 建议）· 未报告新问题',
+      tech:'{\n  "verdict": "clean",\n  "summary": "上轮手动修复的非阻塞建议 #1 未再报告",\n  "issues": []\n}' },
+    { level:'ok', time:'22:06:03', text:'审查通过', detail:'共 3 轮审查、2 轮修复（1 轮自动 + 1 轮手动）· 全部问题已解决' },
+    { level:'ok', time:'22:06:04', text:'已发布审查说明到 PR 评论区', detail:'最终结论：审查通过；建议 #1 已解决（第 3 轮复审未再报告）' }
+  ];
+}
+function r3ReviewLogsStillAdvisory(){
+  return [
+    { level:'ok', time:'22:05:06', text:'开始第 3 轮复审', detail:'基于修复后的新提交 3d9a6f2 · 验证建议 #1 是否解决' },
+    { level:'ok', time:'22:06:02', text:'第 3 轮复审完成：未发现阻塞问题', detail:'已解决 0 项 · 建议 #1 仍被报告（已尝试手动修复）· 未发现新阻塞',
+      tech:'{\n  "verdict": "clean",\n  "summary": "建议 #1 在手动修复后仍被报告，保持非阻塞建议",\n  "issues": [\n    { "severity": "medium", "title": "Score export includes assignments excluded from project scoring" }\n  ]\n}' },
+    { level:'warn', time:'22:06:03', text:'建议 #1 仍存在，保持非阻塞建议', detail:'已尝试手动修复；可再次发起修复或人工处理',
+      next:'不会自动继续修复；复审仍报告，因此不标为已解决' },
+    { level:'ok', time:'22:06:04', text:'审查通过', detail:'共 3 轮审查、2 轮修复 · 阻塞问题已解决；1 条建议仍存在，不影响合并' },
+    { level:'ok', time:'22:06:05', text:'已发布审查说明到 PR 评论区', detail:'结论：审查通过；建议 #1 经手动修复仍被报告，可再次发起修复或人工处理' }
+  ];
+}
 
 const DATA = {
   passed: {
     label:'修复后复审通过',
     name:'修复后复审通过',
     desc:'第 1 轮发现 3 个问题，自动修复 #3 并推送后，第 2 轮复审通过。',
+    allowAdvisoryFix:true,
     badge:{ tone:'green', text:'审查通过' },
     steps:['done','done','done','done'],
     ledgerSub:'2 轮审查 · 1 轮修复',
@@ -381,7 +525,7 @@ const DATA = {
         meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
       { type:'review', round:2, verdict:{tone:'green',text:'复审通过'}, meta:'提交 8c41e2d · 22:03:02', sub:'0 项阻塞 · 1 条建议',
         items:[
-          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮仍报告 · 不阻塞合并' }
+          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮仍报告 · 不阻塞合并 · 可手动发起修复' }
         ],
         foot:{ tone:'ok', text:'✓ 上轮 2 项已解决：#3（阻塞）、#2 未再报告；#1 仍为非阻塞建议。' } }
     ],
@@ -395,7 +539,8 @@ const DATA = {
       '「审查记录」按当前状态汇总：2 轮审查 · 1 轮修复，已解决 2、建议 1；一句话结论说明阻塞问题已清零。',
       '第 1 轮的 3 条问题全部保留。#3、#2 标为「已解决」，并写明依据「第 2 轮复审未再报告」——不是凭终态猜测。',
       '第 2 轮卡片给出本轮结论「复审通过」，同时列出本轮仍报告的 #1，标为「建议 · 非阻塞」，不再和已解决问题混在一起。',
-      '切到「审查日志」：每一步一行中文结论，时间、补充信息分层；原始命令、JSON、报错收进「技术详情」，默认折叠。'
+      '切到「审查日志」：每一步一行中文结论，时间、补充信息分层；原始命令、JSON、报错收进「技术详情」，默认折叠。',
+      '只要 #1 当前仍是未解决的「建议 · 非阻塞」且任务处于可接受手动修复的状态，所有报告过它的轮次卡片（第 1 轮和第 2 轮）行尾都提供「修复此建议」次级按钮；点击的是同一问题编号 #1，先弹出确认框，写明只修选中的这一条、基于最新提交、会测试/提交/推送/复审且不自动合并；确认后进入「手动修复建议中」场景。'
     ]
   },
   fixing: {
@@ -442,13 +587,13 @@ const DATA = {
   },
   push_failed: {
     label:'推送失败（截图场景）',
-    name:'推送失败（对应截图场景）',
-    desc:'修复已在本地提交并通过测试，但推送失败，流程停止，尚未进入复审。',
+    name:'推送失败，可重新推送',
+    desc:'修复已在本地提交并通过测试，但远端分支已有新提交，普通推送被拒绝（fetch first），流程停止，尚未进入复审。底部提供「重新推送」。',
     badge:{ tone:'red', text:'推送失败' },
     steps:['done','done','failed','todo'],
     ledgerSub:'1 轮审查 · 1 轮修复',
     chips:[ {tone:'bad',label:'未解决 1'}, {tone:'adv',label:'建议 2'} ],
-    note:{ tone:'red', text:'流程在推送阶段停止：#3 的修复未推送，尚未复审。' },
+    note:{ tone:'red', text:'流程在推送阶段停止：#3 的修复未推送，尚未复审；可点击「重新推送」。' },
     timeline:[
       { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
         items:[
@@ -459,35 +604,22 @@ const DATA = {
       { type:'fix', round:1, state:{tone:'red',text:'推送失败'}, summary:'阻塞问题 #3 的修复已提交到本地，但未能推送',
         meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'未推送',tone:'bad'} ],
         fail:{
-          title:'推送失败：远端拒绝了这次推送',
-          body:'分支 strategy 受保护（GH006: Protected branch update failed）。修复提交 8c41e2d 已保存在本地工作副本，尚未推送，也还没有经过复审。流程已停止。',
-          next:'下一步：检查分支保护或推送权限后重新审查；本地提交会保留。'
+          title:'推送失败：远端分支已有新提交',
+          body:'远端 origin/strategy 比本地工作副本多 1 个提交 7b3e9d1，普通推送被拒绝（fetch first）。修复提交 8c41e2d 已保存在本地工作副本，尚未推送，也还没有经过复审。流程已停止。',
+          next:'下一步：点击「重新推送」——先获取远端最新提交，自动整合本地修复后再普通推送，成功后继续第 2 轮复审。不会重新调用模型，也不会丢弃本地提交。'
         } }
     ],
-    buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:''} ],
+    buttons:[ {label:'重新推送',cls:'primary',action:'retry-push'}, {label:'重新审查',cls:''}, {label:'刷新状态',cls:''} ],
     logs:[
       { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
-      { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:28', events:[
-          { level:'ok', time:'22:01:50', text:'已准备隔离的修复工作副本', detail:'基于提交 a1b2c3d · 不影响你当前的工作区',
-            tech:'git worktree add --detach ~/.dsh/codex-review/…/worktrees/pr-57 a1b2c3d\nHEAD is now at a1b2c3d feat: acceptance workflow' },
-          { level:'ok', time:'22:01:58', text:'修复模型已修改 1 个文件', detail:'src/acceptance.ts · 针对阻塞问题 #3',
-            tech:'apply_patch src/acceptance.ts\n src/acceptance.ts | 18 +++++++++++-------\n 1 file changed, 11 insertions(+), 7 deletions(-)' },
-          { level:'ok', time:'22:02:10', text:'本地测试通过', detail:'npm test · 12 项全部通过',
-            tech:'> npm test\n\n> node --test\n# tests 12\n# pass 12\n# fail 0\n# duration_ms 8421' },
-          { level:'ok', time:'22:02:14', text:'已提交修复 8c41e2d', detail:'fix: keep newly submitted work visible in acceptance filter（仅保存在本地）',
-            tech:'git commit -m "fix: keep newly submitted work visible in acceptance filter"\n[detached HEAD 8c41e2d] fix: keep newly submitted work visible in acceptance filter\n 1 file changed, 11 insertions(+), 7 deletions(-)' },
-          { level:'err', time:'22:02:26', text:'推送失败：远端拒绝了这次推送', detail:'分支 strategy 受保护 · GH006 Protected branch update failed',
-            next:'修复提交 8c41e2d 已保存在本地工作副本，尚未推送，也还没有经过复审。请检查分支保护或推送权限后重新审查；本地提交会保留。',
-            tech:'git push origin HEAD:refs/heads/strategy\nremote: error: GH006: Protected branch update failed for refs/heads/strategy.\nremote: error: Changes must be made through a pull request.\nTo https://github.com/sylvanxiao2/strategy.git\n ! [remote rejected] HEAD -> strategy (protected branch hook declined)\nerror: failed to push some refs to \'https://github.com/sylvanxiao2/strategy.git\'' },
-          { level:'warn', time:'22:02:27', text:'流程已停止，等待人工处理', detail:'阻塞问题 #3 尚未推送，也未进入复审；#2、#1 为非阻塞建议' },
-          { level:'ok', time:'22:02:28', text:'已发布审查说明到 PR 评论区', detail:'写明了已提交的修复与推送失败原因，方便在 PR 中跟进' }
-        ] }
+      { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:28', events:fix1PushFailedLogs() }
     ],
     points:[
       '对应截图场景：流程在推送阶段停止。#3 不会因为「已提交修复」就显示已解决——复审尚未发生，所以是「未解决」。',
-      '修复卡片写明「提交 8c41e2d · 测试通过 · 未推送」；红色失败框给出原因、下一步，以及本地提交已保留，不再只有徽标上的三个字。',
-      '顶部汇总：未解决 1、建议 2；结论一句话说明流程停在推送阶段，以及「尚未复审」这一事实。',
-      '日志：推送失败是一行红色事件，带原因和下一步；原始 git 报错收在「技术详情」里，可展开查看。'
+      '修复卡片写明「提交 8c41e2d · 测试通过 · 未推送」；红色失败框说明原因（远端已有新提交 7b3e9d1，fetch first）、下一步，以及本地提交已保留。',
+      '底部主按钮变为「重新推送」，「重新审查」「刷新状态」保留为次按钮。点击「重新推送」进入「重新推送中」场景，随后自动演示推送成功 → 第 2 轮复审中 → 复审通过；本地提交不丢、不重新调用模型。',
+      '日志：推送失败是一行红色事件，带原因和下一步；原始 git 报错收在「技术详情」里，可展开查看。重新推送会在同一任务里追加事件，不改写历史日志。',
+      '本原型只演示无冲突时自动整合并推送成功的主路径；若变基冲突或再次推送失败，见「重新推送仍失败」场景。'
     ]
   },
   round2: {
@@ -642,6 +774,302 @@ DATA.continued = {
   ]
 };
 
+/* ================= 非阻塞建议：用户手动发起定向修复 ================= */
+DATA.advisory_fixing = {
+  label:'手动修复建议中',
+  name:'手动修复建议 #1 进行中',
+  desc:'用户在「修复后复审通过」场景点击建议 #1 的「修复此建议」并确认：同一任务正在针对选中的非阻塞建议修改代码，尚未提交、推送与复审。',
+  badge:{ tone:'blue', text:'修复中 · 建议 #1' },
+  steps:['done','done','active','todo'],
+  ledgerSub:'2 轮审查 · 2 轮修复',
+  chips:[ {tone:'run',label:'修复中 1'}, {tone:'ok',label:'已解决 2'} ],
+  note:{ tone:'blue', text:'手动修复非阻塞建议 #1 进行中：只处理选中的建议，推送后进入第 3 轮复审。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'fixing', note:'用户手动请求修复 · 第 2 轮定向修复进行中…' }
+      ] },
+    { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+      meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:2, verdict:{tone:'green',text:'复审通过'}, meta:'提交 8c41e2d · 22:03:02', sub:'0 项阻塞 · 1 条建议',
+      items:[
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'fixing', note:'用户手动请求修复 · 第 2 轮定向修复进行中…' }
+      ],
+      foot:{ tone:'ok', text:'✓ 上轮 2 项已解决：#3（阻塞）、#2 未再报告；建议 #1 已由用户手动发起修复。' } },
+    { type:'fix', round:2, manual:true, state:{tone:'blue',text:'修复中',spin:true}, summary:'正在手动修复非阻塞建议 #1：' + T.C,
+      checklist:[
+        { s:'done', t:'已准备隔离的修复工作副本' },
+        { s:'run', t:'模型正在修改代码…（仅针对建议 #1）' },
+        { s:'todo', t:'运行本地测试' },
+        { s:'todo', t:'提交并推送修复' }
+      ],
+      meta:[ {text:'仅针对建议 #1'}, {text:'基于提交 8c41e2d'} ] }
+  ],
+  buttons:[ {label:'暂停修复',cls:'primary'}, {label:'终止',cls:'danger'} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+    { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:27', events:fix1LogsPassed() },
+    { title:'第 2 轮 · 代码审查', time:'22:02:30 – 22:03:05', events:r2ReviewLogsPassed() },
+    { title:'手动修复 · 第 2 轮定向修复', time:'22:04:10 – 进行中', events:advisoryFixInProgressLogs() }
+  ],
+  points:[
+    '入口出现在所有报告过 #1 且当前仍未解决的轮次卡片行尾：第 1、2 轮卡片里的 #1 都显示「修复此建议」，点击的是同一问题编号，当前轮只保留一个按钮。',
+    '点击后先弹出确认框，说明只针对选中的建议：模型修改 → 运行已配置的测试 → 提交并推送到 PR 源分支 → 自动复审；不自动合并，也不改其他建议。确认后进入本场景。',
+    '同一个任务继续：问题编号、已解决状态和之前的轮次卡片全部保留；新增一张「手动修复」卡片（蓝色，区别于「自动修复」），展示定向修复的步骤进度。',
+    '进行中：#1 从「建议 · 非阻塞」变为「修复中」，顶部汇总变为「修复中 1、已解决 2」；推送后显示「待复审」，复审未再报告前不会标为已解决。',
+    '日志新增「用户手动请求修复非阻塞建议 #1」等可读事件，写明只把选中的建议交给模型；技术命令仍收在「技术详情」。'
+  ]
+};
+
+DATA.advisory_resolved = {
+  label:'手动修复后通过',
+  name:'手动修复建议 #1 后复审通过',
+  desc:'用户手动发起修复建议 #1，模型修改、测试通过并推送；第 3 轮复审基于新提交未再报告该建议，标记为「已解决」。',
+  badge:{ tone:'green', text:'审查通过' },
+  steps:['done','done','done','done'],
+  ledgerSub:'3 轮审查 · 2 轮修复',
+  chips:[ {tone:'ok',label:'已解决 3'} ],
+  note:{ tone:'ok', text:'手动修复建议 #1 后，第 3 轮复审未再报告；全部问题已解决。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'resolved', note:'第 3 轮复审未再报告' }
+      ] },
+    { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+      meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:2, verdict:{tone:'green',text:'复审通过'}, meta:'提交 8c41e2d · 22:03:02', sub:'0 项阻塞 · 1 条建议',
+      items:[
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'resolved', note:'第 3 轮复审未再报告' }
+      ],
+      foot:{ tone:'ok', text:'✓ 上轮 2 项已解决：#3、#2 未再报告；建议 #1 已由用户手动发起修复。' } },
+    { type:'fix', round:2, manual:true, state:{tone:'green',text:'已推送'}, summary:'已手动修复非阻塞建议 #1，并推送到 PR 分支',
+      meta:[ {text:'仅针对建议 #1'}, {text:'提交 3d9a6f2'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:3, verdict:{tone:'green',text:'复审通过'}, meta:'提交 3d9a6f2 · 22:06:02', sub:'0 项阻塞 · 0 条建议', items:[],
+      foot:{ tone:'ok', text:'✓ 上轮建议 #1 未再报告，已解决；未发现新问题。' } }
+  ],
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+    { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:27', events:fix1LogsPassed() },
+    { title:'第 2 轮 · 代码审查', time:'22:02:30 – 22:03:05', events:r2ReviewLogsPassed() },
+    { title:'手动修复 · 第 2 轮定向修复', time:'22:04:10 – 22:05:03', events:advisoryFixDoneLogs() },
+    { title:'第 3 轮 · 代码审查', time:'22:05:06 – 22:06:04', events:r3ReviewLogsResolved() }
+  ],
+  points:[
+    '同一个任务继续：没有新建 job，问题编号仍是 #1、#2、#3，之前的审查/修复卡片全部保留，新增「手动修复」卡片与第 3 轮复审卡片。',
+    '只修选中的建议 #1：修复卡片标题是「手动修复」，标签写明「仅针对建议 #1」；其他建议没有被自动修改，自动修复的默认范围也没有变化。',
+    '已解决有复审证据：#1 在修复推送后、基于新提交 3d9a6f2 的第 3 轮复审中未再报告，所以标绿并注明「第 3 轮复审未再报告」；不是因为「点过修复」就标绿。',
+    '日志出现「用户手动请求修复非阻塞建议 #1」「第 3 轮复审完成：未发现阻塞问题」等可读事件，PR 评论同步写明手动修复与提交 3d9a6f2。',
+    '结论仍是审查通过，未自动合并 PR；是否合并仍由用户决定。'
+  ]
+};
+
+DATA.advisory_still = {
+  label:'手动修复后仍存在',
+  name:'手动修复建议 #1 后仍被报告',
+  desc:'用户手动发起修复建议 #1，模型修改并推送；第 3 轮复审仍报告该建议。它保持「建议 · 非阻塞」，不会因尝试过就标已解决，可再次点击「再次修复」。',
+  allowAdvisoryFix:true,
+  advisoryFixAttempted:true,
+  badge:{ tone:'green', text:'审查通过' },
+  steps:['done','done','done','done'],
+  ledgerSub:'3 轮审查 · 2 轮修复',
+  chips:[ {tone:'ok',label:'已解决 2'}, {tone:'adv',label:'建议 1'} ],
+  note:{ tone:'warn', text:'第 3 轮复审仍报告建议 #1：保持非阻塞建议，不影响合并；可再次发起修复或人工处理。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 3 轮复审仍报告 · 不阻塞合并' }
+      ] },
+    { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+      meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:2, verdict:{tone:'green',text:'复审通过'}, meta:'提交 8c41e2d · 22:03:02', sub:'0 项阻塞 · 1 条建议',
+      items:[
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 3 轮复审仍报告 · 不阻塞合并' }
+      ],
+      foot:{ tone:'ok', text:'✓ 上轮 2 项已解决：#3、#2 未再报告；建议 #1 已由用户手动发起修复。' } },
+    { type:'fix', round:2, manual:true, state:{tone:'green',text:'已推送'}, summary:'已手动修复非阻塞建议 #1，并推送到 PR 分支',
+      meta:[ {text:'仅针对建议 #1'}, {text:'提交 3d9a6f2'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:3, verdict:{tone:'amber',text:'仍有 1 条建议'}, meta:'提交 3d9a6f2 · 22:06:02', sub:'0 项阻塞 · 1 条建议',
+      items:[
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 3 轮复审仍报告 · 已尝试手动修复，可再次发起' }
+      ],
+      foot:{ tone:'warn', text:'! 建议 #1 经手动修复后仍被第 3 轮复审报告；保持非阻塞建议，不影响合并。' } }
+  ],
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+    { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:27', events:fix1LogsPassed() },
+    { title:'第 2 轮 · 代码审查', time:'22:02:30 – 22:03:05', events:r2ReviewLogsPassed() },
+    { title:'手动修复 · 第 2 轮定向修复', time:'22:04:10 – 22:05:03', events:advisoryFixDoneLogs() },
+    { title:'第 3 轮 · 代码审查', time:'22:05:06 – 22:06:05', events:r3ReviewLogsStillAdvisory() }
+  ],
+  points:[
+    '仍被报告就不标已解决：第 3 轮复审仍报告建议 #1，它回到「建议 · 非阻塞」，说明写明「已尝试手动修复」，不会因为点过修复就变绿。',
+    '不会自动继续修：非阻塞建议的手动修复是一次定向动作，复审仍报告后停在终态，由用户决定再次点击「再次修复」或人工处理。',
+    '「再次修复」按钮出现在所有报告过 #1 且当前仍未解决的轮次卡片上（第 1、2、3 轮都显示）；已解决的建议不显示按钮。',
+    '顶部仍显示审查通过（没有阻塞问题），但汇总保留「已解决 2、建议 1」，结论一句话提醒建议 #1 仍存在；日志用黄色提醒事件说明「已尝试手动修复」。',
+    '第 3 轮复审卡片结论为「仍有 1 条建议」，与「发现阻塞问题」区分开；PR 评论同步写明手动修复后仍被报告。'
+  ]
+};
+
+DATA.retry_pushing = {
+  label:'重新推送中',
+  name:'重新推送中（不重新调用模型）',
+  desc:'点击「重新推送」后在同一任务里继续：获取远端最新提交 → 自动整合本地修复 → 普通推送。期间不重新调用模型，按钮禁用防止重复点击。',
+  badge:{ tone:'blue', text:'重新推送中', spin:true },
+  steps:['done','done','done','todo'],
+  ledgerSub:'1 轮审查 · 1 轮修复',
+  chips:[ {tone:'run',label:'推送中 1'}, {tone:'adv',label:'建议 2'} ],
+  note:{ tone:'blue', text:'正在重新推送第 1 轮修复：已整合远端新提交 7b3e9d1（新提交 9d2f6a1），正在普通推送到 origin/strategy。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'pending', note:'修复已整合并正在重新推送，尚未进入第 2 轮复审' },
+        { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 未纳入自动修复' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 未纳入自动修复' }
+      ] },
+    { type:'fix', round:1, state:{tone:'blue',text:'重新推送中',spin:true}, summary:'正在重新推送第 1 轮修复（原提交 8c41e2d → 整合后 9d2f6a1）',
+      checklist:[
+        { s:'done', t:'已获取远端最新提交 7b3e9d1' },
+        { s:'done', t:'已将本地修复整合到远端最新提交（9d2f6a1）' },
+        { s:'run',  t:'正在普通推送到 origin/strategy…' },
+        { s:'todo', t:'推送成功后自动进入第 2 轮复审' }
+      ],
+      meta:[ {text:'提交 9d2f6a1'}, {text:'测试通过',tone:'ok'}, {text:'推送中',tone:'run'} ] }
+  ],
+  buttons:[ {label:'正在重新推送…',cls:'primary',disabled:true}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+    { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:28', events:fix1PushFailedLogs() },
+    { title:'第 1 轮 · 重新推送', time:'22:03:10 – 进行中', events:retryPushInProgressLogs() }
+  ],
+  points:[
+    '点击「重新推送」后留在同一个任务、同一个场景里继续，不会新建审查任务，也不重新调用模型（不会重新生成修复）。',
+    '修复卡片变为「重新推送中」步骤清单：已获取远端 7b3e9d1 → 已整合本地修复为 9d2f6a1 → 正在普通推送 → 推送成功后自动进入第 2 轮复审。',
+    '推送期间主按钮禁用为「正在重新推送…」，防止重复点击；不显示「重新审查」，避免误触导致本地提交丢失。',
+    '问题 #3 在此期间是「待复审」：已经重新推送，但复审尚未发生，不能提前标已解决。',
+    '日志在同一任务下追加「第 1 轮 · 重新推送」分组，保留此前的失败记录与原始 git 报错，不改写历史。'
+  ]
+};
+
+DATA.retry_reviewing = {
+  label:'重新推送后复审中',
+  name:'重新推送成功，自动进入第 2 轮复审',
+  desc:'推送成功后不回到终态等待人工点击，而是自动基于新提交 9d2f6a1 进入第 2 轮复审，验证上轮问题是否解决。',
+  badge:{ tone:'blue', text:'复审中', spin:true },
+  steps:['done','done','done','active'],
+  ledgerSub:'1 轮审查 · 1 轮修复',
+  chips:[ {tone:'run',label:'复审中 1'}, {tone:'adv',label:'建议 2'} ],
+  note:{ tone:'blue', text:'第 1 轮修复已重新推送（提交 9d2f6a1），正在自动进行第 2 轮复审。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'pending', note:'已重新推送（9d2f6a1），正在第 2 轮复审' },
+        { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 未纳入自动修复' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 未纳入自动修复' }
+      ] },
+    { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并重新推送到 PR 分支（整合远端后提交 9d2f6a1）',
+      meta:[ {text:'提交 9d2f6a1'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] }
+  ],
+  buttons:[ {label:'正在复审…',cls:'primary',disabled:true}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+    { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:28', events:fix1PushFailedLogs() },
+    { title:'第 1 轮 · 重新推送', time:'22:03:10 – 22:03:16', events:retryPushLogs() },
+    { title:'第 2 轮 · 代码审查', time:'22:03:20 – 进行中', events:r2ReviewLogsRetriedInProgress() }
+  ],
+  points:[
+    '推送成功即自动进入下一轮复审：用户不需要再点「重新审查」，也不会重新生成或覆盖本地修复提交。',
+    '修复卡片转为「已推送」，提交号更新为整合远端后的 9d2f6a1；#3 变为「待复审」，等复审结果决定是「已解决」还是「未解决」。',
+    '复审基于重新推送后的新提交 9d2f6a1，而不是原来的 8c41e2d 或远端旧的 a1b2c3d。',
+    '复审期间主按钮禁用为「正在复审…」；轮次预算沿用同一任务的上限（本场景上限 2 轮，第 2 轮复审正常进行）。'
+  ]
+};
+
+DATA.retry_passed = {
+  label:'重新推送后复审通过',
+  name:'重新推送成功 → 第 2 轮复审通过',
+  desc:'点击「重新推送」后的主路径结果：整合远端新提交并普通推送成功，自动完成第 2 轮复审，阻塞问题 #3 已解决，仅剩 1 条非阻塞建议。',
+  badge:{ tone:'green', text:'审查通过' },
+  steps:['done','done','done','done'],
+  ledgerSub:'2 轮审查 · 1 轮修复',
+  chips:[ {tone:'ok',label:'已解决 2'}, {tone:'adv',label:'建议 1'} ],
+  note:{ tone:'ok', text:'第 2 轮复审通过：阻塞问题 #3 已解决；#2 未再报告；建议 #1 仍存在，不阻塞合并。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮复审仍报告 · 不阻塞合并' }
+      ] },
+    { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并重新推送到 PR 分支（原提交 8c41e2d，整合远端后 9d2f6a1）',
+      meta:[ {text:'提交 9d2f6a1'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:2, verdict:{tone:'green',text:'复审通过'}, meta:'提交 9d2f6a1 · 22:04:02', sub:'0 项阻塞 · 1 条建议',
+      items:[
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮复审仍报告 · 不阻塞合并' }
+      ],
+      foot:{ tone:'ok', text:'✓ 上轮阻塞问题 #3 已解决；#2 未再报告；建议 #1 仍存在，不阻塞合并。' } }
+  ],
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+    { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:28', events:fix1PushFailedLogs() },
+    { title:'第 1 轮 · 重新推送', time:'22:03:10 – 22:03:16', events:retryPushLogs() },
+    { title:'第 2 轮 · 代码审查', time:'22:03:20 – 22:04:05', events:r2ReviewLogsRetriedPassed() }
+  ],
+  points:[
+    '主路径结果：点击「重新推送」→ 获取远端 7b3e9d1 → 自动变基为 9d2f6a1 → 普通推送成功 → 自动第 2 轮复审 → 审查通过；全程同一任务，不重新调用模型。',
+    '修复卡片保留「已推送」，提交号是整合后的 9d2f6a1；#3 从「未解决 / 待复审」变为「已解决」，依据是第 2 轮复审未再报告。',
+    '只解决阻塞问题即通过：建议 #1 仍存在但不阻塞合并，顶部汇总为已解决 2、建议 1。',
+    '日志完整保留「自动修复（推送失败）」→「重新推送」→「第 2 轮复审」三段历史；重新推送分组里可展开查看 fetch、rebase、push 的原始输出。',
+    'PR 评论区同步发布复审结论；是否合并 PR 仍由用户决定，不会自动合并。'
+  ]
+};
+
+DATA.retry_failed = {
+  label:'重新推送仍失败',
+  name:'重新推送失败：自动整合冲突，已恢复本地修复提交',
+  desc:'点击「重新推送」后获取远端最新提交，但自动整合时与远端新提交 7b3e9d1 冲突：自动中止变基并恢复本地修复提交 8c41e2d，远端未被修改，仍停留在「推送失败」，可再次重试。',
+  badge:{ tone:'red', text:'推送失败' },
+  steps:['done','done','failed','todo'],
+  ledgerSub:'1 轮审查 · 1 轮修复',
+  chips:[ {tone:'bad',label:'未解决 1'}, {tone:'adv',label:'建议 2'} ],
+  note:{ tone:'red', text:'重新推送失败：自动整合远端新提交时存在冲突，已恢复本地修复提交 8c41e2d；流程仍停在推送阶段，尚未复审。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'unresolved', note:'修复已提交到本地 8c41e2d，但重新推送失败，尚未复审' },
+        { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 未纳入自动修复' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 未纳入自动修复' }
+      ] },
+    { type:'fix', round:1, state:{tone:'red',text:'推送失败'}, summary:'重新推送失败：自动整合远端新提交时发生冲突，本地修复提交 8c41e2d 已恢复',
+      meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'未推送',tone:'bad'} ],
+      fail:{
+        title:'推送失败：自动整合远端新提交时存在冲突',
+        body:'src/acceptance.ts 与远端新提交 7b3e9d1 冲突。已自动中止变基并恢复本地修复提交 8c41e2d；远端分支未被修改，没有强制推送。修复提交 8c41e2d 仍保存在本地工作副本，尚未推送，也还没有经过复审。流程已停止。',
+        next:'下一步：手动解决冲突后再点击「重新推送」，或重新审查；本地修复提交会保留。'
+      } }
+  ],
+  buttons:[ {label:'重新推送',cls:'primary',action:'retry-push'}, {label:'重新审查',cls:''}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+    { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:28', events:fix1PushFailedLogs() },
+    { title:'第 1 轮 · 重新推送', time:'22:03:10 – 22:03:14', events:retryPushConflictLogs() }
+  ],
+  points:[
+    '失败也不丢提交：自动整合发生冲突时中止变基并恢复本地修复提交 8c41e2d，不强制推送，远端分支保持不变；#3 仍是「未解决」。',
+    '失败原因写入红色失败框与日志：明确指出冲突文件 src/acceptance.ts 与远端提交 7b3e9d1，原始 git 输出收在「技术详情」。',
+    '停留在「推送失败」，主按钮仍是「重新推送」，可解决冲突后再次尝试；也可选择「重新审查」（会丢弃本地未推送提交，需二次确认）。',
+    '此原型场景只演示冲突失败；再次点击「重新推送」会重新演示同一失败过程，真实实现应在用户解决冲突后重新获取远端并重试。'
+  ]
+};
+
 /* ================= 状态 ================= */
 const params = new URLSearchParams(location.search);
 const state = {
@@ -650,7 +1078,8 @@ const state = {
   timelineOrder: params.get('order') === 'asc' ? 'asc' : 'desc',
   showAll: params.get('all') === '1',
   openTech: new Set(),
-  collapsed: new Set()
+  collapsed: new Set(),
+  pendingFix: null
 };
 
 const dockEl = document.getElementById('dock');
@@ -660,23 +1089,44 @@ const sideEl = document.getElementById('side');
 const barEl = document.getElementById('scenarioBar');
 const toastEl = document.getElementById('toast');
 const themeBtn = document.getElementById('themeBtn');
+const fixModal = document.getElementById('fixModal');
 
 function esc(s){
   return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
+function openFixModal(it){
+  state.pendingFix = it;
+  document.getElementById('fixModalTitle').textContent = '修复建议 ' + it.id;
+  document.getElementById('fixModalNo').textContent = it.id;
+  document.getElementById('fixModalIssue').textContent = it.title;
+  document.getElementById('fixModalConfirm').textContent = it.label === '再次修复' ? '再次修复' : '开始修复';
+  fixModal.classList.remove('hidden');
+  const confirmBtn = fixModal.querySelector('[data-modal="confirm"]');
+  if (confirmBtn && confirmBtn.focus) confirmBtn.focus();
+}
+function closeFixModal(){
+  fixModal.classList.add('hidden');
+  state.pendingFix = null;
+}
+
 /* ================= 渲染：代码审查 ================= */
-function issueHtml(it){
+function issueHtml(it, d){
   const s = ST[it.st];
   const icon = s.spin ? '<span class="spin"></span>' : '<span class="si">' + s.ico + '</span>';
+  // 是否可手动修复只看该问题在当前台账里的状态和任务是否允许发起，不按「是否最新一轮」限制。
+  const fixLabel = d && d.allowAdvisoryFix && it.st === 'advisory'
+    ? (d.advisoryFixAttempted ? '再次修复' : '修复此建议')
+    : '';
   return '<li class="issue ' + it.st + '">' +
     '<div class="issue-title"><span class="inum">' + esc(it.id) + '</span><span class="ititle">' + esc(it.title) + '</span></div>' +
     '<div class="issue-meta"><span class="sev ' + it.sevCls + '">' + esc(it.sev) + '</span>' +
     '<span class="status ' + s.cls + '">' + icon + esc(s.label) + '</span></div>' +
     (it.note ? '<div class="inote">' + esc(it.note) + '</div>' : '') +
+    (fixLabel ? '<div class="issue-actions"><button class="issue-fix-btn" type="button" data-fix="' + esc(it.id) + '" data-title="' + esc(it.title) + '" data-label="' + esc(fixLabel) + '">' + esc(fixLabel) + '</button></div>' : '') +
     '</li>';
 }
-function reviewCardHtml(c, idx){
+function reviewCardHtml(c, idx, d){
   const key = 'c' + idx;
   const collapsed = state.collapsed.has(key);
   return '<section class="card review' + (collapsed ? ' collapsed' : '') + '">' +
@@ -687,14 +1137,14 @@ function reviewCardHtml(c, idx){
     '</button>' +
     '<div class="card-sub">' + esc(c.meta) + ' · ' + esc(c.sub) + '</div>' +
     (collapsed ? '' :
-      '<ul class="issues">' + c.items.map(issueHtml).join('') + '</ul>' +
+      '<ul class="issues">' + c.items.map(function(it){ return issueHtml(it, d); }).join('') + '</ul>' +
       (c.foot ? '<div class="card-foot ' + c.foot.tone + '">' + esc(c.foot.text) + '</div>' : '')) +
     '</section>';
 }
 function fixCardHtml(c){
   const st = c.state;
   return '<section class="card fix ' + st.tone + '">' +
-    '<div class="card-head"><span class="rbadge">第 ' + c.round + ' 轮</span><span class="kind">自动修复</span>' +
+    '<div class="card-head"><span class="rbadge">第 ' + c.round + ' 轮</span><span class="kind">' + (c.manual ? '手动修复' : '自动修复') + '</span>' +
       '<span class="pill ' + st.tone + '">' + (st.spin ? '<span class="spin"></span>' : '') + esc(st.text) + '</span></div>' +
     '<div class="fix-summary">' + esc(c.summary) + '</div>' +
     (c.meta ? '<div class="fix-meta">' + c.meta.map(function(m){ return '<span class="meta-tag ' + (m.tone || '') + '">' + esc(m.text) + '</span>'; }).join('') + '</div>' : '') +
@@ -714,7 +1164,7 @@ function renderReview(d){
       return '<button class="seg-btn' + (state.timelineOrder === o[0] ? ' active' : '') + '" type="button" data-sort="' + o[0] + '" aria-pressed="' + (state.timelineOrder === o[0]) + '" title="' + o[2] + '">' + o[1] + '</button>';
     }).join('') + '</span></span>';
   html += '<div class="pr-row"><div class="pr-left">当前 PR:<span class="pr-name">strategy #57</span></div>' +
-          '<span class="badge ' + d.badge.tone + '"><span class="bdot"></span>' + esc(d.badge.text) + '</span></div>';
+          '<span class="badge ' + d.badge.tone + '">' + (d.badge.spin ? '<span class="spin"></span>' : '<span class="bdot"></span>') + esc(d.badge.text) + '</span></div>';
   html += '<div class="source-box"><div class="s1">来源：当前页面 PR · 随 PR 切换自动重载</div><div class="s2">' + esc(PR_URL) + '</div></div>';
   const stepNames = ['等待','检查中','修复中','完成'];
   html += '<div class="steps">' + stepNames.map(function(n, i){
@@ -726,7 +1176,7 @@ function renderReview(d){
           }).join('') + '</div>' +
           '<div class="ledger-note ' + d.note.tone + '"><span class="nd"></span><span>' + esc(d.note.text) + '</span></div></div>';
   ordered.forEach(function(entry){
-    html += entry.c.type === 'review' ? reviewCardHtml(entry.c, entry.idx) : fixCardHtml(entry.c);
+    html += entry.c.type === 'review' ? reviewCardHtml(entry.c, entry.idx, d) : fixCardHtml(entry.c);
   });
   return html;
 }
@@ -789,7 +1239,9 @@ function renderSide(d){
       '<li><b>复审证据</b>：只有修复推送后、基于新 headSha 的复审未再报告才标绿；同一提交重复审查、未推送、推送失败、轮次用尽、取消或中断时一律不标已解决。</li>' +
       '<li><b>未解决 / 仍存在</b>：复审仍报告；或流程在复审前停止（推送失败、取消、达到轮次上限等）。</li>' +
       '<li><b>待复审</b>：修复已提交并推送，等待下一轮复审；不会提前显示为已解决。</li>' +
-      '<li><b>建议 · 非阻塞</b>：最近一次审查仍报告，但级别不属于阻塞级别，不自动修复、不影响合并。</li>' +
+      '<li><b>建议 · 非阻塞</b>：最近一次审查仍报告，但级别不属于阻塞级别，不自动修复、不影响合并。只要该建议当前仍未解决且任务处于可接受手动修复的状态，每一轮报告过它的卡片行尾都提供「修复此建议」按钮（不是只有最新一轮），由用户手动发起定向修复。</li>' +
+      '<li><b>手动修复建议</b>：只处理选中的一条非阻塞建议，无论从哪一轮卡片点击，都是针对同一问题编号的当前状态、基于最新提交；同一任务与历史继续。状态 建议 → 修复中 → 待复审 → 复审未再报告则已解决，仍报告则回到「建议」并注明「已尝试手动修复」，此时各轮卡片都显示「再次修复」。任务正在自动修复或等待复审时不显示按钮，避免并发操作；不会自动修所有建议，也不会自动合并 PR。</li>' +
+      '<li><b>重新推送</b>：仅当任务因推送失败停止、且本地保留尚未推送的修复提交时，底部提供主按钮「重新推送」。点击后在同一任务内继续，不重新调用模型、不重新克隆：先获取远端最新提交，若远端领先则把本地修复提交变基到远端最新，再用普通推送（不使用 force）推送；成功后自动进入下一轮复审。变基冲突或再次推送失败时，自动中止变基并恢复本地修复提交，保持「推送失败」并允许再次重试。推送或复审期间禁用主按钮，防止重复触发；「重新审查」仍保留为次按钮（会丢弃本地未推送提交，需二次确认）。</li>' +
       '<li><b>默认密度</b>：全部轮次默认展开，单张卡片可折叠（仅本次前端会话）；修复卡只展示事实摘要与提交/测试/推送标签，不展开模型原文。</li>' +
       '<li><b>日志入口</b>：默认「关键事件」；可切「含技术输出」展开全部并隐藏单事件按钮，也可单条展开「技术详情」。</li>' +
       '<li><b>PR 评论区同步（已确认提前至本期）</b>：评论使用与面板相同的问题结果表 + 逐轮记录；推送失败写明原因、本地提交 sha 与尚未复审。</li>' +
@@ -824,7 +1276,7 @@ function render(){
   if (state.tab === 'review') {
     paneEl.innerHTML = renderReview(d);
     footEl.classList.remove('hidden');
-    footEl.innerHTML = d.buttons.map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '">' + esc(b.label) + '</button>'; }).join('');
+    footEl.innerHTML = d.buttons.map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '"' + (b.disabled ? ' disabled aria-disabled="true"' : '') + '>' + esc(b.label) + '</button>'; }).join('');
   } else {
     paneEl.innerHTML = renderLogs(d);
     footEl.classList.add('hidden');
@@ -837,6 +1289,11 @@ function render(){
 
 /* ================= 交互 ================= */
 let toastTimer = null;
+let retryTimers = [];
+function clearRetryTimers(){
+  retryTimers.forEach(function(id){ clearTimeout(id); });
+  retryTimers = [];
+}
 function showToast(msg){
   toastEl.textContent = msg;
   toastEl.classList.add('show');
@@ -845,7 +1302,8 @@ function showToast(msg){
 }
 
 document.addEventListener('click', function(e){
-  const t = e.target.closest ? e.target.closest('[data-sc],[data-tab],[data-card],[data-tech],[data-all],[data-sort],[data-action],#themeBtn') : null;
+  if (e.target === fixModal) { closeFixModal(); return; }
+  const t = e.target.closest ? e.target.closest('[data-sc],[data-tab],[data-card],[data-tech],[data-all],[data-sort],[data-action],[data-fix],[data-modal],#themeBtn') : null;
   if (!t) return;
   if (t.id === 'themeBtn') {
     const dark = document.documentElement.getAttribute('data-theme') === 'dark';
@@ -853,8 +1311,8 @@ document.addEventListener('click', function(e){
     themeBtn.textContent = dark ? '深色预览' : '浅色预览';
     return;
   }
-  if (t.dataset.sc) { state.cur = t.dataset.sc; state.openTech.clear(); state.collapsed.clear(); render(); return; }
-  if (t.dataset.tab) { state.tab = t.dataset.tab; render(); return; }
+  if (t.dataset.sc) { closeFixModal(); clearRetryTimers(); state.cur = t.dataset.sc; state.openTech.clear(); state.collapsed.clear(); render(); return; }
+  if (t.dataset.tab) { closeFixModal(); clearRetryTimers(); state.tab = t.dataset.tab; render(); return; }
   if (t.dataset.card) {
     const k = t.dataset.card;
     if (state.collapsed.has(k)) state.collapsed.delete(k); else state.collapsed.add(k);
@@ -882,8 +1340,52 @@ document.addEventListener('click', function(e){
     state.cur = 'continued'; state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
     render(); showToast('同一任务已追加 3 轮修复预算：上限 2 → 4 轮'); return;
   }
+  if (t.dataset.action === 'retry-push') {
+    if (t.disabled) return;
+    clearRetryTimers();
+    const failedAgain = state.cur === 'retry_failed';
+    state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+    state.cur = 'retry_pushing';
+    render();
+    showToast(failedAgain ? '原型演示：再次重新推送…' : '正在重新推送：先整合远端新提交，再普通推送');
+    retryTimers.push(setTimeout(function(){
+      if (state.cur !== 'retry_pushing') return;
+      if (failedAgain) {
+        state.cur = 'retry_failed'; render();
+        showToast('冲突尚未解决：重新推送仍然失败，本地修复提交继续保留');
+        return;
+      }
+      state.cur = 'retry_reviewing'; render();
+      showToast('推送成功：已自动进入第 2 轮复审');
+      retryTimers.push(setTimeout(function(){
+        if (state.cur !== 'retry_reviewing') return;
+        state.cur = 'retry_passed'; render();
+        showToast('第 2 轮复审通过：阻塞问题 #3 已解决');
+      }, 1800));
+    }, 1500));
+    return;
+  }
+  if (t.dataset.fix) {
+    openFixModal({ id: t.dataset.fix, title: t.dataset.title || '', label: t.dataset.label || '修复此建议' });
+    return;
+  }
+  if (t.dataset.modal === 'cancel') { closeFixModal(); return; }
+  if (t.dataset.modal === 'confirm') {
+    const pending = state.pendingFix;
+    if (!pending) { closeFixModal(); return; }
+    const retry = pending.label === '再次修复';
+    closeFixModal();
+    state.cur = 'advisory_fixing'; state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+    render();
+    showToast(retry ? '原型演示：再次发起修复，仅针对建议 ' + pending.id : '已手动发起修复：仅针对建议 ' + pending.id + '，其他建议不受影响');
+    return;
+  }
   if (t.dataset.action === 'demo') { showToast('原型演示：按钮不执行真实操作'); return; }
   if (t.dataset.action === 'settings') { showToast('原型演示：模型设置沿用现有面板'); return; }
+});
+
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape' && !fixModal.classList.contains('hidden')) closeFixModal();
 });
 
 /* 初始化 */

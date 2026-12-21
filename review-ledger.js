@@ -261,6 +261,9 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
       issue.occurrences = Array.isArray(issue.occurrences) ? issue.occurrences : [];
       issue.occurrences.push({ round, headSha: sha, outcome });
       issue.fixRounds = Array.isArray(issue.fixRounds) ? issue.fixRounds : [];
+      if (issue.lastFixMode === undefined) issue.lastFixMode = null;
+      if (!Number.isFinite(Number(issue.manualFixAttempts))) issue.manualFixAttempts = 0;
+      if (!Array.isArray(issue.manualFixRounds)) issue.manualFixRounds = [];
       issue.status = issueStatusForBlocking(blocking.has(finding.severity), issue.fixRounds.length > 0);
       issue.reason = null;
     } else {
@@ -287,6 +290,9 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
         resolvedHeadSha: null,
         lastFixRound: null,
         lastFixSha: null,
+        lastFixMode: null,
+        manualFixAttempts: 0,
+        manualFixRounds: [],
         reopenCount: 0,
         reason: null,
       };
@@ -368,7 +374,13 @@ export function completeFix(ledgerInput, round, issueIds, options = {}) {
   if (!Array.isArray(ledger.pushedFixRounds)) ledger.pushedFixRounds = [];
   for (const issue of ledger.issues || []) {
     if (!targets.has(issue.id)) continue;
-    if (issue.status !== ISSUE_STATUS.FIXING) continue;
+    // 推送失败后问题已收口为 UNRESOLVED(reason=push_failed)；用户重新推送成功时，
+    // 同一轮修复的这些问题需要重新进入「待复审」，否则复审永远无法把它们标绿。
+    const retryablePushFailure = outcome === 'pushed'
+      && issue.status === ISSUE_STATUS.UNRESOLVED
+      && issue.reason === 'push_failed'
+      && (!issue.lastFixRound || Number(issue.lastFixRound) === Number(round));
+    if (issue.status !== ISSUE_STATUS.FIXING && !retryablePushFailure) continue;
     if (outcome === 'pushed') {
       issue.status = ISSUE_STATUS.PENDING_REVIEW;
       issue.lastFixSha = commitSha;
@@ -396,6 +408,99 @@ export function completeFix(ledgerInput, round, issueIds, options = {}) {
 }
 
 /**
+ * 开始一轮用户手动发起的定向修复：只针对选中的非阻塞建议。
+ * 自动修复（beginFix）不会处理 advisory，手动修复则把它置为 fixing 并保留可再次发起的记录。
+ */
+export function beginManualAdvisoryFix(ledgerInput, round, issueId) {
+  const ledger = clone(ledgerInput);
+  const issue = (ledger.issues || []).find((item) => item.id === issueId);
+  if (!issue) return ledger;
+  if (issue.status !== ISSUE_STATUS.ADVISORY) return ledger;
+  issue.status = ISSUE_STATUS.FIXING;
+  issue.fixRounds = Array.isArray(issue.fixRounds) ? issue.fixRounds : [];
+  if (!issue.fixRounds.includes(round)) issue.fixRounds.push(round);
+  issue.manualFixRounds = Array.isArray(issue.manualFixRounds) ? issue.manualFixRounds : [];
+  if (!issue.manualFixRounds.includes(round)) issue.manualFixRounds.push(round);
+  issue.manualFixAttempts = (Number(issue.manualFixAttempts) || 0) + 1;
+  issue.lastFixRound = round;
+  issue.lastFixSha = null;
+  issue.lastFixMode = 'manual_advisory';
+  issue.reason = null;
+  return ledger;
+}
+
+/**
+ * 结束一轮手动定向修复。
+ * outcome: pushed（已推送，等待复审）| push_failed（本地已提交但推送失败）
+ *          | failed（模型/测试/提交失败）| cancelled（用户取消）| review_failed（已推送但复审未完成）
+ * 无论哪种失败，建议都保持非阻塞（advisory），不影响合并；只有 pushed 才进入待复审并计入 pushedFixRounds。
+ */
+export function completeManualAdvisoryFix(ledgerInput, round, issueId, options = {}) {
+  const ledger = clone(ledgerInput);
+  const issue = (ledger.issues || []).find((item) => item.id === issueId);
+  if (!issue) return ledger;
+  const outcome = options.outcome || 'pushed';
+  const commitSha = options.commitSha || null;
+  const current = issue.status === ISSUE_STATUS.FIXING || issue.status === ISSUE_STATUS.PENDING_REVIEW || issue.status === ISSUE_STATUS.ADVISORY;
+  if (!current) return ledger;
+  if (!Array.isArray(ledger.pushedFixRounds)) ledger.pushedFixRounds = [];
+  if (!ledger.pushedFixCommits || typeof ledger.pushedFixCommits !== 'object') ledger.pushedFixCommits = {};
+  issue.lastFixRound = round;
+  issue.lastFixMode = 'manual_advisory';
+  if (!Array.isArray(issue.manualFixRounds)) issue.manualFixRounds = [];
+  if (!issue.manualFixRounds.includes(round)) issue.manualFixRounds.push(round);
+  if (!(Number(issue.manualFixAttempts) > 0)) issue.manualFixAttempts = 1;
+  if (outcome === 'pushed') {
+    issue.status = ISSUE_STATUS.PENDING_REVIEW;
+    issue.lastFixSha = commitSha;
+    issue.reason = null;
+    if (!ledger.pushedFixRounds.includes(round)) ledger.pushedFixRounds.push(round);
+    // 记录本轮推送对应的提交，后续复审只有在 headSha 与该提交一致时才可结案。
+    if (commitSha) ledger.pushedFixCommits[round] = commitSha;
+  } else if (outcome === 'push_failed') {
+    issue.status = ISSUE_STATUS.ADVISORY;
+    issue.lastFixSha = commitSha;
+    issue.reason = 'manual_push_failed';
+  } else if (outcome === 'review_failed') {
+    issue.status = ISSUE_STATUS.ADVISORY;
+    issue.lastFixSha = commitSha;
+    issue.reason = 'manual_review_failed';
+    // 代码已经推送，但复审没有完成，因此仍计入推送轮次（供后续复审识别新提交），
+    // 同时问题保持 advisory，用户可以再次修复或重新审查。
+    if (commitSha && !ledger.pushedFixRounds.includes(round)) ledger.pushedFixRounds.push(round);
+    if (commitSha) ledger.pushedFixCommits[round] = commitSha;
+  } else if (outcome === 'cancelled') {
+    issue.status = ISSUE_STATUS.ADVISORY;
+    issue.lastFixSha = commitSha;
+    issue.reason = 'manual_cancelled';
+    // 若取消发生在推送之后，提交已在远端；保留提交映射供后续重新审查时识别。
+    if (commitSha) ledger.pushedFixCommits[round] = commitSha;
+  } else {
+    issue.status = ISSUE_STATUS.ADVISORY;
+    issue.lastFixSha = null;
+    issue.reason = options.reason || 'manual_fix_failed';
+  }
+  return ledger;
+}
+
+/**
+ * 是否可以手动发起（或再次发起）某条建议的定向修复。
+ * 只允许当前仍为非阻塞建议、且仍被最新一轮复审报告的问题。正在修复或待复审的
+ * 建议不是 advisory，因此不会重复发起；修复失败、推送失败、取消或复审后仍报告
+ * 时建议回到 advisory，可以再次发起。
+ */
+export function canManualAdvisoryFix(ledgerInput, issueNo) {
+  const ledger = ledgerInput || {};
+  const issues = Array.isArray(ledger.issues) ? ledger.issues : [];
+  const issue = issues.find((item) => String(item.no) === String(issueNo) || item.id === issueNo);
+  if (!issue || issue.status !== ISSUE_STATUS.ADVISORY) return false;
+  const latestRound = issues.reduce((max, item) => Math.max(max, Number(item.lastReportedRound) || 0), 0);
+  const reportedRound = Number(issue.lastReportedRound) || 0;
+  if (reportedRound === 0 || reportedRound !== latestRound) return false;
+  return reportedRound === latestRound;
+}
+
+/**
  * 流程结束时收口台账。
  * status: clean | issues_found | max_rounds | blocked | push_failed | cancelled | interrupted | ...
  */
@@ -405,6 +510,10 @@ export function finalizeLedger(ledgerInput, options = {}) {
   const reason = options.reason || '';
   for (const issue of ledger.issues || []) {
     const blocking = ['blocker', 'high'].includes(normalizeSeverityValue(issue.severity));
+    // 手动定向修复由 runManualAdvisoryFix 自己收口：任务级取消/中断/收尾不能把
+    // 正在手动修复的建议改成待修复阻塞项，也不能丢掉待复审的手动修复检查点。
+    if (issue.lastFixMode === 'manual_advisory'
+      && (issue.status === ISSUE_STATUS.FIXING || issue.status === ISSUE_STATUS.PENDING_REVIEW)) continue;
     if (status === 'max_rounds') {
       if (issue.status === ISSUE_STATUS.STILL_OPEN) {
         issue.reason = 'max_rounds';
@@ -462,10 +571,33 @@ export function issueNote(issue, jobStatus = '') {
     return issue.resolvedByRound ? `第 ${issue.resolvedByRound} 轮复审未再报告` : '后续复审未再报告';
   }
   if (status === ISSUE_STATUS.ADVISORY) {
+    if (issue.lastFixMode === 'manual_advisory') {
+      if (issue.reason === 'manual_push_failed') {
+        return `手动修复已提交到本地 ${shortSha(issue.lastFixSha)}，但推送失败，仍为非阻塞建议`;
+      }
+      if (issue.reason === 'manual_review_failed') {
+        return `手动修复已推送到 ${shortSha(issue.lastFixSha)}，但复审未完成，仍为非阻塞建议`;
+      }
+      if (issue.reason === 'manual_cancelled') {
+        return issue.lastFixSha ? '手动修复已推送，但复审已取消，仍为非阻塞建议' : '手动修复已取消，仍为非阻塞建议';
+      }
+      if (issue.reason === 'manual_test_failed') return '手动修复未通过本地测试，仍为非阻塞建议';
+      if (issue.reason === 'manual_commit_failed') return '手动修复提交失败，仍为非阻塞建议';
+      if (issue.reason === 'manual_fix_failed') return '手动修复失败，仍为非阻塞建议';
+      if (issue.manualFixAttempts > 0 && issue.lastFixRound && issue.lastReportedRound > issue.lastFixRound) {
+        return `第 ${issue.lastReportedRound} 轮复审仍报告 · 已尝试手动修复，可再次发起`;
+      }
+    }
     return issue.lastReportedRound > issue.firstRound ? `第 ${issue.lastReportedRound} 轮复审仍报告 · 不阻塞合并` : '非阻塞建议 · 不自动修复';
   }
   if (status === ISSUE_STATUS.FIXING) {
     const round = issue.lastFixRound ?? issue.fixRounds?.[issue.fixRounds.length - 1] ?? issue.lastReportedRound;
+    const manual = issue.lastFixMode === 'manual_advisory';
+    if (manual) {
+      if (jobStatus === 'paused') return `用户手动请求修复 · 第 ${round} 轮定向修复已暂停，进度已保留`;
+      if (jobStatus === 'interrupted') return `用户手动请求修复 · 第 ${round} 轮定向修复已中断，可恢复`;
+      return `用户手动请求修复 · 第 ${round} 轮定向修复进行中…`;
+    }
     if (jobStatus === 'paused') return `第 ${round} 轮修复已暂停，进度已保留`;
     if (jobStatus === 'interrupted') return `第 ${round} 轮修复被中断，可继续审查`;
     if (issue.lastReportedRound === round && issue.firstRound < round) return `第 ${round} 轮复审再次报告 · 正在第 ${round} 轮修复`;
@@ -473,6 +605,9 @@ export function issueNote(issue, jobStatus = '') {
   }
   if (status === ISSUE_STATUS.PENDING_REVIEW) {
     const fixRound = issue.lastFixRound ?? issue.lastReportedRound;
+    if (issue.lastFixMode === 'manual_advisory') {
+      return `手动修复已推送到 ${shortSha(issue.lastFixSha)}，等待第 ${fixRound + 1} 轮复审`;
+    }
     return `修复已推送到 ${shortSha(issue.lastFixSha)}，等待第 ${fixRound + 1} 轮复审`;
   }
   if (status === ISSUE_STATUS.UNRESOLVED) {
@@ -503,17 +638,29 @@ export function issueNote(issue, jobStatus = '') {
 /** 用台账当前状态刷新每轮发现里的 status / note，供快照与 UI 使用。 */
 export function decorateRounds(issues, rounds, jobStatus = '') {
   const byId = new Map((issues || []).map((issue) => [issue.id, issue]));
-  return (Array.isArray(rounds) ? rounds : []).map((round) => ({
+  const list = Array.isArray(rounds) ? rounds : [];
+  const latestRound = list.reduce((max, round) => Math.max(max, (Number(round?.round) || 0) + 1), 0);
+  return list.map((round) => ({
     ...round,
     findings: (Array.isArray(round.findings) ? round.findings : []).map((finding) => {
       const issue = byId.get(finding.id);
       if (!issue) return { ...finding };
+      const displayRound = (Number(round.round) || 0) + 1;
+      // 是否可发起手动定向修复取决于问题「当前」状态与任务是否空闲，而不是它
+      // 出现在哪一轮。同一个建议若在多轮复审中被再次报告，每个报告过它的
+      // 轮次卡片都应能发起修复；修复对象始终是台账里这一条的当前状态。
+      const canFix = latestRound > 0
+        && issue.status === ISSUE_STATUS.ADVISORY
+        && jobStatus === 'clean';
       return {
         ...finding,
         id: issue.id,
         no: issue.no,
         status: issue.status,
         note: issueNote(issue, jobStatus),
+        manualFix: issue.lastFixMode === 'manual_advisory',
+        canFix,
+        fixLabel: issue.manualFixAttempts > 0 ? '再次修复' : '修复此建议',
       };
     }),
   }));
@@ -533,6 +680,10 @@ export function summarizeLedger(ledger, job = {}) {
   const fixCount = Array.isArray(job.fixRounds) ? job.fixRounds.length : 0;
   const advisory = counts.advisory || 0;
   const resolved = counts.resolved || 0;
+  const manualAdvisories = issues.filter((issue) => issue.status === ISSUE_STATUS.ADVISORY && issue.lastFixMode === 'manual_advisory');
+  const manualResolved = issues.filter((issue) => issue.status === ISSUE_STATUS.RESOLVED && issue.lastFixMode === 'manual_advisory' && issue.resolvedByRound);
+  const manualStill = manualAdvisories.filter((issue) => !issue.reason && issue.lastReportedRound > (issue.lastFixRound || 0));
+  const manualInfo = job.manualAdvisory && typeof job.manualAdvisory === 'object' ? job.manualAdvisory : null;
   let note;
   if (['clean', 'awaiting_merge', 'merged', 'merged_local'].includes(status)) {
     const unconfirmed = issues
@@ -541,7 +692,22 @@ export function summarizeLedger(ledger, job = {}) {
     const conclusion = unconfirmed
       ? `最近一轮审查未报告阻塞问题，此前的阻塞问题 ${unconfirmed} 尚未确认解决`
       : '阻塞问题均已解决';
-    note = `${conclusion}${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
+    const unconfirmedClause = unconfirmed ? ` 另外，此前的阻塞问题 ${unconfirmed} 尚未确认解决。` : '';
+    if (manualStill.length) {
+      const first = manualStill[0];
+      note = `第 ${first.lastReportedRound} 轮复审仍报告建议 #${first.no}：保持非阻塞建议，不影响合并；可再次发起修复或人工处理。${unconfirmedClause}`;
+    } else if (manualAdvisories.some((issue) => issue.reason === 'manual_push_failed')) {
+      const failed = manualAdvisories.filter((issue) => issue.reason === 'manual_push_failed').map((issue) => `#${issue.no}`).join('、');
+      note = `手动修复建议 ${failed} 已提交到本地，但推送失败；仍为非阻塞建议，可再次发起修复或人工处理。${unconfirmedClause}`;
+    } else if (manualAdvisories.length) {
+      const pending = manualAdvisories.map((issue) => `#${issue.no}`).join('、');
+      note = `手动修复建议 ${pending} 未完成，仍为非阻塞建议；可再次发起修复或人工处理。${unconfirmedClause}`;
+    } else if (!advisory && !unconfirmed && manualResolved.length && reviewCount > 0 && manualResolved.some((issue) => issue.resolvedByRound === reviewCount)) {
+      const last = manualResolved[manualResolved.length - 1];
+      note = `手动修复建议 #${last.no} 后，第 ${reviewCount} 轮复审未再报告；全部问题已解决。`;
+    } else {
+      note = `${conclusion}${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
+    }
   } else if (status === 'issues_found') {
     note = `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，未开启自动修复。`;
   } else if (status === 'push_failed') {
@@ -551,19 +717,34 @@ export function summarizeLedger(ledger, job = {}) {
     const open = issues.filter((issue) => issue.status === ISSUE_STATUS.STILL_OPEN || issue.status === ISSUE_STATUS.OPEN).map((issue) => `#${issue.no}`).join('、');
     note = `阻塞问题 ${open || ''} 在第 ${job.round || Math.max(1, reviewCount)} 轮复审中仍存在，已达最大修复轮次。`;
   } else if (status === 'paused') {
-    note = '已暂停：修复进度已保留，可继续审查。';
+    note = manualInfo
+      ? `手动修复非阻塞建议 #${manualInfo.issueNo || manualInfo.issueId} 已暂停，进度已保留，可继续修复。`
+      : '已暂停：修复进度已保留，可继续审查。';
   } else if (status === 'interrupted') {
-    note = '上次审查被中断，可从检查点继续。';
+    note = manualInfo
+      ? `手动修复非阻塞建议 #${manualInfo.issueNo || manualInfo.issueId} 被中断，可继续修复。`
+      : '上次审查被中断，可从检查点继续。';
   } else if (status === 'cancelled') {
     note = '审查已取消，未确认的问题保留在台账中。';
   } else if (status === 'blocked') {
     note = `流程已中止：${String(job.message || job.error || '请查看日志').replace(/[。.]$/, '')}。`;
   } else if (status === 'running') {
-    const fixing = issues.filter((issue) => issue.status === ISSUE_STATUS.FIXING).map((issue) => `#${issue.no}`).join('、');
-    if (fixing) note = `第 ${job.round || fixCount || 1} 轮修复进行中：正在处理 ${fixing}。`;
-    else if (['reviewing', 'preparing', 'testing', 'committing', 'pushing', 'fetching'].includes(job.phase)) {
-      note = job.phase === 'reviewing' ? `正在进行第 ${Math.max(1, reviewCount + (job.phase === 'reviewing' ? 1 : 0))} 轮审查…` : `第 ${job.round || 1} 轮流程进行中…`;
-    } else note = '审查进行中…';
+    const manualFixing = issues.find((issue) => issue.status === ISSUE_STATUS.FIXING && issue.lastFixMode === 'manual_advisory');
+    if (manualInfo) {
+      const no = manualInfo.issueNo || (manualFixing ? manualFixing.no : manualInfo.issueId);
+      const round = Number(manualInfo.fixRound) || Number(job.round) || fixCount || 1;
+      if (job.phase === 'reviewing') note = `手动修复建议 #${no} 已推送，正在进行第 ${round + 1} 轮复审…`;
+      else if (job.phase === 'testing') note = `手动修复非阻塞建议 #${no}：正在运行本地测试…`;
+      else if (job.phase === 'committing') note = `手动修复非阻塞建议 #${no}：正在提交修复…`;
+      else if (job.phase === 'pushing') note = `手动修复非阻塞建议 #${no}：正在推送修复…`;
+      else note = `手动修复非阻塞建议 #${no} 进行中：只处理选中的建议，推送后进入第 ${round + 1} 轮复审。`;
+    } else {
+      const fixing = issues.filter((issue) => issue.status === ISSUE_STATUS.FIXING).map((issue) => `#${issue.no}`).join('、');
+      if (fixing) note = `第 ${job.round || fixCount || 1} 轮修复进行中：正在处理 ${fixing}。`;
+      else if (['reviewing', 'preparing', 'testing', 'committing', 'pushing', 'fetching'].includes(job.phase)) {
+        note = job.phase === 'reviewing' ? `正在进行第 ${Math.max(1, reviewCount + (job.phase === 'reviewing' ? 1 : 0))} 轮审查…` : `第 ${job.round || 1} 轮流程进行中…`;
+      } else note = '审查进行中…';
+    }
   } else if (!issues.length) {
     note = '尚无问题记录。';
   } else {
@@ -648,6 +829,22 @@ export function buildLedgerFromSnapshot(snapshot) {
   const applyFix = (fix) => {
     const fixRound = Number(fix.round);
     const ids = Array.isArray(fix.issueIds) && fix.issueIds.length ? fix.issueIds : matchFixTitles(ledger, fixRound, fix);
+    if (fix.mode === 'manual_advisory') {
+      const target = fix.targetIssueId || ids[0];
+      if (target) {
+        ledger = beginManualAdvisoryFix(ledger, fixRound, target);
+        const outcome = fixOutcomeForLegacy(fix, snapshot);
+        if (outcome === 'pushed' || outcome === 'cancelled' || outcome === 'push_failed' || outcome === 'failed') {
+          ledger = completeManualAdvisoryFix(ledger, fixRound, target, {
+            outcome,
+            commitSha: fix.commitSha || null,
+            reason: fix.status === 'test_failed' ? 'manual_test_failed' : 'manual_fix_failed',
+          });
+        }
+      }
+      processedFixes.add(fix);
+      return;
+    }
     ledger = beginFix(ledger, fixRound, ids);
     const outcome = fixOutcomeForLegacy(fix, snapshot);
     if (outcome) ledger = completeFix(ledger, fixRound, ids, { outcome, commitSha: fix.commitSha || null });

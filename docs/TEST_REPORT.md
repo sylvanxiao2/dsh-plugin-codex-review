@@ -368,3 +368,41 @@ npm --prefix codex-review test
 - `npm test` 退出码 0，面板 TDZ 检查通过。台账回归覆盖修复推送后复审仅报告一条改写的中等级建议，摘要仍列出未确认解决的原阻塞问题编号。无头 Chrome 通过现有临时脚本添加 `--no-sandbox`。
 - 隔离 DSH 加载本轮插件并进入 PR 详情。当前环境拒绝连接 GitHub GraphQL，详情显示「无法读取变更请求状态」，原生 PR 渲染门禁未通过。
 - 同一 DSH 页面使用临时右栏和只读快照，确认面板显示未确认解决的编号，并验证正序与倒序切换、审查日志与审查代码切换及模型设置展开。CDP 捕获的 `console.error` 和未捕获异常均为 0。截图与控制台记录保存在 `.tmp/round10-dsh/` 的 `native-pr.png`、`finding.png`、`logs.png`、`settings.png`、`native-console.json` 和 `cdp-console.json`。
+
+## 19. v3.6.0 非阻塞建议手动定向修复（2026-12-21）
+
+### 19.1 需求与实现
+
+- **需求**：用户反馈当前自动修复只处理阻塞问题，非阻塞建议不能修复、影响修复效果；确认原型后要求「更新 PRD、原型和测试用例，然后开始开发并测试」。最终口径：只有当前审查已通过（`clean`、无待处理阻塞、无运行中流程、评论非发布中、check-fix 无活跃写入）时，用户可针对单条非阻塞建议发起**手动定向修复**；不改变 `autoFix` 只读配置语义，不自动修复建议，不自动合并 PR。
+- **台账与入口**：`review-ledger.js` 的 `decorateRounds` 为所有报告过该建议且当前仍为 `advisory` 的历史/最新轮次行输出 `canFix`（同一问题编号跨轮保留，当前轮只保留一个按钮；已解决/已修复/已尝试仍报告可再次修复，失败/取消后可重试）。`review-service.js` 的 `canManualAdvisoryFix(job, issue)` 仅在 `job.status === 'clean'`、`issue.status === 'advisory'`、`issue.reportedRound === latestReviewRound`、无活跃手动修复时允许。`lastFixMode` 取 `null | 'auto' | 'manual_advisory'`，`manualFixAttempts` 每次发起即递增，暂停/恢复同一次尝试不重复递增。
+- **服务流程**：`fixAdvisoryPr(urlHint, issueNo)` 校验 `issueNo` 为正整数、状态/单写者/最新 `headSha`，通过后复用同一 `jobId` 与已有问题编号：`beginFix` 只把选中的建议置 `fixing`，执行定向提示词（`runDshFix(..., { mode: 'manual_advisory', issue })` 或 Codex 修复）→ 已配置的 `prTestCommand` → 提交（`fix(codex-review): address advisory #N`）→ 推送到 PR 源分支 → 复审。无改动/模型或测试失败/提交失败记 `fix_failed` 且不推送；推送失败记 `push_failed`，保留本地提交 `commitSha`/`lastFixSha`，问题保持 `advisory` 并带 `reason: 'manual_push_failed'`；取消记 `cancelled`；推送成功记 `pushed`、问题 `pending_review`。只有推送后的新提交复审未再报告才转 `resolved`；复审仍报告回到 `advisory`，保留 `lastFixMode: 'manual_advisory'`、`lastFixRound` 与「已尝试手动修复」提示，并可再次修复。若复审出现新阻塞，沿用既有阻塞流程但**不**自动修复。`fixRounds[]` 增加 `mode: 'manual_advisory'`、`issueNos`、`status`、`commitSha`、`testOk`、`pushed`、`lastFixSha` 等字段，旧快照缺省按 `auto`/`null` 兼容。
+- **接口与客户端**：`/codex-review/pr-api` 新增 `action: 'fix-advisory'`（参数 `issueNo`），错误映射 400/404/409；`client.js` 在可修复的建议行渲染「修复此建议」（复审仍存在时为「再次修复」），点击打开 `role="dialog"` 确认弹层：标题「修复建议 #N」、正文「仅修复这一条非阻塞建议：<标题>」、步骤「模型修改代码 → 运行已配置的测试命令 → 提交并推送到 PR 源分支 → 自动复审」、说明「不会自动合并 PR，也不会改动其他未选中的建议。」按钮「取消」与「开始修复」（再次修复时为「再次修复」，请求中显示「正在开始…」并禁用）；Esc/遮罩可取消且无副作用。`fixRounds[]` 中手动记录渲染为「手动修复」卡片，与自动修复区分；进行中、推送失败、已解决、仍存在等状态由台账与修复记录还原。
+- **PR 评论**：`buildPrReviewComment` 保留逐轮审查/自动修复记录，并追加手动修复轮次、目标建议编号与最终状态；评论仍使用 marker 幂等更新。原型同步新增确认弹层与 `advisory_fixing` / `advisory_resolved` / `advisory_still` 场景，`PRD.md`、`TEST_CASES.md` 升至 v3.6.0 并标注已实现（覆盖缺口见第 18 节）。
+
+### 19.2 自动化验证（全部通过）
+
+- 在 `codex-review/` 执行 `node --check client.js` 通过；执行 `npm test` **退出码 0**（最终确认时间 2026-12-21 17:53 前，含确认按钮文案「开始修复」改动后复跑）。
+- 关键套件结果：`review-ledger` 22；`review-ledger-service` 7 scenarios；`pr-review` 15；`pr-api` **16**（新增 `7b`：`fix-advisory` 分发、非法 issueNo/冲突/未找到等映射）；`review-api` 7；`review-config` 7；`pr-autofix` 9；**`pr-advisory-fix` 4 scenarios 全通过**——`resolves after re-review`（同一 jobId、第 2 轮手动修复、推送后第 3 轮复审未再报告 → `resolved`，历史第 1 轮行同步显示已解决，`lastFixMode: 'manual_advisory'`，`manualFixAttempts: 1`，评论含「手动修复」「仅建议 #1」「已解决」）、`still reporting offers another attempt`（复审仍报告 → 回 `advisory`、`已尝试手动修复`、`fixLabel: '再次修复'`）、`failed local test stops before commit-push and leaves retryable`（`fix_failed`、无提交/推送、远端 head 不变、可重试）、`rejected while blocking issues remain`（仅 `clean` 可发起；`issueNo` 非正整数拒绝且不调用模型）；`pr-pause-resume` 6；`pr-pause-api` 4；`check-fix` 7；`check-fix-api` 2；`review-stepper` 1；`ci-fix-prototype` OK；`history` 6；`pr-detect` 20；`dock-panel` 全部通过（含历史轮次按钮、排序、原型手动建议场景、TDZ 静态门禁）；`prototype` 12 passed；`package contract` files=14 runtime_js=8。
+
+### 19.3 真实 DSH 渲染冒烟（强制门禁，已通过）
+
+- **隔离环境**：启动隔离 DSH Web（`DSH_HOME` 指向临时目录、`CODEX_REVIEW_STATE_DIR` 指向 `strategy #57` 状态快照的临时复制目录，避免读写用户真实插件状态；`codex.patch.yml` 中 `prComment: false`、`prAutoFix: true` 等配置为只读冒烟用），用无头 Chrome（CDP）打开代码审查页 → 粘贴并打开 `https://github.com/sylvanxiao2/strategy/pull/57`，关闭欢迎弹层后进入 PR 详情。
+- **挂载与内容**：右侧「代码审查」内嵌面板真实可见，显示「审查通过」、汇总「1 轮审查 · 0 轮修复」「建议 2」「阻塞问题均已解决，剩 2 条非阻塞建议。」以及第 1 轮代码审查卡（发现 2 个问题、`0 项阻塞 · 2 条建议`）；两条非阻塞建议行各显示「修复此建议」。面板未被移除，证明此前 TDZ 修复持续有效且 v3.6.0 新渲染代码未引入新的渲染期错误。
+- **交互**：真实点击第一条「修复此建议」→ 弹层标题「修复建议 #1」，正文为「仅修复这一条非阻塞建议：The pending-acceptance filter hides partially accepted stages」，步骤与「不会自动合并 PR，也不会改动其他未选中的建议。」文案齐全，按钮为「取消」「开始修复」；点击「取消」后弹层关闭、仍为 2 个「修复此建议」按钮且无请求副作用。点击「正序」→ `aria-pressed` 为 `倒序 false / 正序 true`；点击「倒序」→ 恢复 `倒序 true / 正序 false`。点击「审查日志 8」→ 显示「关键事件」「含技术输出」分段与「8 条事件」，可见第 1 轮代码审查分组及可读摘要；切回「代码审查」→ 时间线/问题行恢复（2 个修复按钮）；点击「⚙ 模型设置」→ 展开模型与轮次设置（可见「审查引擎」「修复轮次上限」「保存审查设置」）。**全程未点击「开始修复」「保存审查设置」「重新审查」「继续修复」等会触发真实模型或写入的按钮**。
+- **控制台**：CDP `Runtime.exceptionThrown`、`Runtime.consoleAPICalled(type=error/warning)`、`Log.entryAdded(level=error)` 从加载到全部交互结束计数均为 **0**；无 `Cannot access '...' before initialization`、无 `slot entry crashed in 'shell.overlay'`。原始记录见 `docs/prototype-shots/real-dsh-advisory-console.json`。
+- **截图证据**：`docs/prototype-shots/real-dsh-advisory-dock.png`（面板挂载）、`real-dsh-advisory-fix-modal.png`（确认弹层与「开始修复」）、`real-dsh-advisory-cancelled.png`（取消后）、`real-dsh-advisory-asc.png`（正序）、`real-dsh-advisory-logs.png`（结构化日志）、`real-dsh-advisory-settings.png`（模型设置展开）。
+
+### 19.4 未覆盖与限制
+
+- 自动化服务测试使用真实本地 bare Git 远端与 clone/commit/push，模型与 Forge 为模拟实现；**未在真实 PR 上触发真实模型**执行手动定向修复，未验证真实模型修复质量与评论发布。
+- 未自动化覆盖：过期 `headSha` 409、手动修复推送失败、取消/暂停/未推送中断恢复、提交或模型失败后的重试成功路径、复审出现新阻塞后的既有阻塞流程、并发请求竞争窗口；这些路径在服务代码中已实现但仅部分有单元级保证，`TEST_CASES.md` 第 18 节已逐条标注覆盖缺口。
+- 真实 DSH 冒烟仅验证 `clean` 状态下入口、确认弹层打开/取消、排序、日志与模型设置展开；进行中/失败/仍存在/已解决等状态的真实界面与点击「开始修复」后的端到端流程未在真实宿主演练。
+- 本轮改动（v3.6.0）已提交并推送到远端 PR 分支（合入前同步了远端第 1–9 轮自动修复提交）；`TEST_CASES.md` 中标注「部分自动化/未自动化」的用例需在后续迭代补齐。
+
+### 19.5 变基合并后复验（2026-12-21 18:45）
+
+- 将 v3.6.0 提交变基到远端第 1–9 轮自动修复提交 `50f6903` 时，解决 `client.js` 与 `docs/TEST_REPORT.md` 的冲突：保留 `blockStyle` 声明提前、轮次台账/日志/排序/继续修复，以及手动定向修复的确认弹层、问题详情与修复入口。解决冲突后的工作树执行 `npm test`，**退出码 0**，全部套件通过（含 `dock-panel` TDZ 静态门禁、`pr-advisory-fix`、原型 12 项）。
+- 在全新隔离 DSH（`DSH_HOME`、`CODEX_REVIEW_STATE_DIR` 均为临时目录，端口 `58615`）加载合并后的插件，用无头 Chrome（CDP 9333）重新打开 `https://github.com/sylvanxiao2/strategy/pull/57`。面板真实挂载并显示「审查通过」「审查与修复记录」「第 1 轮」、2 个可展开的「问题详情」以及 2 个「修复此建议」按钮；点击首条打开 `role="dialog"`，标题「修复建议 #1」，按钮为「取消」「开始修复」，取消后弹层关闭且仍为 2 个按钮。
+- 同一会话内切换「正序」「倒序」`aria-pressed` 正确；打开「审查日志 8」可见「关键事件 / 含技术输出」分段、分组「代码审查」「第 1 轮 · 代码审查」与可读事件「开始 PR 审查」「第 1 轮审查完成：发现 2 个问题」「PR 审查通过」；关键模式保留「已调用审查模型」摘要并折叠技术详情（技术 `<pre>` 为 0），切「含技术输出」后技术 `<pre>` 为 1；切回「代码审查」恢复时间线与 2 个修复按钮；展开「模型设置」显示保存按钮、修复轮次上限与审查引擎。**未点击开始修复、保存、重新审查等写入/模型操作**。
+- 控制台：CDP `Runtime.exceptionThrown`、`Runtime.consoleAPICalled(type=error/warning)`、`Log.entryAdded(level=error)` 全程均为 **0**；无 TDZ 报错或 `slot entry crashed in 'shell.overlay'`。原始记录见 `docs/prototype-shots/real-dsh-v3.6.0-console.json`。
+- 截图证据：`docs/prototype-shots/real-dsh-v3.6.0-dock.png`（面板挂载）、`real-dsh-v3.6.0-fix-modal.png`（确认弹层）、`real-dsh-v3.6.0-cancelled.png`（取消后）、`real-dsh-v3.6.0-asc.png` / `real-dsh-v3.6.0-desc.png`（排序）、`real-dsh-v3.6.0-logs.png`（关键事件日志）、`real-dsh-v3.6.0-logs-technical.png`（含技术输出）、`real-dsh-v3.6.0-settings.png`（模型设置展开）。

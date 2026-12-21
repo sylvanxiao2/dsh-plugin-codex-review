@@ -369,6 +369,60 @@ try {
   }
 
   // 8. Static client contract: automatic entry uses the API, not slash commands, and never blocks with a backdrop.
+  // 7b. 「修复此建议」动作：校验 issueNo、分发 fix-advisory，并映射 409/404。
+  {
+    const calls = [];
+    const fake = {
+      async fixAdvisoryPr(url, issueNo) {
+        calls.push({ url, issueNo });
+        return { jobId: 'pr-same', status: 'running', phase: 'preparing' };
+      },
+      getReviewConfig() { return { maxRounds: 3 }; },
+    };
+    const { server, base } = await listen(createPrApiHandler(fake));
+    try {
+      const url = 'https://github.com/acme/demo/pull/151';
+      const ok = await call(base, { body: { action: 'fix-advisory', url, issueNo: 2 } });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json.ok, true);
+      assert.equal(ok.json.snapshot.status, 'running');
+      assert.deepEqual(calls, [{ url, issueNo: 2 }]);
+
+      for (const bad of [undefined, null, 0, -1, 1.5, '2']) {
+        const body = { action: 'fix-advisory', url };
+        if (bad !== undefined) body.issueNo = bad;
+        const invalid = await call(base, { body });
+        assert.equal(invalid.status, 400, `issueNo=${String(bad)} must be rejected`);
+        assert.equal(invalid.json.error.code, 'invalid_request');
+      }
+      assert.equal(calls.length, 1, 'invalid issueNo must not reach the service');
+
+      fake.fixAdvisoryPr = async () => {
+        throw new Error('只有当前审查已通过且没有待处理阻塞问题，才能手动修复非阻塞建议。');
+      };
+      const conflict = await call(base, { body: { action: 'fix-advisory', url, issueNo: 1 } });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.json.error.code, 'conflict');
+
+      fake.fixAdvisoryPr = async () => {
+        throw new Error('PR 已有新的提交，无法修复旧审查中的建议；请重新审查最新提交。');
+      };
+      const stale = await call(base, { body: { action: 'fix-advisory', url, issueNo: 1 } });
+      assert.equal(stale.status, 409);
+
+      fake.fixAdvisoryPr = async () => {
+        throw new Error('没有找到这条建议：它可能不是非阻塞建议，或已被解决。');
+      };
+      const missing = await call(base, { body: { action: 'fix-advisory', url, issueNo: 99 } });
+      assert.equal(missing.status, 404);
+      assert.equal(missing.json.error.code, 'not_found');
+      pass('fix-advisory validates issueNo, dispatches to fixAdvisoryPr and maps 409/404');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  // 8. Static client contract: automatic entry uses the API, not slash commands, and never blocks with a backdrop.
   {
     const client = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
     assert.match(client, /const autoTarget = active \? \(String\(url \|\| ''\)\.trim\(\) \|\| detectedUrl\) : '';/);

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import {
   ISSUE_STATUS,
   beginFix,
+  beginManualAdvisoryFix,
   buildLedgerFromSnapshot,
   completeFix,
+  completeManualAdvisoryFix,
   decorateRounds,
   emptyLedger,
   finalizeLedger,
@@ -653,6 +655,35 @@ test('日志分组：按来源与轮次分组并按首事件 seq 排序，标题
   const runningJob = { logs: [], logEvents: [], logSeq: 0 };
   createLogEventHandle(runningJob, { source: 'fix', round: 1, phase: 'fix', level: 'running', text: '正在修复 1 个阻塞问题' }, options);
   assert.equal(groupLogEvents(runningJob.logEvents)[0].running, true);
+});
+
+test('手动定向修复：推送后记录提交映射，仅该提交的复审未再报告才结案', () => {
+  let ledger = recordReview(emptyLedger(), 1, 'sha-a', [A, B], new Set(['high'])).ledger;
+  const advisory = ledger.issues.find((issue) => issue.no === 2);
+  ledger = beginManualAdvisoryFix(ledger, 2, advisory.id);
+  ledger = completeManualAdvisoryFix(ledger, 2, advisory.id, { outcome: 'pushed', commitSha: 'sha-b' });
+  assert.equal(ledger.pushedFixCommits[2], 'sha-b');
+  assert.equal(ledger.issues.find((issue) => issue.id === advisory.id).status, ISSUE_STATUS.PENDING_REVIEW);
+
+  // 推送后的新提交复审未再报告建议 → 结案。
+  const resolved = recordReview(ledger, 3, 'sha-b', [A], new Set(['high'])).ledger;
+  const closed = resolved.issues.find((issue) => issue.id === advisory.id);
+  assert.equal(closed.status, ISSUE_STATUS.RESOLVED);
+  assert.equal(closed.resolvedByRound, 3);
+
+  // 复审仍报告 → 回到 advisory；同一提交重复审查（没有新的修复推送）不能结案。
+  const still = recordReview(ledger, 3, 'sha-b', [A, B], new Set(['high'])).ledger;
+  assert.equal(still.issues.find((issue) => issue.id === advisory.id).status, ISSUE_STATUS.ADVISORY);
+  const repeated = recordReview(still, 4, 'sha-b', [A], new Set(['high'])).ledger;
+  assert.equal(repeated.issues.find((issue) => issue.id === advisory.id).status, ISSUE_STATUS.ADVISORY);
+
+  // 已推送但复审未完成 / 推送后取消：仍保留提交映射，供后续重新审查识别。
+  for (const outcome of ['review_failed', 'cancelled']) {
+    let next = beginManualAdvisoryFix(recordReview(emptyLedger(), 1, 'sha-a', [B], new Set(['high'])).ledger, 2, 'i1');
+    next = completeManualAdvisoryFix(next, 2, 'i1', { outcome, commitSha: 'sha-r' });
+    assert.equal(next.pushedFixCommits[2], 'sha-r');
+    assert.equal(next.issues.find((issue) => issue.id === 'i1').status, ISSUE_STATUS.ADVISORY);
+  }
 });
 
 console.log(`\nreview-ledger: ${passed} passed`);

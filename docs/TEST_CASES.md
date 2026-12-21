@@ -1,7 +1,7 @@
 # 代码审查插件测试用例集
 
-> 对应需求：[PRD v3.5.1](./PRD.md) ｜ 被测版本：`dsh-plugin-codex-review` 1.0.0（当前实现：PR 详情页内嵌双 Tab 面板、检查失败自动修复、默认只读、审查台账与可读日志、轮次用尽后同一任务继续修复、真实 DSH 运行时渲染稳定性修复）  
-> 环境：Windows 11 / Node.js v24.22.1 / Git 2.56.0 / DSH Electron GUI  
+> 对应需求：[PRD v3.6.0](./PRD.md) ｜ 被测版本：`dsh-plugin-codex-review` 1.0.0（v3.5.1 已实现基线：PR 详情页内嵌双 Tab 面板、检查失败自动修复、默认只读、审查台账与可读日志、轮次用尽后同一任务继续修复、真实 DSH 运行时渲染稳定性修复；**v3.6.0「非阻塞建议手动定向修复」已实现，第 18 节按用例给出自动化与实机覆盖情况，未覆盖项不代表已执行或已通过**）
+> 环境：Windows 11 / Node.js v24.22.1 / Git 2.56.0 / DSH Electron GUI
 > 用例编号规则：`TC-<模块>-<序号>`；优先级 P0（发布阻断）、P1（核心回归）、P2（增强/边界）。
 
 ## 1. 测试策略
@@ -19,7 +19,7 @@
 
 **通过判定**：实际结果与期望完全一致；无未处理异常、超时或残留进程；日志/状态无敏感信息；失败用例须有缺陷记录与回归结果。
 
-> **每次测试必跑门禁（v3.5.1 起强制）**：任何一次测试（无论是否改动了 `client.js`、任何一次 `npm test`、发布前检查、DSH 升级后回归）都必须同时完成 L6 的 `TC-RENDER-01/02/03`。`npm test` 全绿、`node --check` 通过、原型测试通过**都不能替代**真实 DSH 渲染冒烟；若面板未实际出现、控制台出现 `Cannot access '...' before initialization`、`slot entry crashed` 或其他异常，本次测试直接判失败。执行步骤见第 17 节，自动化静态防回归为 `test/dock-panel.test.mjs` 的 TDZ 用例。
+> **每次测试必跑门禁（v3.5.1 起强制）**：任何一次测试（无论是否改动了 `client.js`、任何一次 `npm test`、发布前检查、DSH 升级后回归）都必须同时完成 L6 的 `TC-RENDER-01/02/03`。`npm test` 全绿、`node --check` 通过、原型测试通过**都不能替代**真实 DSH 渲染冒烟；若面板未实际出现、控制台出现 `Cannot access '...' before initialization`、`slot entry crashed` 或其他异常，本次测试直接判失败。执行步骤见第 17 节，自动化静态防回归为 `test/dock-panel.test.mjs` 的 TDZ 用例。v3.6.0 手动定向修复涉及 PR 面板按钮、确认弹层与状态展示，实现后同样必须执行本门禁并完成第 18 节 `TC-ADV-20`，不得以单测或原型测试替代真实 DSH 冒烟。
 
 ## 2. 引擎选择与 DSH 模型调用（ENG）
 
@@ -201,6 +201,7 @@
 | FR-09 工具与命令（默认关闭） | TC-INT-01~14、TC-E2E-02~04 |
 | FR-10 配置与安全 | TC-ENG-04~07、TC-ENG-15~17、TC-PROTO-13、TC-FIX-02~05、TC-GIT-04/06~09、TC-ST-11、TC-CFG-01~05 |
 | FR-11 内置 PR 卡片审查动作与选中 PR 作用域 | TC-MPR-01~05、TC-PR-13~15、TC-PRAPI-04/05、TC-PROTO-15 |
+| FR-15 非阻塞建议手动定向修复（v3.6.0，已实现） | TC-ADV-01~20、TC-E2E-06、TC-RENDER-01~03 |
 | 非功能/可访问性/性能 | TC-ST-05/09/11/12、TC-REV-11/13、TC-PROTO-10~12、TC-RENDER-01~03 |
 
 ## 11. 远程 PR 审查服务（PR-REVIEW，v1.2 增补；v1.4 兼容只读与自动修复）
@@ -253,7 +254,7 @@
 
 ## 12. PR 审查 Host API（PR-API，v1.3 增补；v1.4 回归）
 
-> 自动化：`codex-review/test/pr-api.test.mjs`（15 个场景，全部通过；v3.5 新增 `continue` 动作分发与 409 冲突映射）。使用真实本地 HTTP 服务、模拟 Forge 与可取消的延迟模拟 DSH 流，不调用真实模型或托管平台；真实 GUI 验收见 [TEST_REPORT.md](./TEST_REPORT.md)。
+> 自动化：`codex-review/test/pr-api.test.mjs`（16 个场景，全部通过；v3.5 新增 `continue` 动作分发与 409 冲突映射；v3.6.0 新增 `fix-advisory` 动作分发、参数校验与错误映射）。使用真实本地 HTTP 服务、模拟 Forge 与可取消的延迟模拟 DSH 流，不调用真实模型或托管平台；真实 GUI 验收见 [TEST_REPORT.md](./TEST_REPORT.md)。v3.6.0 `fix-advisory` 的覆盖情况见第 18 节 `TC-ADV-03`。
 
 | 编号 | 优先级 | 标题 | 步骤 / 输入 | 期望结果 | 自动化映射 |
 | --- | --- | --- | --- | --- | --- |
@@ -354,3 +355,30 @@
 2. **环境**：优先使用真实 DSH 桌面窗口；无人值守时可用隔离 DSH 实例 + 无头 Chrome/CDP（不得改动用户真实 profile/PR 数据）。打开页面后先清空/记录起始时间，便于只统计本次渲染产生的错误。
 3. **失败处理**：若真实 DSH 冒烟失败，不得以单测/原型测试通过为由放行；保留控制台原始错误、堆栈、截图，修复后同时补一条能复现该异常的回归测试（静态或运行时），再重跑全部门禁。
 4. **变更范围不豁免**：即使本次只改服务端、文档或样式，也必须在完整测试时跑 TC-RENDER-02/03；这是对“以后每一次测试都测这一块”的落地口径。
+
+## 18. 非阻塞建议手动定向修复（ADV，v3.6.0 新增；已实现，覆盖情况见下表）
+
+> 对应需求：[PRD v3.6.0](./PRD.md) FR-15、§7.4、§8.5、§10 验收项 19–23。**状态说明：功能已实现，下表末列逐条标注自动化/实机执行情况；未自动化或仅部分覆盖的用例不代表已通过。** 实际执行：`npm test` 全绿；`test/pr-advisory-fix.test.mjs` 覆盖成功闭环、复审仍存在、测试失败与入口校验 4 个场景；`test/pr-api.test.mjs` 新增 7b 场景；真实 DSH 隔离冒烟验证 clean 状态按钮、确认弹层打开/取消、日志/模型设置/排序与控制台零异常（详见 [TEST_REPORT.md §19](./TEST_REPORT.md)）。未在真实 PR 点击确认修复或调用真实模型/推送。通用前置条件、独立临时仓库与清理要求沿用第 1 节；涉及真实 DSH 的用例还必须遵守第 17 节强制渲染冒烟门禁。
+
+| 编号 | 优先级 | 标题 | 前置条件 / 步骤 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-ADV-01 | P0 | 入口条件与全轮次按钮可见性 | 构造 PR 任务：最近一次审查 `status='clean'`、无待处理阻塞、`prCommentPending=false`、无运行中流程、check-fix 无活跃写入；台账含 `advisory` #1（首次）与 #2（已尝试手动修复且最新复审仍报告），另以独立夹具包含 `resolved` 与阻塞问题。展开面板查看当前轮与历史轮问题行；再分别令自动修复运行中、等待复审、`prCommentPending=true`、check-fix 活跃写入、任务非 `clean`、请求处理中 | 条件满足时所有轮次的每个 `advisory` 行均显示按钮：历史轮次同一问题显示同一按钮（同一 `issueId` 与文案），当前轮同一问题重复报告仍只有一个按钮；#1 为「修复此建议」，#2 为「再次修复」；`resolved`、阻塞问题不显示；任一条件不满足或请求处理中隐藏或禁用且不可发起；任务 `clean` 后仍可对另一条 `advisory` 发起，已 `resolved` 无按钮 | 部分自动化：`pr-advisory-fix.test.mjs` 场景 1/2 覆盖 clean 只读入口、两轮问题行 canFix/fixLabel；真实 DSH 冒烟验证 clean 状态按钮可见；自动修复运行中、评论发布中、check-fix 活跃写入、请求处理中禁用未自动化。 |
+| TC-ADV-02 | P0 | 确认对话框文案与取消无副作用 | 条件满足，点击 #1「修复此建议」；核对弹层；点「取消」；重开按 Esc；重开点击遮罩；监控 `fix-advisory` 请求与快照/评论/日志；再对已尝试的 #2 打开弹层核对主按钮 | 弹层标题「修复建议 #1」，正文「仅修复这一条非阻塞建议：<标题>」；步骤「模型修改代码 → 运行已配置的测试命令 → 提交并推送到 PR 源分支 → 自动复审」；补充说明「不会自动合并 PR，也不会改动其他未选中的建议。」；首次按钮「取消」「开始修复」，再次修复时确认按钮为「再次修复」；取消/Esc/遮罩均关闭弹层，不发送 `fix-advisory` 请求，任务/问题/评论/日志等状态不变；仅点击确认按钮才发送一次请求 | 原型自动化：`dock-panel.test.mjs` 检查弹层标题/正文/步骤/按钮、Esc/取消/遮罩与确认文案；真实 DSH 冒烟验证打开与取消无副作用；真实 DSH 中逐项文案核对与请求计数未自动化。 |
+| TC-ADV-03 | P0 | `fix-advisory` API 校验、白名单与错误映射 | 启动真实本地 HTTP 路由与模拟 Forge/服务；POST 合法 `{action:'fix-advisory', url, issueId}`；分别提交缺 `url`、缺 `issueId`、非法 `issueId`、未知 action、任务不存在、问题不存在、任务非 `clean`、评论发布中、有运行中流程、check-fix 活跃写入；静态/行为检查 `pr-api.js` 白名单与错误映射 | 合法请求返回 200、`{ok:true, state:snapshot}`，`state` 反映任务/问题/修复记录更新；错误体为 `{ok:false,error:{code,message}}`；参数问题 400；任务/问题不存在 404 或 409 并说明；状态不满足 409；`message` 用户可读；`fix-advisory` 在白名单中；所有拒绝路径无状态/分支/评论副作用，不新建任务 | 部分自动化：`pr-api.test.mjs` 7b 覆盖合法请求、非法 issueNo、未知/非法 action、任务/问题不存在、评论发布中、运行中；`pr-advisory-fix.test.mjs` 场景 4 覆盖非 clean 409 与非法 issueNo。缺 url、check-fix 活跃写入未单独自动化。 |
+| TC-ADV-04 | P0 | 同一任务单写者与重复请求拒绝 | 令任务分别处于自动修复运行中、等待复审、继续修复运行中、手动修复运行中、恢复运行中；在各状态发送 `fix-advisory`；另对同一 `clean` 任务并发发送两次 `fix-advisory`（慢模型/慢测试放大窗口），观察 `jobId`、修复记录、提交/推送次数与 PR head | 同一任务同一时间仅一个修复流程运行；上述运行中/等待复审/发布中/check-fix 写入状态下发起被拒（409 或幂等拒绝）；并发重复请求最多一个实际执行，其余 409 或幂等拒绝；不产生并发写入、重复 commit/push 或额外修复记录；`jobId` 不变，不自动处理其它 `advisory` | 未自动化：并发重复请求与自动/继续/恢复运行中互斥依赖现有锁与代码审查；仅覆盖评论发布中/运行中拒绝。 |
+| TC-ADV-05 | P0 | 过期 head 拒绝并提示重新审查 | `clean` 任务记录 `job.pr.headSha=A`；将模拟 Forge 远端最新 head 改为 B（或向隔离远端源分支追加提交）；在发起前及准备/执行前分别调用 `fix-advisory`；检查任务、台账、评论、日志、隔离工作区与远端分支 | 返回 409，`message` 提示先「重新审查」最新提交；不修改任务/台账/评论/日志，不改 PR 分支；不基于旧 head 修改文件、提交或推送；不覆盖远端新提交 | 未自动化：head 漂移 409 与执行前校验尚无专项测试。 |
+| TC-ADV-06 | P0 | 只定向修复选中建议且不改变配置语义 | `clean` 任务含 #1、#2 两条 `advisory`（不同文件）及已解决历史阻塞 #3；分别以 `autoFix:false` 与 `autoFix:true` 运行；确认修复 #1；mock 模型捕获 prompt/edits，测试通过；检查 diff、commit、`fixRounds`、台账与配置/后续行为 | 模型 prompt 明确只修 #1、不处理 #2 或阻塞问题；仅 #1 对应文件被修改并提交，commit 只包含本次定向修复改动；#1 进入 `fixing` 后转 `pending_review`；#2 保持 `advisory`、无修复记录、仍可「修复此建议」；#3 不变；`autoFix`/只读配置未被改写，后续自动修复/只读语义保持原配置；不自动开始 #2 或其它修复，不合并 PR | 部分自动化：场景 1/2 验证只读配置（autoFix=false）下仅选中 #1 修复、不改其他建议；prompt 只修选中建议与 autoFix:true 对照未单独断言。 |
+| TC-ADV-07 | P0 | 成功闭环、推送成功与复审已解决 | `clean` 任务含 `advisory` #1；配置通过的测试命令；确认修复；mock 模型产生有效修改，测试成功，普通 push 成功；下一轮复审基于新 head 且不再报告 #1；轮询阶段/状态并在结束后检查 PR、评论与台账 | 同一 `jobId`；任务 `running`，`phase` 依次出现 `preparing/fixing/testing/committing/pushing/reviewing`；#1 先 `fixing`；commit 首行为 `fix(codex-review): address suggestion #1 (round N)`，轮次与既有自动轮次连续；推送后 #1 为 `pending_review`，说明「手动修复已推送到 <sha>，等待第 N 轮复审」；复审 `headSha` 为新提交且未再报告 → #1 `resolved`、`resolvedByRound=N`、说明含「第 N 轮复审未再报告」；任务回 `clean`；`lastFixMode='manual_advisory'`、`manualFixAttempts=1`；`fixRounds` 记录 `mode:'manual_advisory'`、`targetIssueId/targetIssueNo`、仅含 #1 的 `issueIds/issueNos`、`status:'pushed'`、`pushed:true`、`commitSha`、`testOk:true`；`merged=false`，不自动合并 PR | 已自动化（核心闭环）：场景 1 验证同 jobId、只读→手动修复→测试→推送→新 head 复审 clean、#1 resolved、resolvedByRound、manualFixAttempts=1、lastFixMode=manual_advisory、fixRounds mode/pushed/issueNos、不自动合并；阶段序列与提交标题未逐项断言。 |
+| TC-ADV-08 | P0 | 复审仍报告可再次修复，并保持其他建议可选 | 在已推送手动修复 #1 后，令下一轮复审仍报告 #1（非阻塞）；完成后检查状态、说明、计数、按钮；点击「再次修复」并确认，模型有效修改、测试通过、推送，再下一轮复审不再报告 #1；另准备仍为 `advisory` 的 #2，检查 #1 `resolved` 后的按钮 | 首次复审仍报告 → #1 回 `advisory`，`note` 表示「第 N 轮复审仍报告且已尝试手动修复」，`manualFixAttempts=1`，已推送修复记录保留，任务回 `clean`，按钮为「再次修复」；再次修复确认按钮为「再次修复」，同 `jobId`、编号仍为 #1、`manualFixAttempts=2`、轮次连续；二次复审未再报告 → #1 `resolved`、`resolvedByRound` 为该轮、不再显示按钮；#2 仍为 `advisory` 且显示「修复此建议」，不自动开始处理 #2 | 部分自动化：场景 2 验证复审仍报告→advisory、计数 1、保留推送记录、两轮均 canFix 且第 2 轮 fixLabel=再次修复；再次修复成功闭环未自动化。 |
+| TC-ADV-09 | P0 | 测试失败不提交不推送，可重试 | `clean` 任务含 `advisory` #1；配置失败测试命令（fake test 非零退出）；模型产生改动后确认修复；检查快照、隔离工作区 HEAD、远端 PR 分支、评论与日志；再将测试命令改为通过并重试 | 测试失败后不 commit、不 push，PR 源分支与远端 head 不变；#1 恢复 `advisory`；修复记录失败（`fix_failed`）、`pushed:false`、`error` 记录测试失败原因、测试结果失败；任务回 `clean`；消息/评论/日志显示测试未通过，日志含「测试命令未通过」；按钮为「再次修复」，重试可成功；自动修复原有测试失败行为仍符合 TC-FIX-13/14，不被本次改动改变 | 部分自动化：场景 3 验证测试失败不提交/不推送/远端不变、fix_failed、可重试；再次修复成功与日志文案未自动化。 |
+| TC-ADV-10 | P0 | 模型无改动/报错与提交失败均安全收口 | 分别构造：模型返回空 edits 或无净改动；模型调用报错；隔离仓库提交失败（如 pre-commit hook 拒绝或 git commit 失败）；每次在 `clean` 的 #1 `advisory` 上发起手动修复；检查工作区 HEAD、PR 分支、台账、评论与日志 | 三种情况均不推送、PR 分支不变；#1 恢复 `advisory`；修复记录标失败（`fix_failed`，其它内部失败可为 `failed`）并记录 `error` 原因、`pushed:false`；任务回 `clean`；模型无改动日志含「模型没有产生可提交的改动」；模型报错/提交失败的消息与日志可读，原始 git/模型输出仅在技术详情并脱敏；提交失败时本地 HEAD 不前进；仍可再次修复或人工处理 | 未自动化：模型无改动/报错、提交失败的专项手动修复用例尚未补。 |
+| TC-ADV-11 | P0 | 推送失败保留本地提交且不标已解决 | `clean` 任务含 `advisory` #1；模型有效修改、测试通过、本地 commit 成功；令 push 失败（pre-push hook 拒绝或远端不可写）；检查隔离工作区 HEAD、远端 PR 分支、快照、评论与 UI；恢复推送后重试 | 本地提交保留在隔离工作区且等于 `lastFixSha`；PR 源分支远端 head 不变；#1 仍为 `advisory`，不得为 `unresolved`/`pending_review`/`resolved`；任务回 `clean`；修复记录 `status:'push_failed'`、`pushed:false`、`pushError`、保留 `commitSha`；问题台账记录 `lastFixSha` 与 `reason:'manual_push_failed'`；评论与 UI 显示本地提交 sha、「尚未复审」「推送失败」；可再次修复，不阻塞合并 | 未自动化：推送失败保留本地提交/lastFixSha/手动推送失败原因与重试尚无专项测试。 |
+| TC-ADV-12 | P0 | 取消/终止手动修复不取消审查历史 | `clean` 任务含 `advisory` #1；启动手动修复，在模型或测试阶段阻塞时点击取消/终止；检查子进程/流、PR 分支、台账、历史轮次、日志；随后重试 | 中止当前修复子进程/模型流，不推送、PR 分支不变；#1 恢复 `advisory`；修复记录 `status:'cancelled'`、`pushed:false`；任务回 `clean`；历史轮次、问题编号、已解决问题与日志保留，不取消整个审查历史；日志含「手动修复已取消」；可再次修复 | 未自动化：取消/终止手动修复尚无专项测试。 |
+| TC-ADV-13 | P0 | 暂停与未推送中断恢复重跑该轮 | `clean` 任务含 `advisory` #1；启动手动修复，在未推送阶段（模型/测试中，或仅本地提交未推送）暂停或模拟进程中断并重启；执行继续修复/恢复；检查问题/任务/配置、模型与测试调用、轮次与计数 | 台账、历史与问题编号保留；恢复时重跑该轮手动定向修复，不将未推送的本地提交当作已推送检查点；恢复后仍为 `manual_advisory`，不切换为自动修复循环，不处理其它建议/阻塞；同一次尝试恢复不重复递增 `manualFixAttempts`，修复轮次不跳号；最终可成功推送并进入复审 | 未自动化：暂停/未推送中断恢复尚无专项测试。 |
+| TC-ADV-14 | P0 | 已推送检查点中断恢复直接复审 | `clean` 任务含 `advisory` #1；手动修复完成并成功 push，进入复审前或复审中暂停/模拟进程中断，重启后恢复；检查远端提交、模型/测试/推送调用、台账与历史 | 已推送提交保留在 PR 源分支与检查点；恢复后直接进入基于新提交的复审，不重复修复、提交、推送（不重跑模型修复与测试）；复审前 #1 保持 `pending_review`；复审未再报告 → `resolved`，仍报告 → `advisory` 可再次修复；历史与编号保留；仍为手动定向修复，不自动修复其他问题 | 未自动化：已推送检查点中断恢复尚无专项测试。 |
+| TC-ADV-15 | P0 | 复审出现新阻塞按既有阻塞流程处理 | `clean` 任务含 `advisory` #1；手动修复推送并复审，mock 复审新增 high 阻塞 #2（分别覆盖 #1 已不再报告与仍报告两种）；观察任务状态、后续模型/修复调用、台账与配置 | #1 按复审结果转 `resolved` 或回 `advisory`；新阻塞 #2 按既有阻塞流程处理，任务进入 `issues_found` / `max_rounds` 等对应状态（按既有规则判定），不自动修复 #2 或其它阻塞，不启动自动修复循环；不新增 `jobId`、不自动合并 PR；`autoFix` 配置值未被改写；用户可按既有阻塞流程处理或重新审查 | 未自动化：复审出现新阻塞不自动修复尚无专项测试。 |
+| TC-ADV-16 | P0 | PR 评论同步与更新失败降级 | 已发布审查说明的 `clean` 任务含 `advisory` #1/#2；手动修复 #1，分别捕获开始、测试通过并推送成功、复审已解决、复审仍存在、测试失败、推送失败、取消后的评论正文；另令评论更新接口失败一次，检查代码流程与 `commentStatus`；检查 `clean` 且仍有 `advisory` 时的评论 | 各关键节点评论正文更新；已发布评论按既有 marker 幂等更新，不重复新建；评论区分「自动修复」与「手动修复（仅建议 #1）」，展示手动修复卡/行、提交 sha、测试结果、推送状态与复审结果；推送失败显示本地 sha、尚未复审、推送失败；仍存在显示仍报告且已尝试手动修复；`clean` 且仍有建议时写明未处理建议保持非阻塞、可人工处理或手动修复；评论更新失败不回滚修复/提交/推送/复审，记录 `commentStatus` 失败及错误原因；发布中不可发起 | 部分自动化：场景 1/2/3 验证 clean 评论同步含手动修复、仅建议 #1、已解决/仍报告、测试失败；评论更新失败降级、推送失败/取消文案未自动化。 |
+| TC-ADV-17 | P0 | 日志、快照、时间线与编号一致性 | 在同一任务中先有自动修复（可选）再进行手动修复 #1，覆盖成功、仍存在、推送失败、取消等场景；检查 API `state` 快照的 `issues`、`rounds`/`reviewRounds`、`fixRounds`、`ledgerSummary`、`logEvents` 与面板时间线/日志分组；注入模型/git 原始输出与敏感串（如 token） | 手动修复日志包含「用户手动请求修复非阻塞建议 #1」「开始定向修复非阻塞建议 #1」「已提交手动修复 <sha>」「已推送手动修复 <sha> 到 PR 分支」「第 N 轮复审完成：建议 #1 已解决/仍存在」「建议 #1 仍存在，保持非阻塞建议」「手动修复已取消」等对应事件；主文案为中文短句，原始输出仅进入 `technical` 且敏感串脱敏；时间线同时展示自动修复与手动修复，并标明「自动修复」与「手动修复（仅建议 #1）」；问题编号跨自动/手动保持不变；`fixRounds` 含 `mode/targetIssueId/targetIssueNo/issueIds/issueNos/status/pushed` 等；`ledgerSummary` 与台账一致；同一 `jobId` | 部分自动化：场景 1/2 验证日志事件、fixRounds 字段、reviewRounds 连续与历史行 resolved；推送失败/取消日志与脱敏专项未自动化。 |
+| TC-ADV-18 | P0 | 旧快照与旧自动修复记录兼容 | 准备旧快照：问题无 `lastFixMode`/`manualFixAttempts`；`fixRounds` 无 `mode`；含仅能由旧 `finalizeLedger` 迁移的 `reviewRounds/fixRounds`；分别加载、查询 API、渲染面板，并在 `clean` 旧快照的 `advisory` 行触发一次手动修复后重载 | 加载/渲染/API 不因新字段缺失报错；旧问题缺省 `lastFixMode` 为 `null`（未标记）、`manualFixAttempts:0`；旧 `fixRounds` 视为自动修复；旧 `finalizeLedger` 迁移结果、问题编号与状态不被破坏；旧 `clean` 快照的 `advisory` 行可按规则显示「修复此建议」；手动修复保存后新字段持久化，旧字段、历史轮次与编号保留 | 部分自动化：既有 review-ledger 兼容/迁移测试通过；手动修复后保存重载的旧快照专项未自动化。 |
+| TC-ADV-19 | P0 | 既有自动修复与只读语义回归 | 运行既有自动修复与只读用例（含自动修复测试失败后按原逻辑继续/下一轮、只读启动、推送/合并门禁）；在手动修复前后对比 `autoFix`/只读配置与后续行为；实现完成后执行 `npm test` | 自动修复既有行为不变（TC-FIX-13/14、TC-GIT-01~03、TC-PRAF 等口径保持）；只读启动仍为 `issues_found`、不改文件不推送；手动修复不会把 `autoFix` 改为 `true` 或改写只读配置语义；`npm test` 退出码 0（已执行并记录，见 TEST_REPORT §19） | 已自动化：`npm test` 全量退出码 0（既有自动修复/只读/PR API 回归 + 新增 4 场景）；autoFix 配置未被改写由代码与场景 1/2 间接验证。 |
+| TC-ADV-20 | P0 | 真实 DSH 面板渲染与手动修复交互冒烟（强制门禁） | 实现完成后先在 `codex-review/` 执行 `npm test`（须 exit 0，含 `TC-RENDER-01`）；按第 17 节启动真实或隔离 DSH、加载当前插件，用真实浏览器/CDP 打开代码审查 PR 详情并监听 `console.error` 与未捕获异常；使用隔离 DSH 夹具快照或隔离测试仓库（不触碰真实业务 PR/远端）验证：多轮 `advisory` 行按钮（含历史轮次与「再次修复」）、点击打开确认弹层并核对文案、取消/Esc/遮罩无副作用、进行中（`fixing/running`）、失败（测试失败/推送失败，含本地 sha 与尚未复审）、复审仍存在状态展示、已解决无按钮、时间线区分自动/手动；同时复验排序、审查日志 Tab、模型设置展开 | `npm test` 全绿；真实 DSH 中面板实际挂载可见，按钮、确认弹层、进行中/失败/仍存在状态展示正确，无横向溢出或遮挡（含 359px 窄栏）；控制台零 `console.error`/未捕获异常，尤其无 `Cannot access '...' before initialization`、`slot entry crashed in 'shell.overlay'`；面板不被静默移除；证据截图与控制台记录留存至测试报告。`TC-RENDER-01/02/03` 与 `TC-E2E-06` 同步回归 | 部分执行：真实 DSH 隔离冒烟已通过（面板挂载、clean 状态按钮、确认弹层打开/取消、日志/模型设置/排序、控制台零异常，截图见 TEST_REPORT §19）；进行中/失败/仍存在/已解决等状态展示未在真实 DSH 中逐一演练。 |
