@@ -582,7 +582,11 @@ export function issueNote(issue, jobStatus = '') {
     return issue.resolvedByRound ? `第 ${issue.resolvedByRound} 轮复审未再报告` : '后续复审未再报告';
   }
   if (status === ISSUE_STATUS.ADVISORY) {
-    if (issue.reason === 'review_diff_truncated') return '复审差异已截断，尚未确认解决 · 可再次发起修复';
+    if (issue.reason === 'review_diff_truncated') {
+      return jobStatus === 'clean'
+        ? '复审差异已截断，尚未确认解决 · 可再次发起修复'
+        : '复审差异已截断，尚未确认解决';
+    }
     if (issue.lastFixMode === 'manual_advisory') {
       if (issue.reason === 'manual_push_failed') {
         return `手动修复已提交到本地 ${shortSha(issue.lastFixSha)}，但推送失败，仍为非阻塞建议`;

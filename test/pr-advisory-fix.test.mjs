@@ -234,16 +234,24 @@ try {
       const before = await waitTerminal(service, url);
       await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
       const final = await waitTerminal(service, url);
-      assert.equal(final.status, 'clean', final.error);
+      assert.equal(final.status, 'blocked', final.message);
+      assert.equal(final.verdict, null);
+      assert.equal(final.reviewRounds[1].verdict, null);
+      assert.match(final.message, /复审未完成.*差异已截断/);
+      assert.match(forge.state.submissions.at(-1).request.body, /复审未完成.*差异已截断/);
       assert.equal(final.contextTruncated, true);
       assert.equal(final.fixRounds[0].pushed, true);
       assert.deepEqual(final.reviewRounds[1].findings.map((finding) => finding.file), ['README.md']);
       assert.equal(final.issues[0].lastReportedRound, before.issues[0].lastReportedRound);
       assert.equal(final.issues[0].status, 'advisory');
       assert.equal(final.issues[0].reason, 'review_diff_truncated');
-      assert.equal(final.reviewRounds[0].findings[0].canFix, true);
+      assert.equal(final.reviewRounds[0].findings[0].canFix, false);
       assert.equal(canManualAdvisoryFix(final, 1), true);
-      pass('truncated re-review records visible findings and preserves omitted advisory for retry');
+      await assert.rejects(
+        () => service.fixAdvisoryPr(url, 1, { jobId: final.jobId, issueId: final.issues[0].id }),
+        /只有当前审查已通过/,
+      );
+      pass('truncated re-review records visible findings and requires a complete review');
     } finally {
       await service.dispose?.();
     }
@@ -284,6 +292,11 @@ try {
       assert.equal(final.fixRounds[0].pushed, true);
       assert.deepEqual(final.fixRounds[0].issueNos, [1]);
       assert.equal(final.reviewRounds.length, 2);
+      const reReview = final.reviewRounds[1];
+      assert.equal(reReview.round + 1, final.fixRounds[0].round + 1);
+      assert.equal(reReview.headSha, final.fixRounds[0].commitSha);
+      assert.equal(final.issues[0].resolvedByRound, reReview.round + 1);
+      assert.equal(final.issues[0].resolvedHeadSha, reReview.headSha);
       assert.equal(final.reviewRounds[0].findings[0].status, 'resolved', 'historical row is refreshed by the ledger');
       assert.equal(llm.fixCalls(), 1);
       assert.equal(llm.reviewCalls(), 2);
@@ -294,7 +307,8 @@ try {
       assert.match(comment, /手动修复/);
       assert.match(comment, /仅建议 #1/);
       assert.match(comment, /已解决/);
-      assert.ok(final.logEvents.some((event) => /手动修复建议 #1/.test(event.text || '')));
+      assert.match(comment, new RegExp(`第 ${reReview.round + 1} 轮审查.*${reReview.headSha.slice(0, 7)}`));
+      assert.ok(final.logEvents.some((event) => event.round === reReview.round + 1 && /后复审/.test(event.text || '')));
       pass('targeted advisory fix resolves the issue after re-review and updates the PR comment', JSON.stringify({ fixRound: final.fixRounds[0].round, commit: final.fixRounds[0].commitSha.slice(0, 7) }));
     } finally {
       await service.dispose?.();

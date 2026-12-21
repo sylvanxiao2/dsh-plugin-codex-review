@@ -785,3 +785,10 @@ npm --prefix codex-review test
 - 建议修复集成测试模拟复审完成后 PR 评论发布抛出异常。复审通过和发现阻塞问题两种结果均保留原任务、复审记录、推送结果与问题台账，评论状态显示发布失败。
 - 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载受阻。通过临时侧栏与只读快照验证真实插件面板，确认 PR、状态与两轮记录可见。正序、倒序、审查日志、切回审查代码和展开模型设置均通过。CDP 捕获的 `console.error` 与未捕获异常均为 0。
 - 证据保存在 `%TEMP%/dsh-review-round6-a4204de9/`，包括面板截图 `push-failed.png`、`logs.png`、`settings.png`，原生详情截图 `native-pr.png` 及控制台截图与记录 `devtools-console.png`、`cdp-console.json`。
+
+### 手动复审差异截断（审查第 7 轮）
+
+- `npm test` 退出码为 0，包含 Dock TDZ 检查与两套原型测试。仅临时测试浏览器使用 `--no-sandbox`。台账测试单独复跑 37 项通过。
+- 建议修复集成测试通过 17 个场景。差异截断且可见范围内无阻塞问题时，任务显示复审未完成，已报告的问题保留在台账，再次发起建议修复需先完成审查。完整复审的测试核对了历史索引、复审提交、台账、日志和 PR 评论的轮次。
+- 隔离 DSH 加载本轮插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照挂载真实插件，面板显示「复审未完成」及两轮审查记录。正序与倒序、审查日志、切回审查代码及展开模型设置均通过。CDP 捕获的 `console.error`、未捕获异常和浏览器错误日志均为 0。
+- 证据保存在 `%TEMP%/dsh-review-r7-c3aee7cd/`，包括 `incomplete-review.png`、`logs.png`、`settings.png`、`native-pr.png`、`devtools-console.png` 和 `cdp-console.json`。

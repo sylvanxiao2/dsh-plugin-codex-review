@@ -3934,20 +3934,27 @@ export class ReviewService {
       });
       Object.assign(job, this.ledgerPatch(recorded.ledger));
       review = { ...review, findings: recorded.findings };
+      const blocking = review.findings.filter((item) => this.blockingSet().has(item.severity));
+      const incomplete = diffTruncated && blocking.length === 0;
+      if (incomplete) {
+        review.verdict = null;
+        review.summary = 'PR 复审未完成：差异已截断，已审查部分未发现阻塞问题。请完整审查该 PR。';
+      }
       job.reviewRounds.push({
         round, headSha: job.pr.headSha, verdict: review.verdict, summary: review.summary, findings: review.findings, at: nowIso(),
       });
-      const blocking = review.findings.filter((item) => this.blockingSet().has(item.severity));
       const advisoryCount = review.findings.length - blocking.length;
       const canContinueFix = job.autoFix === true && job.readOnly !== true;
       const currentTarget = this.ledgerOf(job).issues.find((item) => item.id === issueId);
       const resolved = currentTarget?.status === ISSUE_STATUS.RESOLVED;
       const outcomeText = resolved ? '未再报告，已标记为已解决'
-        : currentTarget?.reason === 'review_diff_truncated' ? '因差异截断尚未确认，仍可再次修复' : '仍被报告，保持非阻塞建议';
+        : currentTarget?.reason === 'review_diff_truncated' ? '因差异截断尚未确认' : '仍被报告，保持非阻塞建议';
       this.logEvent(job, {
         source: 'review', round: displayRound, phase: 'review',
-        level: blocking.length ? 'warning' : 'success',
-        text: blocking.length
+        level: blocking.length || incomplete ? 'warning' : 'success',
+        text: incomplete
+          ? `第 ${displayRound} 轮复审未完成：差异已截断`
+          : blocking.length
           ? `第 ${displayRound} 轮复审完成：发现 ${blocking.length} 个阻塞问题`
           : `第 ${displayRound} 轮复审完成：未发现阻塞问题`,
         detail: `手动修复建议 #${issueNo} ${outcomeText}；本轮共报告 ${review.findings.length} 条（非阻塞建议 ${advisoryCount} 条）`,
@@ -3956,7 +3963,8 @@ export class ReviewService {
           : '收口审查结果并发布说明',
       }).finish({});
       if (blocking.length === 0) {
-        const ledgerFields = this.finalizeJobLedger(job, 'clean', { round: displayRound });
+        const status = incomplete ? 'blocked' : 'clean';
+        const ledgerFields = this.finalizeJobLedger(job, status, { round: displayRound });
         const finalIssue = this.ledgerOf(job).issues.find((item) => item.id === issueId);
         const finalResolved = finalIssue?.status === ISSUE_STATUS.RESOLVED;
         await this.update(job, {
@@ -3967,19 +3975,19 @@ export class ReviewService {
           blockingFindings: blocking,
           reviewRounds: job.reviewRounds,
           fixRounds: job.fixRounds,
-          status: 'clean',
+          status,
           phase: 'done',
           manualAdvisory: null,
           error: null,
-          message: finalResolved
+          message: incomplete ? review.summary : finalResolved
             ? `PR 复审通过：手动修复建议 #${issueNo} 已解决。`
             : `PR 复审通过：手动修复建议 #${issueNo} ${outcomeText}。`,
           finishedAt: nowIso(),
         });
-        this.log(job, `PR 复审通过（手动修复建议 #${issueNo} ${finalResolved ? '已解决' : '仍存在，保持非阻塞建议'}）`);
+        this.log(job, incomplete ? review.summary : `PR 复审通过（手动修复建议 #${issueNo} ${finalResolved ? '已解决' : '仍存在，保持非阻塞建议'}）`);
         this.logEvent(job, {
-          source: 'review', round: displayRound, phase: 'finalize', level: 'success',
-          text: `PR 复审通过（手动修复建议 #${issueNo} ${finalResolved ? '已解决' : '仍存在'}）`,
+          source: 'review', round: displayRound, phase: 'finalize', level: incomplete ? 'warning' : 'success',
+          text: incomplete ? review.summary : `PR 复审通过（手动修复建议 #${issueNo} ${finalResolved ? '已解决' : '仍存在'}）`,
           detail: finalResolved
             ? `第 ${displayRound} 轮复审未再报告建议 #${issueNo}`
             : `建议 #${issueNo} ${outcomeText}`,
