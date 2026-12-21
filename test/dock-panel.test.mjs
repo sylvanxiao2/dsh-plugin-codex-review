@@ -204,18 +204,27 @@ test('dock exposes pause, resume and stop controls driven by the real PR snapsho
   assert.match(panel, /if \(resumableStatus\) \{\s*if \(index === 0\) return 'done';\s*if \(index === 3\) return 'idle';/);
 });
 
-test('dock offers same-task continue fixing only when the round budget is exhausted', () => {
+test('dock offers same-task continue fixing for pending blocking work and exhausted budgets', () => {
   const panelStart = source.indexOf('function CodexReviewDockPanel(');
   const panelEnd = source.indexOf('return {', panelStart);
   const panel = source.slice(panelStart, panelEnd);
   assert.match(panel, /controlReview\('continue'\)/);
-  assert.match(panel, /status === 'max_rounds' && snapshot && snapshot\.autoFix !== false && snapshot\.readOnly !== true/);
-  assert.match(panel, /Math\.min\(3, Math\.max\(0, 10 - maxRounds\)\)/);
+  assert.match(panel, /const canContinueFix = snapshot && snapshot\.autoFix === true && snapshot\.readOnly !== true\s*&& \(status === 'max_rounds' \|\| status === 'issues_found'\);/);
+  assert.match(panel, /const pendingBlocking = ledgerIssues\.filter\(\(issue\) => issue && \(issue\.status === 'open' \|\| issue\.status === 'still_open'\)\);/);
+  assert.match(panel, /const autoFixesCompleted = fixRounds\.filter\(\(item\) => item && item\.mode !== 'manual_advisory' && item\.pushed === true\)\.length;/);
+  assert.match(panel, /const continueBudgetExhausted = status === 'max_rounds' \|\| autoFixesCompleted >= maxRounds;/);
+  assert.match(panel, /const continueAdd = canContinueFix && continueBudgetExhausted\s*\? Math\.min\(3, Math\.max\(0, 10 - maxRounds\)\) : 0;/);
+  assert.match(panel, /const continuePending = canContinueFix && status === 'issues_found' && pendingBlocking\.length > 0\s*&& \(!continueBudgetExhausted \|\| maxRounds < 10\);/);
+  assert.match(panel, /if \(continuePending \|\| continueAdd > 0\) \{/);
   assert.match(panel, /`继续修复（再给 \$\{continueAdd\} 轮）`/);
+  assert.match(panel, /沿用最新一轮审查结论直接修复 \$\{pendingBlocking\.length\} 个待处理阻塞问题，不追加预算、不重新调用审查模型、不新建任务/);
   assert.match(panel, /actionBusy === 'continue' \? '正在继续…'/);
+  assert.match(panel, /actionBusy === 'continue' \? '正在继续…' : continueAdd > 0 \? `继续修复（再给 \$\{continueAdd\} 轮）` : '继续修复'/);
   assert.match(panel, /'data-codex-review-action': 'continue'/);
   assert.match(panel, /style: Object\.assign\(actionStyle\('primary', actionDisabled\), \{ flexBasis: '100%' \}\)/);
   assert.match(panel, /flexWrap: 'wrap'/);
+  assert.match(panel, /canRetryPush \|\| continueAdd > 0 \|\| continuePending \? 'secondary' : 'primary'/);
+  assert.match(panel, /自动修复已开启，可点击「继续修复」沿用本轮结论直接处理/);
   // 继续修复只出现在轮次用尽的 else 分支；运行/暂停/中断分支不得出现该按钮。
   const elseStart = panel.indexOf("} else {\n              // 修复已提交但推送失败");
   const footerStart = panel.indexOf("return h('div', {\n              style: { flex: 'none', display: 'flex', flexWrap: 'wrap'", elseStart);
@@ -258,6 +267,37 @@ test('prototype demonstrates continue fixing in the same task with budget event 
   assert.match(continued, /type:'review', round:3/);
   assert.match(continued, /ledgerSub:'3 轮审查 · 2 轮修复'/);
   assert.match(continued, /id:'#3'[\s\S]*?st:'resolved'[\s\S]*?id:'#2'[\s\S]*?st:'resolved'/);
+});
+
+test('prototype offers same-task continue fixing for pending blocking work after a manual advisory re-review', () => {
+  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  assert.match(prototype, /DATA\.advisory_blocking = \{/);
+  assert.match(prototype, /DATA\.advisory_continued = \{/);
+  const blockingStart = prototype.indexOf('DATA.advisory_blocking = {');
+  const continuedStart = prototype.indexOf('DATA.advisory_continued = {');
+  assert.ok(blockingStart > 0 && continuedStart > blockingStart, 'new advisory blocking prototype scenarios not found');
+  const blocking = prototype.slice(blockingStart, continuedStart);
+  assert.match(blocking, /badge:\{ tone:'red', text:'待修复 1' \}/);
+  assert.match(blocking, /label:'继续修复',cls:'primary wide',action:'continue'/);
+  assert.match(blocking, /id:'#4', title:T\.D, sev:'高', sevCls:'high', st:'open'/);
+  assert.match(blocking, /自动修复已开启且预算未用尽/);
+  assert.match(blocking, /无需重新审查/);
+  assert.match(blocking, /未自动继续修复/);
+  assert.match(prototype, /const continueFromAdvisory = state\.cur === 'advisory_blocking';/);
+  assert.match(prototype, /if \(t\.dataset\.action === 'continue'\) \{\s*state\.cur = 'continued';\s*if \(continueFromAdvisory\) \{\s*state\.cur = 'advisory_continued';/);
+  assert.match(prototype, /同一任务继续自动修复：沿用第 3 轮审查结论，不追加预算/);
+  assert.match(prototype, /<li><b>继续修复<\/b>：达到轮次上限时追加 3 轮预算/);
+  const continuedEnd = prototype.indexOf('DATA.retry_pushing = {');
+  assert.ok(continuedEnd > continuedStart, 'end of new advisory continued prototype scenario not found');
+  const continued = prototype.slice(continuedStart, continuedEnd);
+  assert.match(continued, /ledgerSub:'4 轮审查 · 3 轮修复'/);
+  assert.match(continued, /type:'fix', round:3/);
+  assert.match(continued, /type:'review', round:4/);
+  assert.match(continued, /id:'#4', title:T\.D, sev:'高', sevCls:'high', st:'resolved'/);
+  assert.match(prototype, /不追加修复预算 · 不重新调用审查模型/);
+  assert.match(continued, /不出现「追加 3 轮修复预算」事件/);
+  assert.match(prototype, /第 3 轮修复开始：处理 1 个阻塞问题（#4）/);
+  assert.doesNotMatch(continued, /text:'追加 3 轮修复预算/, 'advisory continue path must not append budget');
 });
 
 test('prototype demonstrates manual advisory fix with confirmation, targeted fix card and re-review outcomes', () => {

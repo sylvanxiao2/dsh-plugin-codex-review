@@ -241,6 +241,31 @@ function expandHome(value) {
   return raw;
 }
 
+function isRemoteRepoHint(value) {
+  return /^(?:https?|ssh|git):\/\//i.test(value)
+    || /^[^\s\\/]+@[^\s\\/:]+:.+/.test(value)
+    || /^(?:www\.)?(?:github|gitlab|gitee|bitbucket)\.(?:com|org)\//i.test(value);
+}
+
+async function findNestedGitRepos(dir) {
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const repos = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name === 'node_modules') continue;
+    const child = path.join(dir, entry.name);
+    try {
+      await fs.lstat(path.join(child, '.git'));
+      repos.push(child);
+    } catch { /* not a repository */ }
+  }
+  return repos.sort((a, b) => a.localeCompare(b));
+}
+
 function parseJsonLoose(raw) {
   const text = String(raw || '').trim();
   if (!text) return null;
@@ -491,7 +516,11 @@ export function buildPrReviewComment(job) {
     if (pushedManualFixes.length > 0) fixParts.push(`${pushedManualFixes.length} 轮手动修复`);
     outcome = fixParts.length > 0 ? `审查通过（经 ${fixParts.join(' + ')}）` : '审查通过，未发现阻塞问题';
   }
-  else if (status === 'issues_found') outcome = `发现 ${blocking.length} 个阻塞问题（未启用自动修复）`;
+  else if (status === 'issues_found') {
+    outcome = job?.autoFix === true && job?.readOnly !== true
+      ? `发现 ${blocking.length} 个阻塞问题（待继续修复）`
+      : `发现 ${blocking.length} 个阻塞问题（未启用自动修复）`;
+  }
   else if (status === 'max_rounds') outcome = `达到最大修复轮次（${job?.maxRounds ?? fixRounds.length} 轮），仍有 ${blocking.length} 个阻塞问题`;
   else if (status === 'push_failed') outcome = `修复已提交到本地，但推送到 PR 源分支失败`;
   else if (status === 'blocked') outcome = `流程中止：${commentCell(redactSensitiveText(job?.error || '请打开插件面板查看状态或日志'), 300)}`;
@@ -727,12 +756,33 @@ export class ReviewService {
   }
 
   async resolveRepo(repoHint) {
-    const cwd = path.resolve(expandHome(repoHint) || this.config.repoPath || process.cwd());
+    const requested = expandHome(repoHint) || expandHome(this.config.repoPath) || process.cwd();
+    if (isRemoteRepoHint(requested)) {
+      throw new Error('「仓库路径」只能填写本地 Git 仓库目录，不能填写 GitHub 等远端链接。若要审查当前会话的未提交改动，请清空该输入后点击「切换」；也可以填写本地工作副本目录（例如 D:\\Projects\\my-app）。');
+    }
+    const cwd = path.resolve(requested);
+    let stats = null;
+    try {
+      stats = await fs.stat(cwd);
+    } catch { /* missing path is reported below */ }
     const git = new GitService(cwd);
     try {
       return await git.toplevel();
     } catch (error) {
-      throw new Error(`当前目录不是 Git 仓库或无法访问：${cwd}。请在 Git 仓库中打开会话，或在审查面板的「仓库路径」中填写一个 Git 仓库路径后重试。`);
+      if (stats && stats.isDirectory()) {
+        // 工作区常常是「非 Git 的外层目录 + 一个 Git 子项目」，例如本插件仓库。
+        // 只有唯一子仓库时才自动选中；多个候选必须由用户明确指定，避免审查错仓库。
+        const nested = await findNestedGitRepos(cwd);
+        if (nested.length === 1) {
+          try {
+            return await new GitService(nested[0]).toplevel();
+          } catch { /* fall through to the actionable error */ }
+        }
+        if (nested.length > 1) {
+          throw new Error(`当前目录不是 Git 仓库，但检测到多个子仓库：${nested.join('、')}。请在审查面板的「仓库路径」中填写要审查的本地 Git 仓库目录后重试。`);
+        }
+      }
+      throw new Error(`当前目录不是 Git 仓库或无法访问：${cwd}。请在 Git 仓库中打开会话，或在审查面板的「仓库路径」中填写本地 Git 仓库目录后重试。`);
     }
   }
 
@@ -1817,18 +1867,21 @@ export class ReviewService {
   async runPrJob(job, ref, options = {}) {
     const resuming = options.resume === true;
     const continuing = options.continue === true;
+    const budgetAdded = options.budgetAdded === true;
     const restoring = resuming || continuing;
     try {
       const signal = job.abortController.signal;
       await this.update(job, {
         phase: 'fetching',
         message: continuing
-          ? '正在核对 PR 最新状态并继续自动修复…'
+          ? (budgetAdded ? '正在核对 PR 最新状态并继续自动修复…' : '正在沿用最新审查结论并继续自动修复…')
           : resuming ? '正在核对检查点并读取 PR 最新状态…' : '正在从 Forge 读取 PR 信息与差异…',
       });
       this.logEvent(job, {
         source: 'review', round: null, phase: 'lifecycle', level: 'success',
-        text: continuing ? '继续 PR 审查（追加修复预算）' : resuming ? '继续 PR 审查' : '开始 PR 审查',
+        text: continuing
+          ? (budgetAdded ? '继续 PR 审查（追加修复预算）' : '继续 PR 审查（沿用审查结论）')
+          : resuming ? '继续 PR 审查' : '开始 PR 审查',
         detail: `${ref.repository.owner}/${ref.repository.name} #${ref.number}，引擎 ${job.engineLabel}`,
         next: continuing ? '核对提交并沿用当前审查结论' : '读取 PR 信息与代码差异',
       }).finish({});
@@ -1849,26 +1902,31 @@ export class ReviewService {
         }
       }
       if (continuing) {
-        // 追加预算前 continuePr 已核对过 head；若期间远端又更新，则撤销本次
-        // 追加并恢复 max_rounds 终态，不进入修复，也不改动已有台账。
+        // continuePr 已核对过 head；若期间远端又更新，则撤销本次追加（如有）
+        // 并恢复进入继续流程前的终态，不进入修复，也不改动已有台账。
         const persistedHead = String(job.pr?.headSha || '');
         if (!persistedHead || String(snapshot.headSha) !== persistedHead) {
           const previousMaxRounds = Number(options.previousMaxRounds) || job.maxRounds;
+          const previousStatus = options.previousStatus === 'issues_found' ? 'issues_found' : 'max_rounds';
           job.maxRounds = previousMaxRounds;
           await this.update(job, {
             maxRounds: previousMaxRounds,
             commentStatus: options.previousCommentStatus || job.commentStatus || 'published',
             commentError: null,
-            status: 'max_rounds',
+            status: previousStatus,
             phase: 'done',
-            message: 'PR 已有新的提交，未继续自动修复；追加的修复预算已撤销，请点击「重新审查」审查最新提交。',
+            message: budgetAdded
+              ? 'PR 已有新的提交，未继续自动修复；追加的修复预算已撤销，请点击「重新审查」审查最新提交。'
+              : 'PR 已有新的提交，未继续自动修复；请点击「重新审查」审查最新提交。',
             finishedAt: nowIso(),
           });
-          this.log(job, 'PR 已有新的提交，追加的修复预算已撤销，未进入修复');
+          this.log(job, budgetAdded
+            ? 'PR 已有新的提交，追加的修复预算已撤销，未进入修复'
+            : 'PR 已有新的提交，未进入修复');
           this.logEvent(job, {
             source: 'review', round: null, phase: 'lifecycle', level: 'warning',
             text: 'PR 已有新的提交，未继续自动修复',
-            detail: '审查记录只对应旧提交，追加的修复预算已撤销。',
+            detail: budgetAdded ? '审查记录只对应旧提交，追加的修复预算已撤销。' : '审查记录只对应旧提交，未进入修复。',
             next: '点击「重新审查」审查最新提交',
           }).finish({});
           return;
@@ -2061,10 +2119,14 @@ export class ReviewService {
           this.logEvent(job, {
             source: 'review', round: displayRound, phase: 'review', level: 'info',
             text: continuing
-              ? `沿用第 ${displayRound} 轮审查结论（追加预算后继续修复）`
+              ? (budgetAdded
+                ? `沿用第 ${displayRound} 轮审查结论（追加预算后继续修复）`
+                : `沿用第 ${displayRound} 轮审查结论，进入后续修复`)
               : `第 ${displayRound} 轮审查已有结果（从检查点恢复）`,
-            detail: `阻塞 ${blocking.length} 个，非阻塞 ${advisoryCount} 条`,
-            ...(continuing ? { next: '按追加后的预算进入下一轮修复' } : {}),
+            detail: continuing && !budgetAdded
+              ? `基于当前提交 ${String(job.pr.headSha || '').slice(0, 7)} · 修复预算上限仍为 ${job.maxRounds} 轮；阻塞 ${blocking.length} 个，非阻塞 ${advisoryCount} 条`
+              : `阻塞 ${blocking.length} 个，非阻塞 ${advisoryCount} 条`,
+            ...(continuing ? { next: budgetAdded ? '按追加后的预算进入下一轮修复' : '沿用当前预算进入下一轮修复' } : {}),
           }).finish({});
         }
 
@@ -2108,7 +2170,10 @@ export class ReviewService {
           break;
         }
 
-        if (reviewRound >= job.maxRounds) {
+        // 自动修复预算只统计已推送的自动修复轮次；手动定向修复不占用自动预算。
+        const autoFixesCompleted = (job.fixRounds || [])
+          .filter((item) => item && item.mode !== 'manual_advisory' && item.pushed === true).length;
+        if (autoFixesCompleted >= job.maxRounds) {
           const ledgerFields = this.finalizeJobLedger(job, 'max_rounds', { round: displayRound });
           const canContinue = job.maxRounds < MAX_PR_FIX_ROUNDS;
           const nextStep = canContinue
@@ -2485,9 +2550,32 @@ export class ReviewService {
     if (!branch || branch.startsWith('-') || /[\s~^:?*\[\]\\]/.test(branch) || branch.includes('..')) {
       throw new Error('PR 源分支名无效或包含不安全字符，无法准备自动修复工作副本。');
     }
-    const dir = path.join(job.dir, 'workspace');
-    await fs.rm(dir, { recursive: true, force: true });
     await fs.mkdir(job.dir, { recursive: true });
+    // Best-effort cleanup of workspaces abandoned because a previous process
+    // (often a headless browser left behind by an earlier fix round's smoke
+    // test) still had that directory as its working directory.
+    try {
+      for (const entry of await fs.readdir(job.dir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.startsWith('workspace-')) continue;
+        await fs.rm(path.join(job.dir, entry.name), { recursive: true, force: true, maxRetries: 1, retryDelay: 50 }).catch(() => {});
+      }
+    } catch { /* cleanup is opportunistic */ }
+    const baseDir = path.join(job.dir, 'workspace');
+    let dir = baseDir;
+    let replaced = false;
+    try {
+      await fs.rm(baseDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 });
+    } catch (error) {
+      const code = String(error?.code || '');
+      if (!['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY', 'EMFILE', 'ENFILE'].includes(code)) throw error;
+      // Windows refuses to delete (or rename) a directory that is still the
+      // current directory of a live process. Reusing it in place would leave
+      // stale ignored files from the old run, so clone a fresh sibling
+      // workspace instead and leave the locked directory untouched.
+      dir = await fs.mkdtemp(path.join(job.dir, 'workspace-'));
+      replaced = true;
+      this.log(job, `旧 PR 工作副本被其他进程占用（${code}），改用新的隔离工作副本…`);
+    }
     const remote = this.prRemoteUrl(job);
     this.log(job, `正在克隆 PR 源分支 ${branch} 到隔离工作副本…`);
     await this.runPrGit(job, ['clone', '--no-checkout', remote, dir], { cwd: job.dir, timeoutMs: 10 * 60 * 1000 });
@@ -2504,7 +2592,13 @@ export class ReviewService {
     job.workspaceDir = dir;
     job.branch = branch;
     await this.update(job, { workspaceDir: dir, branch });
-    this.log(job, `PR 工作副本已就绪：${branch} @ ${pr.headSha.slice(0, 10)}`);
+    this.log(job, replaced
+      ? `PR 工作副本已就绪（旧目录被占用，已改用 ${path.basename(dir)}）：${branch} @ ${pr.headSha.slice(0, 10)}`
+      : `PR 工作副本已就绪：${branch} @ ${pr.headSha.slice(0, 10)}`);
+    if (replaced) {
+      // The lock may have been released while we cloned; tidy up if possible.
+      await fs.rm(baseDir, { recursive: true, force: true, maxRetries: 1, retryDelay: 50 }).catch(() => {});
+    }
   }
 
   async prFingerprint(job) {
@@ -2859,9 +2953,11 @@ export class ReviewService {
   }
 
   /**
-   * 在 max_rounds 终态对同一个 PR 审查任务追加修复预算。
-   * 保留 jobId、问题编号、已解决状态、轮次时间线与日志；每次追加 3 轮，
-   * 单任务最多 10 轮。沿用最近一轮已保存的审查结论，从当前 head 进入下一轮修复。
+   * 在同一 PR 审查任务内继续自动修复：
+   * - issues_found 且自动修复开启、仍有待处理阻塞：预算未用尽时直接沿用最新一轮
+   *   审查结论进入下一轮自动修复，不追加预算、不重新调用审查模型；
+   * - max_rounds（或待修复但自动修复预算已用尽）：每次追加 3 轮，单任务最多 10 轮。
+   * 保留 jobId、问题编号、已解决状态、轮次时间线与日志，不新建任务。
    */
   async continuePr(urlHint) {
     const { ref, url } = this.resolvePr(urlHint);
@@ -2871,14 +2967,26 @@ export class ReviewService {
       const job = this.prJobs.get(url) || await this.loadPr(url);
       if (!job) throw new Error('该 PR 没有审查记录，无法继续修复。');
       if (job.status === 'running') throw new Error('该 PR 已有审查任务在运行，请等待完成后再继续修复。');
-      if (job.status !== 'max_rounds') {
-        throw new Error('只有达到最大修复轮次且仍有阻塞问题的 PR 审查可以继续修复。');
+      if (job.status !== 'max_rounds' && job.status !== 'issues_found') {
+        throw new Error('只有仍有待处理阻塞问题的 PR 审查可以继续修复。');
       }
       if (job.autoFix !== true || job.readOnly === true) {
         throw new Error('本次审查未开启自动修复，无法继续修复；请重新审查并开启自动修复。');
       }
       const currentMax = Number(job.maxRounds) || 0;
-      if (currentMax >= MAX_PR_FIX_ROUNDS) {
+      // maxRounds 是自动修复轮数预算；手动定向修复（mode=manual_advisory）不计入，
+      // 否则手动修复占用展示轮次后会让自动预算提前耗尽。
+      const autoFixesCompleted = (job.fixRounds || [])
+        .filter((item) => item && item.mode !== 'manual_advisory' && item.pushed === true).length;
+      const pendingBlocking = job.status === 'issues_found'
+        ? this.ledgerOf(job).issues.filter((issue) => (issue.status === ISSUE_STATUS.OPEN || issue.status === ISSUE_STATUS.STILL_OPEN)
+          && this.blockingSet().has(issue.severity))
+        : [];
+      if (job.status === 'issues_found' && pendingBlocking.length === 0) {
+        throw new Error('当前没有待修复的阻塞问题，无需继续修复。');
+      }
+      const budgetExhausted = job.status === 'max_rounds' || autoFixesCompleted >= currentMax;
+      if (budgetExhausted && currentMax >= MAX_PR_FIX_ROUNDS) {
         throw new Error(`已达到单任务最大修复轮次上限（${MAX_PR_FIX_ROUNDS} 轮），无法继续追加；请人工处理仍未解决的问题后重新审查。`);
       }
       if (this.prCommentPending(job)) throw new Error('审查说明仍在发布中，请稍候再继续修复。');
@@ -2899,10 +3007,12 @@ export class ReviewService {
       }
       const previousMaxRounds = currentMax;
       const previousCommentStatus = job.commentStatus || 'none';
-      const add = Math.min(CONTINUE_FIX_ROUNDS_STEP, MAX_PR_FIX_ROUNDS - currentMax);
+      const previousStatus = job.status;
+      const add = budgetExhausted ? Math.min(CONTINUE_FIX_ROUNDS_STEP, MAX_PR_FIX_ROUNDS - currentMax) : 0;
       const nextMaxRounds = currentMax + add;
       const lastReview = (job.reviewRounds || [])[job.reviewRounds.length - 1];
       const savedDisplayRound = Math.max(1, (Number(lastReview?.round) || 0) + 1);
+      const pendingNosText = pendingBlocking.map((issue) => `#${issue.no ?? '?'}`).join('、');
       job.children = new Set();
       job.abortController = new AbortController();
       job.cancelRequested = false;
@@ -2916,20 +3026,32 @@ export class ReviewService {
       await this.update(job, {
         status: 'running',
         phase: 'fetching',
-        message: `已追加 ${add} 轮修复预算（上限 ${previousMaxRounds} → ${nextMaxRounds} 轮），正在核对 PR 最新状态…`,
+        message: add > 0
+          ? `已追加 ${add} 轮修复预算（上限 ${previousMaxRounds} → ${nextMaxRounds} 轮），正在核对 PR 最新状态…`
+          : `正在沿用第 ${savedDisplayRound} 轮审查结论，准备继续修复 ${pendingBlocking.length} 个待处理阻塞问题（${pendingNosText}）…`,
         error: null,
         finishedAt: null,
         maxRounds: nextMaxRounds,
         ...commentReset,
       });
-      this.log(job, `用户追加 ${add} 轮修复预算：上限 ${previousMaxRounds} → ${nextMaxRounds}`);
-      this.logEvent(job, {
-        source: 'review', round: null, phase: 'budget', level: 'success',
-        text: `追加 ${add} 轮修复预算：上限 ${previousMaxRounds} → ${nextMaxRounds} 轮`,
-        detail: `沿用第 ${savedDisplayRound} 轮审查结论，继续处理仍未解决的阻塞问题`,
-        next: '核对 PR 提交并进入下一轮修复',
-      }).finish({});
-      job.promise = this.runPrJob(job, ref, { continue: true, previousMaxRounds, previousCommentStatus })
+      if (add > 0) {
+        this.log(job, `用户追加 ${add} 轮修复预算：上限 ${previousMaxRounds} → ${nextMaxRounds}`);
+        this.logEvent(job, {
+          source: 'review', round: null, phase: 'budget', level: 'success',
+          text: `追加 ${add} 轮修复预算：上限 ${previousMaxRounds} → ${nextMaxRounds} 轮`,
+          detail: `沿用第 ${savedDisplayRound} 轮审查结论，继续处理仍未解决的阻塞问题`,
+          next: '核对 PR 提交并进入下一轮修复',
+        }).finish({});
+      } else {
+        this.log(job, `用户请求继续修复待处理阻塞问题（${pendingNosText}），沿用第 ${savedDisplayRound} 轮审查结论，不追加预算`);
+      }
+      job.promise = this.runPrJob(job, ref, {
+        continue: true,
+        budgetAdded: add > 0,
+        previousMaxRounds,
+        previousCommentStatus,
+        previousStatus,
+      })
         .catch((error) => this.logger.error?.(`[codex-review] unexpected PR job failure: ${error?.stack || error}`))
         .finally(() => {
           job.promise = null;
@@ -3722,6 +3844,7 @@ export class ReviewService {
       });
       const blocking = review.findings.filter((item) => this.blockingSet().has(item.severity));
       const advisoryCount = review.findings.length - blocking.length;
+      const canContinueFix = job.autoFix === true && job.readOnly !== true;
       const currentTarget = this.ledgerOf(job).issues.find((item) => item.id === issueId);
       const resolved = currentTarget?.status === ISSUE_STATUS.RESOLVED;
       const outcomeText = resolved ? '未再报告，已标记为已解决' : '仍被报告，保持非阻塞建议';
@@ -3732,7 +3855,9 @@ export class ReviewService {
           ? `第 ${displayRound} 轮复审完成：发现 ${blocking.length} 个阻塞问题`
           : `第 ${displayRound} 轮复审完成：未发现阻塞问题`,
         detail: `手动修复建议 #${issueNo} ${outcomeText}；本轮共报告 ${review.findings.length} 条（非阻塞建议 ${advisoryCount} 条）`,
-        next: blocking.length ? '按阻塞问题结果收口，不自动继续修复' : '收口审查结果并发布说明',
+        next: blocking.length
+          ? (canContinueFix ? '收口为待修复；可点击「继续修复」沿用本轮结论直接修复' : '按阻塞问题结果收口，不自动继续修复')
+          : '收口审查结果并发布说明',
       }).finish({});
       if (blocking.length === 0) {
         const ledgerFields = this.finalizeJobLedger(job, 'clean', { round: displayRound });
@@ -3781,15 +3906,21 @@ export class ReviewService {
         phase: 'done',
         manualAdvisory: null,
         error: null,
-        message: `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题；未自动继续修复，请查看问题台账后人工处理或重新审查。`,
+        message: canContinueFix
+          ? `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题；流程停在待修复，可点击「继续修复」沿用第 ${displayRound} 轮审查结论直接修复。`
+          : `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题；未自动继续修复，请查看问题台账后人工处理或重新审查。`,
         finishedAt: nowIso(),
       });
-      this.log(job, `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题，未自动继续修复`);
+      this.log(job, canContinueFix
+        ? `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题，流程停在待修复，可点击「继续修复」直接处理`
+        : `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题，未自动继续修复`);
       this.logEvent(job, {
         source: 'review', round: displayRound, phase: 'finalize', level: 'warning',
         text: `第 ${displayRound} 轮复审发现 ${blocking.length} 个阻塞问题`,
         detail: `手动修复建议 #${issueNo} 已复审；阻塞问题：${blocking.map((item) => `${item.no ? `#${item.no} ` : ''}${item.title}`).join('；')}`,
-        next: '查看问题台账，人工处理或点击「重新审查」',
+        next: canContinueFix
+          ? `可点击「继续修复」沿用第 ${displayRound} 轮审查结论直接处理阻塞问题`
+          : '查看问题台账，人工处理或点击「重新审查」',
       }).finish({});
       await this.publishPrComment(job, ref);
     } catch (error) {

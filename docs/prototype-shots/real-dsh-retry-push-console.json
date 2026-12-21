@@ -21,6 +21,7 @@
     "state",
     "state",
     "retry-push",
+    "state",
     "state"
   ],
   "nativeDetail": "隐藏列表\n\n变更请求不存在或没有访问权限\n\nCould not resolve to a Repository with the name 'example/dock-smoke'.\n\n重试\n在 GitHub 中打开"

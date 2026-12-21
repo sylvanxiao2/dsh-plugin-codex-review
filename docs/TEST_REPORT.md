@@ -450,3 +450,65 @@ npm --prefix codex-review test
 - **未自动化或仅部分自动化的用例**（`TEST_CASES.md` 第 19 节逐条标注）：`TC-RP-06` 重新推送成功后复审仍有阻塞时继续自动修复/收口未自动化；`TC-RP-09` 重新推送中取消、终止、暂停/恢复未自动化；`TC-RP-02` 缺 `url`、404、评论发布中 409 未单独断言；`TC-RP-07` 推送成功瞬间 `pending_review`（复审前）与复审仍报告的中间态未直接断言；`TC-RP-08` 工作区缺失或 HEAD 与记录不一致时的兜底重建、只读/评论发布中拒绝未自动化；`TC-RP-10` 服务级逐条 `logEvents` 文案未全部断言；`TC-RP-11` 缺 `retryingPush` 的旧快照未单独加用例（代码按 `undefined !== true` 缺省处理）。
 - 真实 DSH 冒烟中原生 PR 详情因隔离环境无法连 GitHub GraphQL 而显示「变更请求不存在或没有访问权限」，故界面验证使用临时承载 rail + 真实插件面板 + 只读夹具；原生 PR 详情在真实网络下加载本次 `retry-push` 按钮尚未复验。
 - v3.6.1 与 v3.6.0 的改动已合并提交并推送到远端 PR 分支（历史已包含远端第 1–10 轮自动修复提交）；合并后的最终工作树 `npm test` 退出码 0。真实 PR 上触发真实模型/真实远端推送的端到端验证仍留待后续迭代，现有结论仅来自本地 Git 集成测试与隔离 DSH 夹具冒烟。
+
+## 21. 手动修复因工作副本被占用失败（EBUSY）修复（2026-12-21）
+
+### 21.1 现象与根因
+
+- **用户反馈**：第 2 轮「手动修复 仅针对建议 #1」失败，界面提示「修复失败：EBUSY: resource busy or locked, rmdir 'C:\Users\a\.dsh\codex-review\pr-bbf9da6b2b49a723\workspace'」，建议 #1 仍待修复。对应状态文件 `state.json` 中 `fixRounds` 仅一条 `{ round: 2, status: 'fix_failed', mode: 'manual_advisory', targetIssueNo: 1, pushed: false, error: 'EBUSY: ...' }`，`workspaceDir` 为空，`workspace` 目录仍完整存在。
+- **根因**：`review-service.js` 的 `preparePrWorkspace` 原先无条件执行 `fs.rm(dir, { recursive: true, force: true })`。Windows 不允许删除（或重命名）仍被进程作为当前工作目录或持有句柄的目录，`fs.rm` 直接抛 `EBUSY` 且不删除任何内容。手动修复经 `runManualAdvisoryFix → ensurePrWorkspace`，在 `job.workspaceDir` 为空时调用 `preparePrWorkspace`，因此在调用模型之前就失败。
+- **现场排查**：`Win32_Process` 发现 48 个无头 Chrome 残留进程（6 棵进程树，root PID 13092、26420、34472、31284、63468、35232），`--user-data-dir` 位于该工作区的 `.tmp\round*-dsh\browser`，是此前各轮自动修复的 DSH 冒烟脚本遗留的孤儿进程，cwd 指向工作区。已用 `taskkill /PID <root> /T /F` 清理并复查引用该工作区的 Chrome 为 0。实测被锁目录：`fs.rm` → `EBUSY`，`fs.rename` → `EBUSY`，目录内容保持完整；`git init` 可在锁定目录内成功。
+- **测试基础设施加固**：`test/prototype.test.mjs`、`test/ci-fix-prototype.test.mjs` 的 Chrome 启动增加 `cwd: profile`（临时 profile 目录），清理在 Windows 改为 `taskkill /PID <pid> /T /F` 终止整棵进程树（其他平台 `SIGKILL`），`ci-fix-prototype` 结束时调用 `cleanup()`，避免浏览器子进程以插件工作区为 cwd 残留。
+
+### 21.2 修复
+
+- **`review-service.js` `preparePrWorkspace`**：`fs.rm(baseDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 })`；捕获 `EBUSY / EPERM / EACCES / ENOTEMPTY / EMFILE / ENFILE` 时不再失败，改为 `fs.mkdtemp(path.join(job.dir, 'workspace-'))` 新建隔离兄弟目录，再执行原有 `git clone` / `fetch` / `checkout -B <branch> <pr.headSha>`。被锁旧目录保持原样，不删除、不重命名；记录日志「旧 PR 工作副本被其他进程占用（EBUSY），改用新的隔离工作副本…」并在就绪日志注明新目录名。进入前 best-effort 清理遗留的 `workspace-*`；新克隆完成后再尝试清理旧 `workspace`（若锁已释放）。
+- **新回归测试 `test/pr-workspace-lock.test.mjs`**（已加入 `package.json` 的 `test` 脚本）：使用真实本地 bare 远端与真实 clone/commit/push，完成一轮自动修复后启动子进程以 `cwd=旧 workspace` 持锁，再调用 `preparePrWorkspace`。Windows 断言新目录匹配 `workspace-*`、HEAD 等于 `job.pr.headSha`、`git status --porcelain` 为空、文件含修复后代码、旧目录仍存在且 HEAD 不变、日志含占用提示；非 Windows 断言原地重建。
+
+### 21.3 验证
+
+- `node --check review-service.js`、`node --check test/pr-workspace-lock.test.mjs` 通过；`node test/pr-workspace-lock.test.mjs` 输出 `PASS PR workspace lock: locked workspace falls back to a fresh sibling clone and clones the PR head`。
+- `npm test` 退出码 0（2026-12-21 19:57 全量套件通过；新测试纳入脚本后再次全量执行，结果见 `.tmp/full-test-final.log`，末尾 `EXIT=0`）。
+- **真实 DSH 渲染冒烟**：重启隔离 DSH（`DSH_HOME`、`CODEX_REVIEW_STATE_DIR` 为临时目录，端口 59321）并同步当前插件代码到隔离 profile，用无头 Chrome（CDP 59322）重跑 `.tmp/retry-push-dsh/smoke.mjs` → `DSH_RETRY_PUSH_SMOKE_PASSED`。面板真实挂载；初始 `push_failed` 按钮为 `['⚙ 模型设置','重新推送','重新审查','刷新状态']`，点击后 `retrying` 按钮为 `['⚙ 模型设置','暂停审查','终止审查','刷新状态']`，终态 `success` 按钮为 `['⚙ 模型设置','重新审查','刷新状态']`；`cdp-console.json` 的 `consoleErrors` 为 `[]`，无 TDZ 报错或 `slot entry crashed in 'shell.overlay'`。证据已刷新到 `docs/prototype-shots/real-dsh-retry-push-{failed,retrying,success,logs,settings}.png` 与 `real-dsh-retry-push-console.json`。冒烟结束后已关闭隔离 DSH 与 Chrome，复查无残留 Chrome、59321/59322 无监听。
+- 现场残留 Chrome 清理后，即使未加载新代码也可再次点击「再次修复」；新代码需重载插件或重启 DSH 后生效。本次未替用户在真实 PR 上重新触发手动修复（会调用真实模型并写入远端）。
+
+### 21.4 未覆盖与限制
+
+- 自动化测试在真实本地 Git 仓库中模拟持锁进程（Windows 上实测触发 EBUSY 回退）；未在用户真实 PR 的 DSH 面板上点击「再次修复」触发真实模型调用或远端写入。
+- 被锁的旧工作目录不会强行删除，会保留到占用进程退出后由后续准备流程或人工清理；新工作副本位于同一任务目录下的 `workspace-*`，不影响后续修复与推送。
+
+## 22. 待修复状态继续修复（v3.6.3，2026-12-21）
+
+### 22.1 问题、需求与实现
+
+- **现象与根因**：手动修复非阻塞建议 #1 后，基于新提交的复审发现新的阻塞问题，任务停在 `issues_found`（面板徽标「待修复 1 项」、摘要「发现 1 个阻塞问题，自动修复已开启，可点击「继续修复」…」），但底部只有「重新审查」「刷新状态」，没有「继续修复」入口。根因是前端只在 `status === 'max_rounds'` 时渲染继续按钮，后端 `continuePr` 也只接受 `max_rounds`；`summarizeLedger` 对所有 `issues_found` 一律提示「未开启自动修复」，与 `autoFix:true` 的事实不符。用户确认原型（m04630）后实施。
+- **需求口径**：`issues_found` 且 `autoFix === true`、`readOnly !== true`、台账仍有 `open/still_open` 阻塞项时，提供同任务「继续修复」。若已推送的自动修复轮次未达 `maxRounds`，直接沿用该 head 已保存的最新审查结论进入下一轮自动修复：**不追加预算、不改 `maxRounds`、不重复调用审查模型、不新建任务**；若预算已用尽且 `maxRounds < 10`，沿用原规则每次追加 3 轮（上限 10）并写预算事件。`maxRounds` 只统计已推送的自动修复轮次，手动定向修复（`manual_advisory`）不占自动预算。自动修复关闭/只读/无待处理阻塞/达到 10 轮仍不可继续，服务端同样拒绝。
+- **后端（`review-service.js` / `review-ledger.js`）**：`continuePr` 允许 `max_rounds` 或 `issues_found`，校验自动修复/只读开关、待处理阻塞、预算上限、评论发布中、`job.pr.headSha === 远端 head`；需要追加预算才更新 `maxRounds` 并写 `budget` 事件，`issues_found` 剩余预算时不改预算、不写预算事件。`runPrJob` 继续执行时复用当前 head 的已保存审查结论，只把 `open/still_open` 阻塞项送入下一轮修复（`advisory` 保持非阻塞、不自动修复），保持同一 `jobId`、问题编号、历史轮次与评论幂等更新；若检查期间 head 再次变化，回滚追加的预算与评论状态并恢复进入前的终态。`summarizeLedger` 在 `issues_found` 且自动修复开启时改为提示「自动修复已开启，可点击「继续修复」沿用本轮结论直接处理」；结构化日志的下一步与消息同步给出「继续修复」提示，未开启自动修复时仍提示未开启。
+- **前端（`client.js`）**：继续按钮条件扩展为「`max_rounds` 且可追加预算」或「`issues_found` 且自动修复开启、非只读、仍有待处理阻塞」；`issues_found` 未用尽预算时文案为「继续修复」，已用尽预算且可追加时为「继续修复（再给 N 轮）」，请求处理中为「正在继续…」并禁用。显示继续按钮时「重新审查」降为次按钮，「刷新状态」保留；主按钮全宽。摘要/待修复提示与按钮文案一致。保持所有顶层 `const` 在读取前声明，避免 TDZ 导致真实 DSH slot 崩溃。
+- **原型与文档**：`docs/审查轮次与日志原型.html` 新增 `advisory_blocking`（第 3 轮复审发现新阻塞 #2，底部全宽「继续修复」，摘要提示沿用本轮结论）与 `advisory_continued`（点击后同一任务进入第 3 轮自动修复，不追加预算，第 4 轮复审通过）；`docs/PRD.md` 升至 v3.6.3（FR-14、状态表、验收口径与测试映射）；`docs/TEST_CASES.md` 新增第 20 节 `TC-CF-01`–`TC-CF-11`。实现文件：`review-service.js`、`review-ledger.js`、`client.js`、`docs/审查轮次与日志原型.html`、`test/review-ledger-service.test.mjs`、`test/dock-panel.test.mjs`。
+
+### 22.2 自动化验证（全部通过）
+
+- 语法检查：`node --check client.js`、`node --check review-service.js`、`node --check review-ledger.js` 通过。
+- 在 `codex-review/` 执行 `npm test` **退出码 0**（2026-12-21 20:06 在包含 v3.6.3 及同工作树中 v3.6.2/EBUSY 修复的最终代码上全量执行；日志 `%TEMP%\dsh-review-continue\final-npm-test.log`）。`dock panel never reads a top-level const before its declaration (no render-time TDZ crash)` 通过。
+- `test/review-ledger-service.test.mjs`：全部 **10 个场景通过**。既有 `continue: same job extends budget 1 → 4, keeps issue numbers, history and republishes comment` 断言 `max_rounds` 追加预算、预算事件、轮次连续、问题编号保留与评论重发；新增 `continue pending: issues_found directly fixes blocking work without re-review, budget or job reset` 覆盖：
+  - 手动修复建议 #1 推送后复审新增阻塞 #2，任务 `issues_found`、`autoFix:true`、`maxRounds` 仍为 3、`reviewRounds` 2 条、`fixRounds` 1 条（`round:2, mode:'manual_advisory', pushed:true`）、问题状态 `#1 resolved / #2 open`、摘要与日志下一步提示「继续修复」、评论正文为「发现 1 个阻塞问题（待继续修复）」，审查模型调用 2 次、修复模型调用 1 次。
+  - 远端 head 变化时 `continuePr` 拒绝并提示「PR 已有新的提交，无法沿用当前审查结论继续修复」，任务仍为 `issues_found`，`jobId`、`maxRounds`、轮次、修复记录与问题状态均不变。
+  - 恢复 head 后继续：立即返回 `running`、同 `jobId`、`maxRounds` 仍 3、轮次与问题状态未重置；最终 `clean`，`reviewRounds` 为 `[0,2,3,4,5]`，`fixRounds` 为 `2:manual_advisory:pushed`、`3/4/5:auto:pushed`，提交 4 次，问题 #1 `resolvedByRound:3`、#2 `resolvedByRound:6`，审查模型共 5 次（每个新 head 一次）、修复模型 4 次（1 次手动 + 3 次自动，自动预算仍 3），日志与结构化事件含「继续修复：沿用第 3 轮审查结论，进入后续修复」「修复预算上限仍为 3 轮」且无 `phase:'budget'` 事件，评论发布 3 次且最终正文一致。
+  - 新增 `continue pending: auto-fix disabled still refuses to continue`：`prAutoFix:false` 时 `issues_found` 仍拒绝继续，状态/任务/修复记录不变、修复模型 0 次，摘要提示「未开启自动修复」。
+- `test/dock-panel.test.mjs`：新增 `dock offers same-task continue fixing for pending blocking work and exhausted budgets` 与原型断言 `prototype offers same-task continue fixing for pending blocking work after a manual advisory re-review`，覆盖 `issues_found` 全宽「继续修复」、`max_rounds` 追加预算文案、`autoFix:false` 不显示、原型 `advisory_blocking → advisory_continued` 同任务继续、不追加预算且手动修复不占自动预算。既有 `pr-api` 的 `continue action dispatches to continuePr and maps invalid state to 409` 通过。
+- 回归：`test/prototype.test.mjs` 输出 `PROTOTYPE_TESTS_PASSED 12`；`pr-retry-push` 4 个场景、`pr-pause-resume` 6 个场景、`pr-workspace-lock`、`pr-advisory-fix` 4 个场景及 `review-ledger` 等既有套件全部通过。
+
+### 22.3 真实 DSH 渲染冒烟（强制门禁，已通过，夹具）
+
+- **隔离环境**：临时根 `%TEMP%\dsh-review-continue`，隔离 `DSH_HOME` 与 `CODEX_REVIEW_STATE_DIR`，隔离 DSH Web（PID 26172，端口 58121，`--patch codex.patch.yml --no-open --host 127.0.0.1 --port 0`）通过 Junction 加载当前工作区插件（含 `client.js / review-service.js / review-ledger.js` 最新代码）；无头 Chrome（PID 63900，CDP 9341，1600×1000）真实打开 DSH 页面并监听控制台。未触碰用户真实 DSH 宿主或真实状态目录。
+- **夹具与边界**：使用只读夹具快照 `pr-continue-smoke-3r`（`status:'issues_found'`、`autoFix:true`、`readOnly:false`、`maxRounds:3`、`round:2`、`reviewRounds` 轮次 `[0,2]`、`fixRounds` 为 `2:manual_advisory:pushed`、问题 `#1 resolved / #2 advisory / #3 open`、12 条 `logEvents`；`job.pr.headSha` 对齐远端 PR #57 当前 head `4b2ec3cc1846eda22d0c2b8ac4bbe553a4f9f17b`，避免缓存快照过期触发自动审查）。真实插件面板通过真实 DSH 代码审查页打开 PR 详情加载；打开后核对状态文件 `updatedAt` 未变化，确认没有触发模型、推送或写入。
+- **面板结果**：真实挂载可见，顶部徽标「待修复 1 项」；显示「审查与修复记录」、第 1 轮与第 3 轮、已解决/建议/待修复 chips、摘要「发现 1 个阻塞问题，自动修复已开启，可点击「继续修复」沿用本轮结论直接处理。」；底部为全宽主按钮「继续修复」（`data-codex-review-action="continue"`，非禁用，不是「再给 N 轮」）、次按钮「重新审查」「刷新状态」；359px 窄栏无横向溢出或遮挡。
+- **同会话交互**：默认倒序；切「正序」/「倒序」`aria-pressed` 正确；打开「审查日志」显示 12 条分组事件（含「手动修复建议 #1 已推送」「第 3 轮复审完成：发现 1 个阻塞问题」「复审发现新的阻塞问题，任务停在待修复」「点击「继续修复」沿用本轮结论直接修复」），关键模式 `technicalPreCount=0`，切「含技术输出」后为 2 且可见技术详情，再切回关键模式；切回「代码审查」后时间线与继续按钮仍在、日志工具栏消失；展开「模型设置」显示保存按钮/修复轮次上限/审查引擎，未保存。**未点击「继续修复」「重新审查」「保存」等会触发真实模型或写入的按钮**（用户确认原型后进入实现；真实模型端到端留给真实 PR 场景）。
+- **控制台与证据**：CDP `exceptions=0`、`consoleErrors=0`、`consoleWarnings=0`、`logErrors=0`，无 `Cannot access '...' before initialization`、无 `slot entry crashed in 'shell.overlay'`。截图与原始报告已归档：`docs/prototype-shots/real-dsh-continue-pending-dock.png`、`real-dsh-continue-pending-sort-asc.png`、`real-dsh-continue-pending-sort-desc.png`、`real-dsh-continue-pending-logs.png`、`real-dsh-continue-pending-logs-technical.png`、`real-dsh-continue-pending-back-to-code.png`、`real-dsh-continue-pending-settings.png`、`real-dsh-continue-pending-console.json`。
+
+### 22.4 未覆盖与限制
+
+- **未在真实 PR 上点击「继续修复」触发真实模型/真实推送**：自动化服务测试使用真实本地 bare Git 远端、真实 clone/commit/push 与模拟模型/Forge，验证了同任务继续、复用审查结论、预算不变、自动修复循环与评论更新；真实 DSH 冒烟只验证入口渲染、提示文案、历史/日志展示与基础交互，未点击继续按钮。真实模型修复质量、真实 GitHub 权限/分支保护/网络异常留待真实 PR 端到端验证。
+- **未自动化或仅部分覆盖**（见 `TEST_CASES.md` 第 20 节）：`TC-CF-01` 中无待处理阻塞/只读/达到 10 轮的按钮隐藏分支未逐一断言；`TC-CF-02` 评论发布中与 API 层逐项错误映射未全部专项断言；`TC-CF-05`「继续后复审仍有阻塞 → 未达上限继续 / 达到上限 `max_rounds`」沿用既有自动修复路径但未由新增 continue 专项断言；`TC-CF-07` 检查期间 head 再次变化的预算回滚与 warning 事件未自动化；`TC-CF-08` `issues_found` 继续运行中的并发重复请求/评论发布中 409 未专项测试；`TC-CF-11` 缺少 v3.6.3 新字段的旧快照未单独新增用例。
+- 本工作树同时包含同会话并行工作的 v3.6.2 本地审查仓库路径修复与 EBUSY 工作副本回退修复（报告 §21）；上述 `npm test` 与真实 DSH 冒烟在合并后的最终工作树上执行，未回滚这些改动。

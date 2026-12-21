@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -31,9 +31,15 @@ const child = spawn(chrome, [
   '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
   '--disable-extensions', '--disable-background-networking', '--hide-scrollbars',
   '--window-size=1920,1032', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank',
-], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+], { cwd: profile, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
 const cleanup = () => {
-  try { child.kill(); } catch { /* already exited */ }
+  // Kill the whole process tree: Chromium spawns renderer/GPU children that
+  // can outlive the root process and keep their working directory locked.
+  if (child.pid && process.platform === 'win32') {
+    try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); } catch { /* already exited */ }
+  } else {
+    try { child.kill('SIGKILL'); } catch { /* already exited */ }
+  }
   try { rmSync(profile, { recursive: true, force: true }); } catch { /* Windows may hold a lock briefly */ }
 };
 process.on('exit', cleanup);
@@ -212,5 +218,5 @@ assert(pageErrors.length === 0, `page errors: ${pageErrors.join('; ')}`);
 
 console.log('CI_FIX_PROTOTYPE_OK: initial, analyzing, fixing, waiting, passed, second-round pass, exhausted, blocked, pause/resume (fixing & waiting), stop, custom rounds, responsive 1920/1440/1366.');
 ws.close();
-child.kill();
+cleanup();
 await sleep(150);

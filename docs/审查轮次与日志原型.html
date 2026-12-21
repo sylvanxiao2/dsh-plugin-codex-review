@@ -502,6 +502,31 @@ function r3ReviewLogsStillAdvisory(){
     { level:'ok', time:'22:06:05', text:'已发布审查说明到 PR 评论区', detail:'结论：审查通过；建议 #1 经手动修复仍被报告，可再次发起修复或人工处理' }
   ];
 }
+function r3ReviewLogsNewBlocking(){
+  return [
+    { level:'ok', time:'22:05:06', text:'开始第 3 轮复审', detail:'基于手动修复后的新提交 3d9a6f2 · 验证建议 #1 是否解决，并检查是否引入新问题' },
+    { level:'warn', time:'22:06:02', text:'第 3 轮复审完成：发现 1 个阻塞问题', detail:'已解决 1 项（建议 #1）· 新发现阻塞问题 #4（高）· 未自动继续修复',
+      tech:'{\n  "verdict": "issues",\n  "summary": "手动修复建议 #1 后复审发现 1 个新的阻塞问题",\n  "issues": [\n    { "severity": "high", "title": "Export retries duplicate rows when a request times out" }\n  ]\n}',
+      next:'流程停在待修复；自动修复已开启且预算未用尽，可点击「继续修复」沿用本轮结论直接处理 #4' },
+    { level:'info', time:'22:06:03', text:'待修复：新阻塞问题 #4', detail:'不重新审查、不新建任务；沿用第 3 轮审查结论直接进入第 3 轮自动修复',
+      next:'点击底部「继续修复」处理 #4，或人工处理后重新审查' },
+    { level:'ok', time:'22:06:04', text:'已发布审查说明到 PR 评论区', detail:'结论：手动修复建议 #1 后复审发现 1 个阻塞问题；问题 #4 待修复，等待用户继续修复或人工处理' }
+  ];
+}
+function advisoryContinueLogs(){
+  return [
+    { level:'ok', time:'22:06:10', text:'继续自动修复：沿用第 3 轮审查结论', detail:'同一任务 · 不追加修复预算 · 不重新调用审查模型',
+      next:'核对 PR 提交并直接进入第 3 轮修复' },
+    { level:'ok', time:'22:06:11', text:'继续修复：沿用第 3 轮审查结论，进入后续修复', detail:'基于当前提交 3d9a6f2 · 修复预算上限仍为 10 轮' },
+    { level:'ok', time:'22:06:12', text:'第 3 轮修复开始：处理 1 个阻塞问题（#4）', detail:'基于当前提交 3d9a6f2',
+      tech:'git worktree add --detach ~/.dsh/codex-review/…/worktrees/pr-57 3d9a6f2\nHEAD is now at 3d9a6f2 fix: apply project scoring scope to score export' },
+    { level:'ok', time:'22:06:38', text:'修复模型已修改 1 个文件', detail:'src/retry.ts · 针对阻塞问题 #4',
+      tech:'apply_patch src/retry.ts\n src/retry.ts | 18 ++++++++++--------\n 1 file changed, 10 insertions(+), 8 deletions(-)' },
+    { level:'ok', time:'22:06:52', text:'本地测试通过', detail:'npm test · 12 项全部通过' },
+    { level:'ok', time:'22:06:56', text:'已提交修复 b84c2e1', detail:'fix(codex-review): prevent duplicate export retries' },
+    { level:'ok', time:'22:07:16', text:'已推送修复到 PR 分支', detail:'origin/strategy · PR #57 已更新到 b84c2e1' }
+  ];
+}
 
 const DATA = {
   passed: {
@@ -918,6 +943,114 @@ DATA.advisory_still = {
   ]
 };
 
+/* ================= 手动修复建议后复审发现新阻塞：继续修复（不追加预算） ================= */
+DATA.advisory_blocking = {
+  label:'建议修复后发现阻塞',
+  name:'手动修复建议 #1 后复审发现新阻塞',
+  desc:'手动修复建议 #1 后，第 3 轮复审确认 #1 已解决，但新发现阻塞问题 #4。自动修复仍开启且预算未用尽，流程停在「待修复」；底部提供「继续修复」，沿用第 3 轮审查结论直接处理 #4，无需重新审查。',
+  badge:{ tone:'red', text:'待修复 1' },
+  steps:['done','done','done','ended'],
+  ledgerSub:'3 轮审查 · 2 轮修复',
+  chips:[ {tone:'bad',label:'待修复 1'}, {tone:'ok',label:'已解决 3'} ],
+  note:{ tone:'red', text:'第 3 轮复审发现新的阻塞问题 #4（待修复）；自动修复已开启且预算未用尽，可点击「继续修复」沿用本轮结论直接修复。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'resolved', note:'第 4 轮复审未再报告' },
+        { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'resolved', note:'第 3 轮复审未再报告' }
+      ] },
+    { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+      meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:2, verdict:{tone:'green',text:'复审通过'}, meta:'提交 8c41e2d · 22:03:02', sub:'0 项阻塞 · 1 条建议',
+      items:[
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'resolved', note:'第 3 轮复审未再报告' }
+      ],
+      foot:{ tone:'ok', text:'✓ 上轮 2 项已解决：#3、#2 未再报告；建议 #1 已由用户手动发起修复。' } },
+    { type:'fix', round:2, manual:true, state:{tone:'green',text:'已推送'}, summary:'已手动修复非阻塞建议 #1，并推送到 PR 分支',
+      meta:[ {text:'仅针对建议 #1'}, {text:'提交 3d9a6f2'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:3, verdict:{tone:'red',text:'发现 1 个新阻塞'}, meta:'提交 3d9a6f2 · 22:06:02', sub:'1 项阻塞 · 0 条建议',
+      items:[
+        { id:'#4', title:T.D, sev:'高', sevCls:'high', st:'open', note:'第 3 轮复审首次报告 · 待修复' }
+      ],
+      foot:{ tone:'bad', text:'✕ 手动修复建议 #1 后复审发现新的阻塞问题 #4；自动修复已开启，可点击「继续修复」沿用本轮结论处理，无需重新审查。' } }
+  ],
+  buttons:[ {label:'继续修复',cls:'primary wide',action:'continue'}, {label:'重新审查',cls:''}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+    { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:27', events:fix1LogsPassed() },
+    { title:'第 2 轮 · 代码审查', time:'22:02:30 – 22:03:05', events:r2ReviewLogsPassed() },
+    { title:'手动修复 · 第 2 轮定向修复', time:'22:04:10 – 22:05:03', events:advisoryFixDoneLogs() },
+    { title:'第 3 轮 · 代码审查', time:'22:05:06 – 22:06:04', events:r3ReviewLogsNewBlocking() }
+  ],
+  points:[
+    '问题出在状态衔接：手动修复建议后的复审是独立收尾路径，即使自动修复仍开启、轮次预算未用尽，也会停在 issues_found（待修复）；而旧版「继续修复」入口只认 max_rounds（轮次用尽），所以这里看不到按钮，只能重新审查一轮才再次触发自动修复。',
+    '现在「待修复」也要能继续：自动修复已开启、非只读、存在待处理的阻塞问题（#4 状态为「待修复」）且还有预算时，底部显示主按钮「继续修复」（不是「再给 3 轮」，因为当前没有追加预算）。',
+    '点击后在同一任务内沿用第 3 轮审查结论，直接进入第 3 轮自动修复处理 #4；不重新调用审查模型、不新建任务、不改变 #1～#4 编号，也不追加修复预算。',
+    '自动修复关闭或只读时仍不显示「继续修复」，只读文案保持「未开启自动修复」；真正达到单任务 10 轮上限且没有剩余预算时，仍显示「继续修复（再给 N 轮）」按上限追加，或不再显示。',
+    '第 3 轮复审日志明确写出「发现 1 个阻塞问题」「未自动继续修复」「可点击继续修复沿用本轮结论」，下一步不再只有人工处理或重新审查。'
+  ]
+};
+
+DATA.advisory_continued = {
+  label:'继续修复后通过',
+  name:'沿用第 3 轮结论继续修复并通过',
+  desc:'点击「继续修复」后，同一任务沿用第 3 轮审查结论直接进入第 3 轮自动修复 #4；不追加预算、不重新调用审查模型。推送后第 4 轮复审通过，全部问题已解决。',
+  badge:{ tone:'green', text:'审查通过' },
+  steps:['done','done','done','done'],
+  ledgerSub:'4 轮审查 · 3 轮修复',
+  chips:[ {tone:'ok',label:'已解决 4'} ],
+  note:{ tone:'ok', text:'沿用第 3 轮审查结论继续修复 #4 后，第 4 轮复审未再报告；全部问题已解决。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'resolved', note:'第 4 轮复审未再报告' },
+        { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'resolved', note:'第 3 轮复审未再报告' }
+      ] },
+    { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+      meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:2, verdict:{tone:'green',text:'复审通过'}, meta:'提交 8c41e2d · 22:03:02', sub:'0 项阻塞 · 1 条建议',
+      items:[
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'resolved', note:'第 3 轮复审未再报告' }
+      ],
+      foot:{ tone:'ok', text:'✓ 上轮 2 项已解决：#3、#2 未再报告；建议 #1 已由用户手动发起修复。' } },
+    { type:'fix', round:2, manual:true, state:{tone:'green',text:'已推送'}, summary:'已手动修复非阻塞建议 #1，并推送到 PR 分支',
+      meta:[ {text:'仅针对建议 #1'}, {text:'提交 3d9a6f2'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:3, verdict:{tone:'red',text:'发现 1 个新阻塞'}, meta:'提交 3d9a6f2 · 22:06:02', sub:'1 项阻塞 · 0 条建议',
+      items:[
+        { id:'#4', title:T.D, sev:'高', sevCls:'high', st:'resolved', note:'第 4 轮复审未再报告' }
+      ],
+      foot:{ tone:'warn', text:'! 第 3 轮复审发现新的阻塞问题 #4；用户点击「继续修复」后，在同一任务内沿用本轮结论直接进入第 3 轮自动修复。' } },
+    { type:'fix', round:3, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #4，并推送到 PR 分支',
+      meta:[ {text:'提交 b84c2e1'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:4, verdict:{tone:'green',text:'复审通过'}, meta:'提交 b84c2e1 · 22:07:20', sub:'0 项阻塞 · 0 条建议', items:[],
+      foot:{ tone:'ok', text:'✓ 上轮阻塞问题 #4 未再报告，已解决；未发现新问题。' } }
+  ],
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+    { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:27', events:fix1LogsPassed() },
+    { title:'第 2 轮 · 代码审查', time:'22:02:30 – 22:03:05', events:r2ReviewLogsPassed() },
+    { title:'手动修复 · 第 2 轮定向修复', time:'22:04:10 – 22:05:03', events:advisoryFixDoneLogs() },
+    { title:'第 3 轮 · 代码审查', time:'22:05:06 – 22:06:04', events:r3ReviewLogsNewBlocking() },
+    { title:'继续修复 · 第 3 轮自动修复', time:'22:06:10 – 22:07:16', events:advisoryContinueLogs() },
+    { title:'第 4 轮 · 代码审查', time:'22:07:18 – 22:07:24', events:[
+        { level:'ok', time:'22:07:18', text:'开始第 4 轮复审', detail:'基于修复后的新提交 b84c2e1 · 验证阻塞问题 #4 是否解决' },
+        { level:'ok', time:'22:07:23', text:'第 4 轮复审完成：未发现阻塞问题', detail:'已解决 1 项（#4）· 未报告新问题' },
+        { level:'ok', time:'22:07:24', text:'审查通过', detail:'共 4 轮审查、3 轮修复（2 轮自动 + 1 轮手动）· 所有问题已解决' },
+        { level:'ok', time:'22:07:24', text:'已发布审查说明到 PR 评论区', detail:'最终结论：审查通过，附完整问题清单与解决情况' }
+      ] }
+  ],
+  points:[
+    '同一个任务：没有新建 job，问题编号仍是 #1～#4；第 1、2 轮的审查与修复、第 2 轮手动修复、第 3 轮复审卡片全部保留。',
+    '没有追加预算：修复上限仍为 10 轮，日志不出现「追加 3 轮修复预算」事件；直接从第 3 轮审查结论进入第 3 轮自动修复 #4。',
+    '没有重新审查第 3 轮：不再次调用审查模型，直接沿用已保存的 findings 进入修复；修复推送后基于新提交 b84c2e1 做第 4 轮复审。',
+    '状态流转正确：#4 在第 3 轮为「待修复」，第 3 轮修复推送后为「待复审」，第 4 轮复审未再报告才变绿为「已解决」；#1 因第 3 轮未再报告保持已解决。',
+    '日志把「待修复 → 点击继续修复 → 沿用第 3 轮结论 → 第 3 轮修复 → 第 4 轮复审通过」串成连续过程，默认关键事件即可读懂。'
+  ]
+};
+
 DATA.retry_pushing = {
   label:'重新推送中',
   name:'重新推送中（不重新调用模型）',
@@ -1241,6 +1374,7 @@ function renderSide(d){
       '<li><b>待复审</b>：修复已提交并推送，等待下一轮复审；不会提前显示为已解决。</li>' +
       '<li><b>建议 · 非阻塞</b>：最近一次审查仍报告，但级别不属于阻塞级别，不自动修复、不影响合并。只要该建议当前仍未解决且任务处于可接受手动修复的状态，每一轮报告过它的卡片行尾都提供「修复此建议」按钮（不是只有最新一轮），由用户手动发起定向修复。</li>' +
       '<li><b>手动修复建议</b>：只处理选中的一条非阻塞建议，无论从哪一轮卡片点击，都是针对同一问题编号的当前状态、基于最新提交；同一任务与历史继续。状态 建议 → 修复中 → 待复审 → 复审未再报告则已解决，仍报告则回到「建议」并注明「已尝试手动修复」，此时各轮卡片都显示「再次修复」。任务正在自动修复或等待复审时不显示按钮，避免并发操作；不会自动修所有建议，也不会自动合并 PR。</li>' +
+      '<li><b>继续修复</b>：达到轮次上限时追加 3 轮预算（单任务最多 10 轮）；手动修复建议后的复审若发现新的阻塞问题，且自动修复已开启、非只读、预算未用尽，流程停在「待修复」并显示「继续修复」——沿用最新一轮审查结论直接进入下一轮自动修复，不追加预算、不重新调用审查模型、不新建任务，问题编号与历史轮次保持不变。自动修复关闭或只读时不显示；预算用尽但未达 10 轮时仍按上限追加 3 轮，达到 10 轮且无剩余预算时不再显示。</li>' +
       '<li><b>重新推送</b>：仅当任务因推送失败停止、且本地保留尚未推送的修复提交时，底部提供主按钮「重新推送」。点击后在同一任务内继续，不重新调用模型、不重新克隆：先获取远端最新提交，若远端领先则把本地修复提交变基到远端最新，再用普通推送（不使用 force）推送；成功后自动进入下一轮复审。变基冲突或再次推送失败时，自动中止变基并恢复本地修复提交，保持「推送失败」并允许再次重试。推送或复审期间禁用主按钮，防止重复触发；「重新审查」仍保留为次按钮（会丢弃本地未推送提交，需二次确认）。</li>' +
       '<li><b>默认密度</b>：全部轮次默认展开，单张卡片可折叠（仅本次前端会话）；修复卡只展示事实摘要与提交/测试/推送标签，不展开模型原文。</li>' +
       '<li><b>日志入口</b>：默认「关键事件」；可切「含技术输出」展开全部并隐藏单事件按钮，也可单条展开「技术详情」。</li>' +
@@ -1336,8 +1470,17 @@ document.addEventListener('click', function(e){
     const top = paneEl.scrollTop;
     render(); paneEl.scrollTop = top; return;
   }
+  const continueFromAdvisory = state.cur === 'advisory_blocking';
   if (t.dataset.action === 'continue') {
-    state.cur = 'continued'; state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+    state.cur = 'continued';
+    if (continueFromAdvisory) {
+      state.cur = 'advisory_continued';
+      state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+      render();
+      showToast('同一任务继续自动修复：沿用第 3 轮审查结论，不追加预算');
+      return;
+    }
+    state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
     render(); showToast('同一任务已追加 3 轮修复预算：上限 2 → 4 轮'); return;
   }
   if (t.dataset.action === 'retry-push') {

@@ -98,12 +98,22 @@ window.__ModuleLoader__.load({
       } catch { /* 语言服务不可扩展时保持原样，不影响审查功能。 */ }
     }
 
-    function readStoredRepo() {
+    function repoStorageKey(sessionId) {
+      return sessionId ? `codex-review:repoPath:${sessionId}` : '';
+    }
+
+    function readStoredRepo(sessionId) {
+      const key = repoStorageKey(sessionId);
+      if (!key) return '';
       try {
-        return window.localStorage.getItem('codex-review:repoPath') || '';
+        return window.localStorage.getItem(key) || '';
       } catch {
         return '';
       }
+    }
+
+    function isRepoPathError(message) {
+      return /不是 Git 仓库|无法访问|仓库路径|本地 Git 仓库|远端链接/.test(String(message || ''));
     }
 
     const panelStore = {
@@ -609,8 +619,8 @@ window.__ModuleLoader__.load({
         const [historySnapshot, setHistorySnapshot] = useState(null);
         const [historyLoading, setHistoryLoading] = useState(false);
         const [historyError, setHistoryError] = useState('');
-        const [repoInput, setRepoInput] = useState(readStoredRepo);
-        const [repoPath, setRepoPath] = useState(readStoredRepo);
+        const [repoInput, setRepoInput] = useState(() => readStoredRepo(sessionId));
+        const [repoPath, setRepoPath] = useState(() => readStoredRepo(sessionId));
         const [expanded, setExpanded] = useState(false);
         const [confirmMerge, setConfirmMerge] = useState(false);
         const [reviewConfig, setReviewConfig] = useState(REVIEW_CONFIG_DEFAULT);
@@ -623,6 +633,12 @@ window.__ModuleLoader__.load({
         useEffect(() => {
           aliveRef.current = true;
           return () => { aliveRef.current = false; };
+        }, []);
+
+        // v3.6.1 及以前把仓库路径保存在所有会话共享的旧键里；一个临时目录的残留值
+        // 会让其他会话一直打开错误仓库。旧键不再读取，只清理；路径改为按会话保存。
+        useEffect(() => {
+          try { window.localStorage.removeItem('codex-review:repoPath'); } catch { /* ignore */ }
         }, []);
 
         useEffect(() => {
@@ -645,22 +661,37 @@ window.__ModuleLoader__.load({
 
         const fetchState = useCallback(async (silent) => {
           if (!sessionId) return;
-          if (!silent) setError('');
+          if (!silent) {
+            setError('');
+            setNotice('');
+          }
           try {
             const result = await reviewApi('state', { repoPath: repoPath || sessionCwd });
             if (!aliveRef.current) return;
-            if (!result) {
-              if (!silent) setError('读取状态失败');
-            } else {
+            // A successful state response with snapshot=null means this local
+            // workspace has no previous review job yet. Refreshing must keep
+            // showing the empty state instead of a false "读取状态失败" error.
+            if (result) {
               setSnapshot(result);
               setNotice('');
+            } else {
+              setSnapshot(null);
             }
           } catch (err) {
             if (!aliveRef.current) return;
             const message = err && err.message ? err.message : String(err);
             if (!silent) setError(message);
-            else if (/不是 Git 仓库|无法访问|请在 Git 仓库/.test(message)) {
-              setNotice('当前会话目录不是 Git 仓库。请在「仓库路径」中填写一个 Git 仓库路径，或切换到 Git 仓库后点击「刷新」。');
+            else if (isRepoPathError(message)) {
+              if (repoPath) {
+                try {
+                  const key = repoStorageKey(sessionId);
+                  if (key) window.localStorage.removeItem(key);
+                } catch { /* ignore */ }
+                setRepoInput('');
+                setRepoPath('');
+                return;
+              }
+              setNotice('当前会话目录不是 Git 仓库或不存在。请在「仓库路径」中填写本地 Git 仓库目录，或切换到 Git 仓库后点击「刷新」。');
             }
           } finally {
             if (aliveRef.current) setLoaded(true);
@@ -678,16 +709,17 @@ window.__ModuleLoader__.load({
 
         const applyRepo = useCallback(() => {
           const next = repoInput.trim();
+          const key = repoStorageKey(sessionId);
           try {
-            if (next) window.localStorage.setItem('codex-review:repoPath', next);
-            else window.localStorage.removeItem('codex-review:repoPath');
+            if (key && next) window.localStorage.setItem(key, next);
+            else if (key) window.localStorage.removeItem(key);
           } catch {
             // localStorage may be unavailable in privacy mode; the input still works for this session.
           }
           setError('');
           if (next === repoPath) fetchState(false);
           else setRepoPath(next);
-        }, [repoInput, repoPath, fetchState]);
+        }, [sessionId, repoInput, repoPath, fetchState]);
 
         const saveReviewConfig = useCallback(async (next) => {
           if (configSaving) return;
@@ -911,7 +943,7 @@ window.__ModuleLoader__.load({
             },
           }, subline));
         }
-        const repoIssue = /不是 Git 仓库/.test(error || notice);
+          const repoIssue = isRepoPathError(error || notice);
         const feedback = error || notice;
         if (feedback) {
           const tone = repoIssue ? '#d97706' : '#ef4444';
@@ -1073,6 +1105,7 @@ window.__ModuleLoader__.load({
         return h(React.Fragment, null,
           button,
           canPortal ? ReactDOM.createPortal(h(Panel, {
+            key: sessionId,
             sessionId,
             sessionCwd: props.session && props.session.header ? (props.session.header.cwd || '') : '',
           }), document.body) : null,
@@ -3184,7 +3217,11 @@ window.__ModuleLoader__.load({
           if (!summaryNote) {
             const advisory = counts.advisory || 0;
             if (doneStatus) summaryNote = `阻塞问题均已解决${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
-            else if (status === 'issues_found') summaryNote = `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，未开启自动修复。`;
+            else if (status === 'issues_found') {
+              summaryNote = snapshot && snapshot.autoFix === true && snapshot.readOnly !== true
+                ? `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，自动修复已开启，可点击「继续修复」沿用本轮结论直接处理。`
+                : `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，未开启自动修复。`;
+            }
             else if (running) summaryNote = '审查进行中…';
             else if (!loaded) summaryNote = '';
             else summaryNote = `共 ${ledgerIssues.length || findings.length} 个问题。`;
@@ -3994,20 +4031,30 @@ window.__ModuleLoader__.load({
                   'data-codex-review-action': 'retry-push',
                 }, actionBusy === 'retry-push' ? '正在重新推送…' : '重新推送'));
               }
-              // 达到最大修复轮次后，可在同一任务内追加预算继续自动修复（每次 +3，单任务上限 10 轮）。
-              const continueAdd = status === 'max_rounds' && snapshot && snapshot.autoFix !== false && snapshot.readOnly !== true
+              // 仍有待处理阻塞问题且自动修复已开启时可继续：issues_found 直接沿用最新审查结论，
+              // 预算未用尽不追加；max_rounds（或待修复但预算已用尽）按每次 +3、单任务上限 10 轮追加。
+              const canContinueFix = snapshot && snapshot.autoFix === true && snapshot.readOnly !== true
+                && (status === 'max_rounds' || status === 'issues_found');
+              const pendingBlocking = ledgerIssues.filter((issue) => issue && (issue.status === 'open' || issue.status === 'still_open'));
+              const autoFixesCompleted = fixRounds.filter((item) => item && item.mode !== 'manual_advisory' && item.pushed === true).length;
+              const continueBudgetExhausted = status === 'max_rounds' || autoFixesCompleted >= maxRounds;
+              const continueAdd = canContinueFix && continueBudgetExhausted
                 ? Math.min(3, Math.max(0, 10 - maxRounds)) : 0;
-              if (continueAdd > 0) {
+              const continuePending = canContinueFix && status === 'issues_found' && pendingBlocking.length > 0
+                && (!continueBudgetExhausted || maxRounds < 10);
+              if (continuePending || continueAdd > 0) {
                 buttons.push(h('button', {
                   key: 'continue', type: 'button',
-                  title: `在同一任务内追加 ${continueAdd} 轮自动修复，保留问题编号与已有轮次记录`,
+                  title: continueAdd > 0
+                    ? `在同一任务内追加 ${continueAdd} 轮自动修复，保留问题编号与已有轮次记录`
+                    : `沿用最新一轮审查结论直接修复 ${pendingBlocking.length} 个待处理阻塞问题，不追加预算、不重新调用审查模型、不新建任务`,
                   style: Object.assign(actionStyle('primary', actionDisabled), { flexBasis: '100%' }),
                   disabled: actionDisabled, onClick: () => controlReview('continue'),
                   'data-codex-review-action': 'continue',
-                }, actionBusy === 'continue' ? '正在继续…' : `继续修复（再给 ${continueAdd} 轮）`));
+                }, actionBusy === 'continue' ? '正在继续…' : continueAdd > 0 ? `继续修复（再给 ${continueAdd} 轮）` : '继续修复'));
               }
               buttons.push(h('button', {
-                key: 'restart', type: 'button', style: actionStyle(canRetryPush || continueAdd > 0 ? 'secondary' : 'primary', actionDisabled), disabled: actionDisabled,
+                key: 'restart', type: 'button', style: actionStyle(canRetryPush || continueAdd > 0 || continuePending ? 'secondary' : 'primary', actionDisabled), disabled: actionDisabled,
                 onClick: startReview, 'data-codex-review-action': 'restart',
               }, busy ? (snapshot ? '处理中…' : '正在审查…') : '重新审查'));
             }

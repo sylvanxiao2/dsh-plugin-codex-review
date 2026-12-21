@@ -665,10 +665,169 @@ try {
       assert.equal(saved.reviewRounds.length, 3);
 
       // 只有 max_rounds 状态可以继续；已通过后拒绝继续，且不新建任务。
-      await assert.rejects(service.continuePr(url), /只有达到最大修复轮次且仍有阻塞问题的 PR 审查可以继续修复/);
+      await assert.rejects(service.continuePr(url), /只有仍有待处理阻塞问题的 PR 审查可以继续修复/);
       assert.equal((await service.statusPr(url)).jobId, exhausted.jobId);
       assert.equal((await service.statusPr(url)).status, 'clean');
       pass('continue: same job extends budget 1 → 4, keeps issue numbers, history and republishes comment', JSON.stringify({ jobId: final.jobId, maxRounds: final.maxRounds, reviews: final.reviewRounds.length, fixes: final.fixRounds.length, issues: final.issues.map((item) => `${item.no}:${item.status}`), submissions: forge.state.submissions.length }));
+    } finally {
+      service.dispose();
+    }
+  }
+
+  // 手动修复建议后的复审发现新的阻塞问题：issues_found 停在待修复，可直接继续修复；
+  // 不追加预算、不重新调用审查模型，且手动修复不占用自动修复预算。
+  {
+    const repo = makeRepo('continue-pending');
+    const url = 'https://github.com/acme/demo/pull/208';
+    const forge = makeForge(repo);
+    const advisoryMath = {
+      severity: 'medium',
+      title: 'subtract 参数命名不清',
+      file: 'src/math.js',
+      line: 1,
+      description: '参数 a、b 命名过于笼统，难以看出含义。',
+      suggestion: '把参数改名为 left 与 right。',
+    };
+    const initialReview = { verdict: 'clean', summary: '首轮通过，仅有 1 条非阻塞建议。', findings: [advisoryMath] };
+    const manualReReview = { verdict: 'issues', summary: '建议已解决，但发现新的阻塞问题。', findings: [HIGH] };
+    const stillBlocking = { verdict: 'issues', summary: '复审仍报告同一阻塞缺陷。', findings: [{ ...HIGH, title: 'add 仍然返回差值' }] };
+    const finalClean = { verdict: 'clean', summary: '阻塞问题已修复，复审通过。', findings: [] };
+    const manualFix = {
+      summary: '把参数改名为 left 与 right',
+      edits: [{ file: 'src/math.js', oldText: 'export function add(a, b) {', newText: 'export function add(left, right) {' }],
+    };
+    const autoFix1 = {
+      summary: '第一次自动修复尝试',
+      edits: [{ file: 'src/math.js', oldText: '  return a - b;', newText: '  return a - b; // auto attempt 1' }],
+    };
+    const autoFix2 = {
+      summary: '第二次自动修复尝试',
+      edits: [{ file: 'src/math.js', oldText: '  return a - b; // auto attempt 1', newText: '  return a - b; // auto attempt 2' }],
+    };
+    const autoFix3 = {
+      summary: '第三次自动修复把减法改回加法',
+      edits: [{ file: 'src/math.js', oldText: '  return a - b; // auto attempt 2', newText: '  return a + b;' }],
+    };
+    const llm = makeLlm({
+      reviews: [initialReview, manualReReview, stillBlocking, stillBlocking, finalClean],
+      fixes: [manualFix, autoFix1, autoFix2, autoFix3],
+    });
+    const service = makeService('continue-pending', { forge, llm, config: { maxRounds: 3 } });
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const initial = await waitTerminal(service, url);
+      assert.equal(initial.status, 'clean');
+      assert.equal(initial.maxRounds, 3);
+      assert.equal(initial.reviewRounds.length, 1);
+      assert.equal(initial.fixRounds.length, 0);
+      assert.equal(llm.reviewCalls(), 1);
+
+      await service.fixAdvisoryPr(url, 1);
+      const before = await waitTerminal(service, url);
+      assert.equal(before.status, 'issues_found', JSON.stringify({ message: before.message, error: before.error }));
+      assert.equal(before.jobId, initial.jobId, 'manual advisory fix stays in the same job');
+      assert.equal(before.autoFix, true);
+      assert.equal(before.maxRounds, 3, 'manual advisory fix does not change the automatic budget');
+      assert.equal(before.reviewRounds.length, 2);
+      assert.equal(before.fixRounds.length, 1);
+      assert.equal(before.fixRounds[0].round, 2);
+      assert.equal(before.fixRounds[0].mode, 'manual_advisory');
+      assert.equal(before.fixRounds[0].pushed, true);
+      assert.deepEqual(before.issues.map((item) => `${item.no}:${item.status}`), ['1:resolved', '2:open']);
+      assert.equal(before.issues[0].resolvedByRound, 3);
+      assert.equal(before.issues[1].reason, null);
+      assert.equal(before.blockingFindings.length, 1);
+      assert.match(before.message, /流程停在待修复.*继续修复/);
+      assert.match(before.ledgerSummary.note, /自动修复已开启.*继续修复/);
+      assert.ok(before.logEvents.some((event) => /可点击「继续修复」/.test(event.next || '')), 'pending blocking event must point at continue');
+      assert.equal(before.commentStatus, 'published');
+      assert.match(before.commentBody, /发现 1 个阻塞问题（待继续修复）/);
+      assert.equal(llm.reviewCalls(), 2);
+      assert.equal(llm.fixCalls(), 1);
+
+      // 远端 head 已变化时拒绝继续，不修改任务、预算或台账。
+      forge.state.headSha = 'e'.repeat(40);
+      await assert.rejects(service.continuePr(url), /PR 已有新的提交，无法沿用当前审查结论继续修复/);
+      const afterMismatch = await service.statusPr(url);
+      assert.equal(afterMismatch.status, 'issues_found');
+      assert.equal(afterMismatch.jobId, initial.jobId);
+      assert.equal(afterMismatch.maxRounds, 3);
+      assert.equal(afterMismatch.fixRounds.length, 1);
+      assert.equal(afterMismatch.reviewRounds.length, 2);
+      assert.deepEqual(afterMismatch.issues.map((item) => `${item.no}:${item.status}`), ['1:resolved', '2:open']);
+
+      forge.state.headSha = before.fixRounds[0].commitSha;
+      const continuing = await service.continuePr(url);
+      assert.equal(continuing.status, 'running');
+      assert.equal(continuing.jobId, initial.jobId, 'continue keeps the same job');
+      assert.equal(continuing.maxRounds, 3, 'pending continue with remaining budget does not add budget');
+      assert.equal(continuing.reviewRounds.length, 2);
+      assert.equal(continuing.fixRounds.length, 1);
+      assert.deepEqual(continuing.issues.map((item) => `${item.no}:${item.status}`), ['1:resolved', '2:open']);
+
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ message: final.message, error: final.error }));
+      assert.equal(final.jobId, initial.jobId);
+      assert.equal(final.maxRounds, 3);
+      assert.equal(final.reviewRounds.length, 5);
+      assert.deepEqual(final.reviewRounds.map((item) => item.round), [0, 2, 3, 4, 5]);
+      assert.equal(final.fixRounds.length, 4);
+      assert.deepEqual(final.fixRounds.map((item) => `${item.round}:${item.mode || 'auto'}:${item.status}`), [
+        '2:manual_advisory:pushed',
+        '3:auto:pushed',
+        '4:auto:pushed',
+        '5:auto:pushed',
+      ]);
+      assert.equal(final.commits.length, 4);
+      assert.deepEqual(final.issues.map((item) => `${item.no}:${item.status}`), ['1:resolved', '2:resolved']);
+      assert.equal(final.issues[0].resolvedByRound, 3);
+      assert.equal(final.issues[1].resolvedByRound, 6);
+      assert.equal(final.issues[1].lastFixRound, 5);
+      assert.equal(final.issues[1].reopenCount || 0, 0);
+      assert.equal(llm.reviewCalls(), 5, 'continue reuses saved review; only 1 model review per new pushed head');
+      assert.equal(llm.fixCalls(), 4, '1 manual fix + 3 automatic fixes within the unchanged 3-round budget');
+      assert.ok(final.logs.some((line) => /继续修复：沿用第 3 轮审查结论，进入后续修复/.test(line)));
+      assert.ok(final.logs.some((line) => /不追加预算/.test(line)));
+      assert.ok(final.logEvents.some((event) => event.text === '沿用第 3 轮审查结论，进入后续修复'
+        && /修复预算上限仍为 3 轮/.test(event.detail || '')), 'continue event must explain the reused review and unchanged budget');
+      assert.equal(final.logEvents.some((event) => event.phase === 'budget'), false, 'pending continue must not add budget');
+      assert.equal(final.commentStatus, 'published');
+      assert.equal(forge.state.submissions.length, 3, 'initial, manual re-review and final continue each publish once');
+      assert.equal(forge.state.submissions[2].request.body, final.commentBody);
+      pass('continue pending: issues_found directly fixes blocking work without re-review, budget or job reset', JSON.stringify({
+        jobId: final.jobId,
+        maxRounds: final.maxRounds,
+        reviews: final.reviewRounds.map((item) => item.round),
+        fixes: final.fixRounds.map((item) => `${item.round}:${item.mode || 'auto'}`),
+        issues: final.issues.map((item) => `${item.no}:${item.status}`),
+        reviewCalls: llm.reviewCalls(),
+      }));
+    } finally {
+      service.dispose();
+    }
+  }
+
+  // 自动修复关闭时，issues_found 仍不提供继续修复，服务端也拒绝。
+  {
+    const repo = makeRepo('continue-readonly');
+    const url = 'https://github.com/acme/demo/pull/209';
+    const forge = makeForge(repo);
+    const blockingReview = { verdict: 'issues', summary: '发现 1 个阻塞问题。', findings: [HIGH] };
+    const llm = makeLlm({ reviews: [blockingReview], fixes: [] });
+    const service = makeService('continue-readonly', { forge, llm, config: { prAutoFix: false } });
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const snapshot = await waitTerminal(service, url);
+      assert.equal(snapshot.status, 'issues_found');
+      assert.equal(snapshot.autoFix, false);
+      assert.match(snapshot.ledgerSummary.note, /未开启自动修复/);
+      await assert.rejects(service.continuePr(url), /本次审查未开启自动修复，无法继续修复/);
+      const after = await service.statusPr(url);
+      assert.equal(after.status, 'issues_found');
+      assert.equal(after.jobId, snapshot.jobId);
+      assert.equal(after.fixRounds.length, 0);
+      assert.equal(llm.fixCalls(), 0);
+      pass('continue pending: auto-fix disabled still refuses to continue');
     } finally {
       service.dispose();
     }

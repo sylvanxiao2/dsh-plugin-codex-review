@@ -709,7 +709,10 @@ export function summarizeLedger(ledger, job = {}) {
       note = `${conclusion}${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
     }
   } else if (status === 'issues_found') {
-    note = `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，未开启自动修复。`;
+    const pendingCount = (counts.open || 0) + (counts.still_open || 0);
+    note = job.autoFix === true && job.readOnly !== true
+      ? `发现 ${pendingCount} 个阻塞问题，自动修复已开启，可点击「继续修复」沿用本轮结论直接处理。`
+      : `发现 ${pendingCount} 个阻塞问题，未开启自动修复。`;
   } else if (status === 'push_failed') {
     const failed = issues.filter((issue) => issue.reason === 'push_failed').map((issue) => `#${issue.no}`).join('、');
     note = `流程在推送阶段停止：${failed || '修复'} 的修复未推送，尚未复审。`;
