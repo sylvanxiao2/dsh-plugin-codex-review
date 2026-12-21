@@ -397,7 +397,7 @@ npm --prefix codex-review test
 - 自动化服务测试使用真实本地 bare Git 远端与 clone/commit/push，模型与 Forge 为模拟实现；**未在真实 PR 上触发真实模型**执行手动定向修复，未验证真实模型修复质量与评论发布。
 - 未自动化覆盖：过期 `headSha` 409、手动修复推送失败、取消/暂停/未推送中断恢复、提交或模型失败后的重试成功路径、复审出现新阻塞后的既有阻塞流程、并发请求竞争窗口；这些路径在服务代码中已实现但仅部分有单元级保证，`TEST_CASES.md` 第 18 节已逐条标注覆盖缺口。
 - 真实 DSH 冒烟仅验证 `clean` 状态下入口、确认弹层打开/取消、排序、日志与模型设置展开；进行中/失败/仍存在/已解决等状态的真实界面与点击「开始修复」后的端到端流程未在真实宿主演练。
-- 本轮改动（v3.6.0）已提交并推送到远端 PR 分支（合入前同步了远端第 1–9 轮自动修复提交）；`TEST_CASES.md` 中标注「部分自动化/未自动化」的用例需在后续迭代补齐。
+- v3.6.0 与 v3.6.1 改动已合并为同一提交并推送到远端 PR 分支（历史已包含远端第 1–10 轮自动修复提交）；`TEST_CASES.md` 中标注「部分自动化/未自动化」的用例需在后续迭代补齐。
 
 ### 19.5 变基合并后复验（2026-12-21 18:45）
 
@@ -406,3 +406,47 @@ npm --prefix codex-review test
 - 同一会话内切换「正序」「倒序」`aria-pressed` 正确；打开「审查日志 8」可见「关键事件 / 含技术输出」分段、分组「代码审查」「第 1 轮 · 代码审查」与可读事件「开始 PR 审查」「第 1 轮审查完成：发现 2 个问题」「PR 审查通过」；关键模式保留「已调用审查模型」摘要并折叠技术详情（技术 `<pre>` 为 0），切「含技术输出」后技术 `<pre>` 为 1；切回「代码审查」恢复时间线与 2 个修复按钮；展开「模型设置」显示保存按钮、修复轮次上限与审查引擎。**未点击开始修复、保存、重新审查等写入/模型操作**。
 - 控制台：CDP `Runtime.exceptionThrown`、`Runtime.consoleAPICalled(type=error/warning)`、`Log.entryAdded(level=error)` 全程均为 **0**；无 TDZ 报错或 `slot entry crashed in 'shell.overlay'`。原始记录见 `docs/prototype-shots/real-dsh-v3.6.0-console.json`。
 - 截图证据：`docs/prototype-shots/real-dsh-v3.6.0-dock.png`（面板挂载）、`real-dsh-v3.6.0-fix-modal.png`（确认弹层）、`real-dsh-v3.6.0-cancelled.png`（取消后）、`real-dsh-v3.6.0-asc.png` / `real-dsh-v3.6.0-desc.png`（排序）、`real-dsh-v3.6.0-logs.png`（关键事件日志）、`real-dsh-v3.6.0-logs-technical.png`（含技术输出）、`real-dsh-v3.6.0-settings.png`（模型设置展开）。
+
+## 20. v3.6.1 推送失败后重新推送并续跑复审（2026-12-21，已实现）
+
+> 对应需求：[PRD v3.6.1](./PRD.md) FR-16、§5.6、§7.5、§8.6、§10 验收项 24–28；对应用例：[TEST_CASES.md](./TEST_CASES.md) 第 19 节 `TC-RP-01~12`。本轮先用 `docs/审查轮次与日志原型.html` 演示交互，经用户确认后实现；**自动化与真实 DSH 夹具冒烟均已通过，但未在真实 PR 上触发真实模型或真实远端推送，部分边界用例未自动化（见 20.4）**。
+
+### 20.1 需求与实现
+
+- **口径**：仅 `push_failed` 且存在带本地 `commitSha` 的自动修复记录时显示「重新推送」。重新推送**不重跑模型、不重跑测试、不新做提交**：沿用工作区里已保留的本地修复提交；先 `fetch` 远端最新分支，若远端未前进则直接普通推送，若远端已有新提交（如协作者提交）则把本地修复 `rebase` 到 `origin/<源分支>` 最新提交后再普通推送（不用 `--force`）。推送成功后续跑当轮审查（不重复调用模型，复用已保存的该轮审查结论），按既有规则决定通过或继续自动修复；若变基冲突，则 `git rebase --abort` 恢复工作区到本地修复提交并保持 `push_failed`，本地提交保留、远端不变、可再次重试。不改 `autoFix` 或只读语义，不自动重试，不自动合并 PR。
+- **服务端（`review-service.js`）**：新增 `retryPushPr(ref)` 入口校验：任务存在、非运行中/非评论发布中、状态为 `push_failed`、自动修复开启、非只读、存在未推送的本地修复记录（`fix.status === 'push_failed'` 且 `fix.commitSha`）；通过后在同一 `job` 上设置 `retryingPush = true`、`status = 'running'`、`phase = 'pushing'`、清空 `error/message`、记录日志「用户请求重新推送第 N 轮修复提交 <sha>」，并异步运行 `runPrRetryPush(job)`。`runPrRetryPush` 先校验任务原工作区 `HEAD` 等于本地修复提交且 `git status --porcelain` 为空，再 `fetch` 远端分支：远端 head 等于本地提交则直接继续，等于持久化的审查 head 则按原逻辑普通推送；若远端在失败后有了新提交（不是本地提交的祖先），则在原工作区执行 `git rebase --onto <remoteHead> <persistedHead>` 把本地修复提交变基到远端最新提交之上（保留原提交说明），成功则普通推送，失败则 `git rebase --abort` 恢复工作区、写回 `push_failed` 与可读错误；推送成功后更新 `job.pr.headSha`、`commits[0].sha`、`fixRecord.commitSha`（变基时另记 `rebasedFromSha`）、`pushedFixCommits[round]` 为实际推送的提交，再进入 `runPrJob(job, ref, { retry: true })` 的当轮复审入口：优先复用已保存的该轮 `review` 结论，基于实际推送后的 head 重新走台账记录与后续自动修复循环，最终发布评论。`snapshot` 增加 `retryingPush` 与 `pushError` 字段；`runPrRetryPush` 对推送成功的情况调用 `completeFix(..., { outcome: 'pushed', commitSha: newHead })`，把 `push_failed` 问题恢复为 `pending_review`（而非直接 `resolved`）。
+- **台账（`review-ledger.js`）**：`completeFix(ledger, fix, 'pushed', ...)` 除原有 `fixing → pending_review` 外，支持 `push_failed → pending_review`（清除 `reason:'push_failed'`，保留未解决状态），只有后续复审未再报告才由 `resolvedByRound` 标为已解决；`pushedFixRounds` 与 `pushedFixCommits[round]` 按实际推送提交记录。
+- **接口（`pr-api.js`）**：`retry-push` 加入 action 白名单，分发到 `service.retryPushPr(url)`；错误映射沿用 400/404/409/500 分类，409 覆盖「任务运行中/评论发布中/状态不是推送失败/只读或自动修复关闭/无可恢复的本地提交」等。
+- **客户端（`client.js`）**：`push_failed` 时底部主按钮为全宽「重新推送」（`data-codex-review-action: 'retry-push'`，请求中显示「正在重新推送…」并禁用），次按钮「重新审查」「刷新状态」；运行中显示「暂停审查」「终止审查」「刷新状态」；`retryingPush === true` 时顶部徽标显示「重新推送中」；推送失败修复卡的失败提示改为「点击「重新推送」重试；本地提交会保留」并显示失败原因、本地短 sha 与尚未复审说明。重新推送成功后由轮询自动进入复审，不再显示「重新推送」。
+- **原型与文档**：`docs/审查轮次与日志原型.html` 新增/调整 `push_failed / retry-push / retry-failed` 等可点击场景；`PRD.md` 升至 v3.6.1（新增 §5.6、§7.5、§8.6、FR-16、验收项 24–28），`TEST_CASES.md` 新增第 19 节，本节记录实现与验证。
+
+### 20.2 自动化验证（全部通过）
+
+- 语法检查：`node --check client.js`、`node --check review-service.js`、`node --check pr-api.js`、`node --check review-ledger.js` 均通过；`client.js` 改动后静态 TDZ 门禁（`dock panel never reads a top-level const before its declaration`）通过。
+- 在 `codex-review/` 执行 `npm test` **退出码 0**（2026-12-21 19:09 并发实现完成后确认；19:19 在 v3.6.0 + v3.6.1 合并后的最终工作树再次复跑，仍为退出码 0、全部套件通过）；`package.json` 的 test 脚本已纳入新套件 `test/pr-retry-push.test.mjs`。
+- 新增 `test/pr-retry-push.test.mjs`（真实本地 bare Git 远端 + 真实 clone/commit/push + 模拟模型/Forge）**4 个场景全部通过**：
+  1. `unchanged remote: retry pushes the preserved commit and re-reviews it clean`：自动修复首次推送失败后 `autoStartPr` 不覆盖本地提交；`retryPushPr` 立即返回 `running/pushing/retryingPush:true`；并发重复重试被拒绝；终态 `clean`、`retryingPush:false`、`pushed:true`、`fixRounds` 仍 1 条且 `commitSha` 等于原本地提交（无 `rebasedFromSha`）、`pushError` 清除、`pushedFixCommits['1']` 为该提交、远端 head 为该提交且含修复内容；`reviewRounds` 为 `[0,1]`、第 2 次复审基于该提交且通过；模型审查 2 次、修复仍 1 次；问题 `resolved`、评论更新为「修复已通过复审」；`clean` 后再次重试被拒绝。
+  2. `remote advanced: fix is rebased onto the new head and re-reviewed clean`：首次推送失败后远端新增非冲突提交；重新推送成功且为普通 push；新 head 的父提交为远端新提交，远端新内容与本地修复内容均保留；`rebasedFromSha` 为原本地提交，`pr.headSha / commits[0].sha / pushedFixCommits['1']` 均为新 head；第 2 次复审 `headSha` 为新 head 且通过，问题 `resolved`，模型审查 2 次。
+  3. `conflict: aborts rebase, restores local commit, leaves remote untouched, stays retryable`：远端修改同一文件同一区域制造冲突；重新推送后任务回到 `push_failed`、`pushed:false`、`error` 含「冲突」、`message` 含「重新推送失败」；`pr.headSha` 仍为原审查 head；`fixRounds` 仍 1 条且 `commitSha` 为原本地提交、无 `rebasedFromSha`；不进入复审（模型审查仍 1 次、`reviewRounds` 仍 1 条）、问题保持 `unresolved / push_failed`、不新增评论；工作区 HEAD 恢复为本地提交且内容完整、`git status --porcelain` 为空、无 `.git/rebase-merge / rebase-apply / REBASE_HEAD` 残留；远端分支仍为冲突提交且未被覆盖；再次重试仍安全失败、本地与远端不变。
+  4. `rejects retry-push when the task is not waiting on a push`：`clean` 任务调用 `retryPushPr` 被拒绝，错误含「只有修复已提交但推送失败」。
+- `test/pr-api.test.mjs` 新增 `7c`：`retry-push` 分发到 `retryPushPr`，成功返回 `{ jobId:'pr-same', status:'running', phase:'pushing', retryingPush:true }` 且 `snapshot.retryingPush === true`；服务抛出非 `push_failed` 错误映射为 409 与可读 `message`；原有 `continue / fix-advisory` 等用例继续通过。
+- `test/review-ledger-service.test.mjs` 同步更新推送失败提示断言（`next` 含「重新推送」），全部场景通过；`test/review-ledger.test.mjs` 37 项通过（含 `completeFix` 对手动定向修复与推送失败的语义）。
+- `test/dock-panel.test.mjs` 新增断言「`dock offers retry push for push_failed snapshots with a preserved local fix commit`」：源码含 `controlReview('retry-push')`、`data-codex-review-action: 'retry-push'`、请求中文案「正在重新推送… / 重新推送」、`retryingPush === true` 时徽标「重新推送中」、失败文案「点击「重新推送」重试；本地提交会保留」；且 `retry-push` 只在终态分支出现，运行/暂停/中断分支不显示。整套 `dock-panel` 通过。
+- 原型测试：`PROTOTYPE_TESTS_PASSED 12`；`docs/审查轮次与日志原型.html` 的重新推送场景通过 `dock-panel` 原型断言（原型演示手动定向修复、继续修复、重新推送），原型截图见 `docs/prototype-shots/proto-retry-failed.png`、`proto-retry-pushing.png`、`proto-retry-reviewing.png`、`proto-retry-passed.png`、`proto-retry-passed-logs.png`。
+
+### 20.3 真实 DSH 渲染冒烟（强制门禁，已通过，夹具）
+
+- **隔离环境**：隔离 `DSH_HOME` 与 `CODEX_REVIEW_STATE_DIR`（临时目录）启动隔离 DSH Web（`--no-open --port 59321`），加载当前插件（含本次 `client.js / review-service.js / pr-api.js / review-ledger.js` 改动）；无头 Chrome（`--headless=new --remote-debugging-port=59322`，profile 位于临时目录，窗口 1350×1000）通过 CDP 打开代码审查页并监听控制台。
+- **夹具与边界**：隔离环境无法连 GitHub GraphQL，原生 PR 详情返回「Could not resolve to a Repository with the name 'example/dock-smoke'」（见控制台记录 `nativeDetail`）；因此在真实 DSH 页面内用临时承载 rail 挂载**真实插件面板**，仅 mock `/codex-review/pr-api` 的 `state / retry-push` 两个动作，使用只读夹具快照驱动界面状态机：`push_failed → 重新推送中 → 复审通过`。**未触发真实模型、真实远端推送或任何写入操作**。
+- **初始 `push_failed` 状态**：面板真实挂载，顶部「代码审查 / 审查日志」双 Tab、模型设置入口可见；状态徽标「推送失败」，底部按钮为「⚙ 模型设置」「重新推送」「重新审查」「刷新状态」（「重新推送」为宽主按钮）；时间线显示第 1 轮修复卡「推送失败」、失败原因、本地提交 sha、已保留本地提交与尚未复审提示；无横向溢出或面板被移除。
+- **点击「重新推送」**：仅一次 `retry-push` 请求（请求序列 `state → state → retry-push → state`）；界面进入运行态：徽标「重新推送中」，底部按钮变为「暂停审查」「终止审查」「刷新状态」且**不再出现「重新推送」**；随后轮询到终态：徽标「审查通过」，时间线出现第 3 轮复审通过，底部按钮为「重新审查」「刷新状态」（不再显示「重新推送」）。
+- **同会话基础交互**：点击「正序」→ `aria-pressed` 为倒序 false / 正序 true，点击「倒序」→ 恢复倒序 true / 正序 false；打开「审查日志」→ 显示 4 条分组事件（含推送失败警示事件与重新推送/复审事件）；切回「代码审查」→ 时间线恢复；展开「模型设置」→ 显示审查引擎、修复轮次上限与保存按钮。全程未点击保存、重新审查、继续修复等写入/模型操作。
+- **控制台**：CDP `Runtime.exceptionThrown`、`Runtime.consoleAPICalled(type=error/warning)`、`Log.entryAdded(level=error)` 全程计数均为 **0**；无 `Cannot access '...' before initialization`、无 `slot entry crashed in 'shell.overlay'`。原始记录：`docs/prototype-shots/real-dsh-retry-push-console.json`（`consoleErrors: []`、`sorted: ['2','1']`、`logRowCount: 4`、`initialButtons: '重新推送'`、`retryingButtons` 无「重新推送」、`successButtons` 无「重新推送」、`calls` 序列如上）。
+- **截图证据**：`docs/prototype-shots/real-dsh-retry-push-failed.png`（推送失败态与「重新推送」）、`real-dsh-retry-push-retrying.png`（重新推送中）、`real-dsh-retry-push-success.png`（复审通过后）、`real-dsh-retry-push-logs.png`（审查日志）、`real-dsh-retry-push-settings.png`（模型设置展开）。
+
+### 20.4 未覆盖与限制
+
+- **未在真实 PR 上触发真实模型或真实远端推送**：自动化测试使用真实本地 bare Git 远端与 clone/commit/push，模型与 Forge 为模拟实现；真实 DSH 冒烟只 mock `state / retry-push` 并驱动夹具状态机，未验证真实模型复审质量、真实 GitHub 推送权限、分支保护、真实网络失败与评论发布。
+- **未自动化或仅部分自动化的用例**（`TEST_CASES.md` 第 19 节逐条标注）：`TC-RP-06` 重新推送成功后复审仍有阻塞时继续自动修复/收口未自动化；`TC-RP-09` 重新推送中取消、终止、暂停/恢复未自动化；`TC-RP-02` 缺 `url`、404、评论发布中 409 未单独断言；`TC-RP-07` 推送成功瞬间 `pending_review`（复审前）与复审仍报告的中间态未直接断言；`TC-RP-08` 工作区缺失或 HEAD 与记录不一致时的兜底重建、只读/评论发布中拒绝未自动化；`TC-RP-10` 服务级逐条 `logEvents` 文案未全部断言；`TC-RP-11` 缺 `retryingPush` 的旧快照未单独加用例（代码按 `undefined !== true` 缺省处理）。
+- 真实 DSH 冒烟中原生 PR 详情因隔离环境无法连 GitHub GraphQL 而显示「变更请求不存在或没有访问权限」，故界面验证使用临时承载 rail + 真实插件面板 + 只读夹具；原生 PR 详情在真实网络下加载本次 `retry-push` 按钮尚未复验。
+- v3.6.1 与 v3.6.0 的改动已合并提交并推送到远端 PR 分支（历史已包含远端第 1–10 轮自动修复提交）；合并后的最终工作树 `npm test` 退出码 0。真实 PR 上触发真实模型/真实远端推送的端到端验证仍留待后续迭代，现有结论仅来自本地 Git 集成测试与隔离 DSH 夹具冒烟。

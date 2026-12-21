@@ -3073,9 +3073,11 @@ window.__ModuleLoader__.load({
           } else if (running) {
             const fixing = DOCK_FIX_PHASES.includes(snapshot.phase);
             const roundText = snapshot.round ? ` · 第 ${snapshot.round} 轮` : '';
-            badge = fixing
-              ? { tone: 'blue', label: `修复中${roundText}`, dot: DOCK_C.accent }
-              : { tone: 'blue', label: `审查中${roundText}`, dot: DOCK_C.accent };
+            badge = snapshot.retryingPush === true
+              ? { tone: 'blue', label: '重新推送中', dot: DOCK_C.accent }
+              : fixing
+                ? { tone: 'blue', label: `修复中${roundText}`, dot: DOCK_C.accent }
+                : { tone: 'blue', label: `审查中${roundText}`, dot: DOCK_C.accent };
           } else if (doneStatus) {
             const text = status === 'clean' ? '审查通过'
               : status === 'awaiting_merge' ? '等待确认合并'
@@ -3350,9 +3352,14 @@ window.__ModuleLoader__.load({
           else if (outcome === 'running' && status === 'interrupted') outcome = 'interrupted';
           else if (outcome === 'running' && status === 'cancelled') outcome = 'cancelled';
           const manualFix = fix.mode === 'manual_advisory';
+          const lastFixRound = fixRounds.length ? fixRounds[fixRounds.length - 1] : null;
+          const retryingThisFix = outcome === 'push_failed' && status === 'running'
+            && snapshot && snapshot.retryingPush === true && lastFixRound
+            && Number(fix.round) === Number(lastFixRound.round);
           let tone = 'blue';
           let label = '修复中';
-          if (fix.pushed === true || outcome === 'pushed') { tone = 'green'; label = '已推送'; }
+          if (retryingThisFix) { tone = 'blue'; label = '重新推送中'; }
+          else if (fix.pushed === true || outcome === 'pushed') { tone = 'green'; label = '已推送'; }
           else if (outcome === 'push_failed') { tone = 'red'; label = '推送失败'; }
           else if (outcome === 'failed' || outcome === 'fix_failed') { tone = 'red'; label = '失败'; }
           else if (outcome === 'paused') { tone = 'amber'; label = '已暂停'; }
@@ -3382,11 +3389,13 @@ window.__ModuleLoader__.load({
           else if (outcome === 'paused' || outcome === 'interrupted') fact = nosText ? `阻塞问题 ${nosText} 的修复已暂停，尚未推送` : '修复已暂停，尚未推送';
           else if (outcome === 'cancelled') fact = '本轮修复已取消，尚未推送';
           else if (outcome === 'running') fact = nosText ? `正在修复阻塞问题 ${nosText}` : '正在修复阻塞问题';
+          if (retryingThisFix) fact = nosText ? `正在重新推送阻塞问题 ${nosText} 的修复提交到 PR 分支…` : '正在重新推送修复提交到 PR 分支…';
           const tags = [];
           if (fix.commitSha) tags.push(dockTag(`提交 ${dockShortSha(fix.commitSha)}`, 'gray', true));
           if (fix.testOk === true) tags.push(dockTag('测试通过', 'green'));
           else if (fix.testOk === false) tags.push(dockTag('测试失败', 'red'));
           if (fix.pushed === true || outcome === 'pushed') tags.push(dockTag('已推送', 'green'));
+          else if (retryingThisFix) tags.push(dockTag('推送中', 'blue'));
           else if (fix.commitSha || outcome === 'push_failed') tags.push(dockTag('未推送', 'gray'));
           let checklist = null;
           if (outcome === 'running' && status === 'running') {
@@ -3420,7 +3429,7 @@ window.__ModuleLoader__.load({
             );
           }
           let failureBox = null;
-          if (outcome === 'push_failed' || outcome === 'failed' || outcome === 'fix_failed') {
+          if (!retryingThisFix && (outcome === 'push_failed' || outcome === 'failed' || outcome === 'fix_failed')) {
             const rawReason = outcome === 'push_failed'
               ? (fix.pushError || fix.error || (snapshot && snapshot.error) || '远端拒绝了推送')
               : (fix.error || '未产生可提交的改动');
@@ -3430,7 +3439,7 @@ window.__ModuleLoader__.load({
               ? `提交 ${dockShortSha(fix.commitSha) || '（未知）'} 已保存在本地工作副本，尚未推送，也还没有经过复审；流程已停止。`
               : (manualFix ? '建议仍未解决；流程已停止。' : '阻塞问题仍未解决；流程已停止。');
             const next = outcome === 'push_failed'
-              ? '请检查分支保护、推送权限或远端状态后，点击「继续审查」重试推送或重新审查；本地提交会保留。'
+              ? '请检查分支保护、推送权限或远端状态后，点击「重新推送」重试；本地提交会保留。远端有新提交时会先变基再普通推送，冲突时不会覆盖远端。'
               : (manualFix ? '请查看问题详情，必要时人工修改后重新审查；也可以再次尝试修复这条建议。' : '请查看问题详情，必要时手动修复后重新审查。');
             failureBox = h('div', {
               'data-codex-review-fix-failure': outcome,
@@ -3972,6 +3981,19 @@ window.__ModuleLoader__.load({
                 onClick: startReview, 'data-codex-review-action': 'restart',
               }, busy ? '处理中…' : '重新审查'));
             } else {
+              // 修复已提交但推送失败：主按钮改为「重新推送」，保留本地修复提交并续跑复审。
+              const lastFix = fixRounds.length ? fixRounds[fixRounds.length - 1] : null;
+              const canRetryPush = status === 'push_failed' && snapshot && snapshot.autoFix === true && snapshot.readOnly !== true
+                && lastFix && lastFix.status === 'push_failed' && lastFix.pushed === false && Boolean(lastFix.commitSha);
+              if (canRetryPush) {
+                buttons.push(h('button', {
+                  key: 'retry-push', type: 'button',
+                  title: '保留本地修复提交并核对远端：远端未前进时直接推送；有新提交时先变基再普通推送，成功后自动进入下一轮复审；冲突时不会覆盖远端',
+                  style: Object.assign(actionStyle('primary', actionDisabled), { flexBasis: '100%' }),
+                  disabled: actionDisabled, onClick: () => controlReview('retry-push'),
+                  'data-codex-review-action': 'retry-push',
+                }, actionBusy === 'retry-push' ? '正在重新推送…' : '重新推送'));
+              }
               // 达到最大修复轮次后，可在同一任务内追加预算继续自动修复（每次 +3，单任务上限 10 轮）。
               const continueAdd = status === 'max_rounds' && snapshot && snapshot.autoFix !== false && snapshot.readOnly !== true
                 ? Math.min(3, Math.max(0, 10 - maxRounds)) : 0;
@@ -3985,7 +4007,7 @@ window.__ModuleLoader__.load({
                 }, actionBusy === 'continue' ? '正在继续…' : `继续修复（再给 ${continueAdd} 轮）`));
               }
               buttons.push(h('button', {
-                key: 'restart', type: 'button', style: actionStyle(continueAdd > 0 ? 'secondary' : 'primary', actionDisabled), disabled: actionDisabled,
+                key: 'restart', type: 'button', style: actionStyle(canRetryPush || continueAdd > 0 ? 'secondary' : 'primary', actionDisabled), disabled: actionDisabled,
                 onClick: startReview, 'data-codex-review-action': 'restart',
               }, busy ? (snapshot ? '处理中…' : '正在审查…') : '重新审查'));
             }

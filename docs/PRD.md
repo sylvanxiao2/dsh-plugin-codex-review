@@ -1,11 +1,12 @@
 # 代码审查插件 PRD
 
 > 产品：DSH 代码审查（`dsh-plugin-codex-review`）
-> 文档版本：v3.6.0（发布版 1.0.0；v3.5.1 已实现基线 + v3.6.0 非阻塞建议手动定向修复已实现） ｜ 状态：v3.5.1 已实现基线（代码审查页 PR 自动识别与自动开始 + 手动入口保留 + 自动修复闭环 + 审查历史 + 内置 PR 卡片审查动作 + 完整 URL 去重 + 本地审查 Host API + PR 面板渲染隔离 + 审查模型可见可配 + Codex 额度耗尽自动回退 + 检查失败自动修复 + 暂停/续审/终止 + 面板主题自适应 + **PR 详情原生右栏内嵌双 Tab 面板；自动修复默认关闭、需显式开启；模型工具始终只读；发布包契约测试；轮次问题台账与可读日志；轮次用尽后同一任务追加预算继续修复；真实 DSH 运行时渲染稳定性修复**）；v3.6.0 **「非阻塞建议手动定向修复」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §19](./TEST_REPORT.md)） ｜ 更新日期：2026-12-21
-> 关联材料：[测试用例集](./TEST_CASES.md) · [交互原型](./prototype.html) · [测试报告](./TEST_REPORT.md)
+> 文档版本：v3.6.1（发布版 1.0.0；v3.5.1 已实现基线 + v3.6.0 非阻塞建议手动定向修复已实现 + v3.6.1 推送失败重新推送已实现） ｜ 状态：v3.5.1 已实现基线（代码审查页 PR 自动识别与自动开始 + 手动入口保留 + 自动修复闭环 + 审查历史 + 内置 PR 卡片审查动作 + 完整 URL 去重 + 本地审查 Host API + PR 面板渲染隔离 + 审查模型可见可配 + Codex 额度耗尽自动回退 + 检查失败自动修复 + 暂停/续审/终止 + 面板主题自适应 + **PR 详情原生右栏内嵌双 Tab 面板；自动修复默认关闭、需显式开启；模型工具始终只读；发布包契约测试；轮次问题台账与可读日志；轮次用尽后同一任务追加预算继续修复；真实 DSH 运行时渲染稳定性修复**）；v3.6.0 **「非阻塞建议手动定向修复」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §19](./TEST_REPORT.md)）；v3.6.1 **「推送失败后重新推送并续跑复审」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §20](./TEST_REPORT.md)） ｜ 更新日期：2026-12-21
+> 关联材料：[测试用例集](./TEST_CASES.md) · [交互原型](./prototype.html) · [轮次与日志原型](./审查轮次与日志原型.html) · [测试报告](./TEST_REPORT.md)
 
 **文档变更记录**
 
+- **v3.6.1（2026-12-21，已实现）**：新增「推送失败后重新推送并续跑复审」：§4.1 范围条目；§5.3/§5.4/§5.6 用户流程、FR-16 功能需求、§7.2/§7.3/§7.5 状态与数据契约、§8.6 交互规范、§9 非功能需求、§10 验收项 24–28 与 §11 风险项。实现：`review-ledger.js`（`completeFix` 支持 `push_failed → pushed`，阻塞问题恢复为待复审）、`review-service.js`（`retryPushPr` / `runPrRetryPush` / `restorePrFixCheckpoint`，保留本地提交、`fetch` 后变基到远端最新、普通推送、成功后续跑当轮复审、冲突 `rebase --abort` 并保留本地提交）、`pr-api.js`（`retry-push`）、`client.js`（「重新推送」主按钮、失败卡片文案、「重新推送中」徽标）与原型；自动化结果、真实 DSH 冒烟与限制见 [测试报告 §20](./TEST_REPORT.md)。
 - **v3.6.0（2026-12-21，已实现）**：新增「非阻塞建议手动定向修复」：§4.1 范围条目；§5.5 用户流程、FR-15 功能需求、§7.4 数据契约、§8.5 交互规范、§10 验收项 19–23 与 §11 风险项；同步 §5.4、FR-12、FR-13、§9 的交叉说明。实现：`review-ledger.js`（`beginManualAdvisoryFix` 等台账动作）、`review-service.js`（`fixAdvisoryPr` / `runManualAdvisoryFix`）、`pr-api.js`（`fix-advisory`）、`client.js`（问题行按钮、确认弹层、手动修复卡与时间线）与原型；测试结果与未覆盖范围见 [测试报告 §19](./TEST_REPORT.md)。
 - **v3.5.1（已实现基线）**：真实 DSH 运行时渲染稳定性修复（FR-01、§9、§10 验收项 18）；此前已交付 PR 详情内嵌双 Tab 面板、轮次问题台账与可读日志、轮次用尽后同一任务继续自动修复（FR-13、FR-14）等能力。
 
@@ -85,6 +86,7 @@
 - **轮次问题台账与可读日志（v3.4，2026-12-21 已确认）**：每轮审查发现的问题全部保留并分配稳定编号；问题状态由审查/修复事件推导（待修复、修复中、待复审、已解决、未解决、仍存在、建议 · 非阻塞），修复完成后仍能回看每轮发现与处理结果。审查日志改为按轮次分组的可读事件流，默认只显示关键事件，原始命令/模型输出收进「技术详情」。PR 评论区使用同一套问题结果表与逐轮记录（随本期一起交付）。详见 FR-13。
 - **轮次用尽后继续自动修复（v3.5，2026-12-21 已确认）**：当 PR 审查因 `max_rounds` 结束时，面板提供「继续修复（再给 N 轮）」主按钮。点击后在同一任务上追加修复预算（每次 +3 轮，单任务上限 10 轮），沿用当前已完成的审查结论与问题台账，保留问题编号、历史轮次卡片和日志，直接进入下一轮自动修复与复审，并重新发布 PR 审查说明。用户也可继续选择「重新审查」（新任务）或人工处理。详见 FR-14。
 - **非阻塞建议手动定向修复（v3.6.0，2026-12-21 已实现）**：当 PR 审查最近一次结论为通过（`clean`）、无待处理阻塞问题、评论不在发布中、无运行中流程且 check-fix 无活跃写入时，用户可在面板中对任意报告过该问题的轮次里、当前仍为 `advisory` 的建议点击「修复此建议」（已尝试过手动修复且仍存在时为「再次修复」），经确认后只对该条建议执行定向修复、测试、提交、推送与自动复审。该功能不自动处理其他建议或阻塞问题，不自动合并 PR；失败、测试失败、推送失败或取消均不阻塞合并且可重试，只有新提交复审未再报告才标为已解决。详见 FR-15。
+- **推送失败后重新推送并续跑复审（v3.6.1，2026-12-21 已实现）**：PR 自动修复已提交但推送失败（`status === 'push_failed'`，隔离工作区保留本地修复提交）时，面板底部主按钮变为「重新推送」。点击后复用本地提交、不重跑模型修复与测试；若远端分支仍停在记录的上次提交则直接普通推送，若远端已有新提交则先 `fetch` 再变基到远端最新后普通推送；成功后沿用当轮轮次续跑复审，复审通过则收口，仍有阻塞则按既有轮次上限继续自动修复。变基冲突时立即 `rebase --abort`，保留本地修复提交、不覆盖远端，任务回到 `push_failed` 并提示人工处理。不自动重试、不自动合并 PR。详见 FR-16。
 
 ### 4.2 P1（本期完善）
 
@@ -122,7 +124,7 @@
 - 修复未改动文件：进入 `blocked`（“未产生任何文件改动”）。
 - 修复后工作区恢复到与 HEAD 一致：`clean`，无待合并提交。
 - 测试失败：作为 high 阻塞问题进入下一轮修复；达到轮次上限仍未解决 → `max_rounds`（可点击「继续修复」在同一任务追加预算，或人工处理/重新审查）。
-- 推送当前分支失败：保留本地提交，状态 `push_failed`。
+- 推送当前分支失败：保留本地提交，状态 `push_failed`；PR 审查面板提供「重新推送」，成功后可继续当轮复审（v3.6.1，见 §5.6）。
 - 用户取消：终止当前任务的子进程或中断模型流，状态 `cancelled`。
 - 合并冲突/脏工作区/分支漂移：拒绝并尽量恢复合并前分支与状态；原 `awaiting_merge` 可重新处理。
 
@@ -130,11 +132,11 @@
 
 1. **自动识别，自动开始，手动兜底**：用户在 DSH 左侧打开「代码审查」页面并点开 PR 详情，插件把审查面板挂载到该详情原生右栏 `<aside>` 的末尾（原生合并 / 检查 / 评审卡片下方），默认显示「代码审查 / 审查日志」两个 Tab，随原生右栏高度弹性填充剩余空间。PR 身份取自当前 Forge 详情与内置卡片 `ownerProps.url`（规范化），切 PR / 切平台时随当前 PR 重新载入，不靠 DOM 嗅探当前 PR、也不卡在旧 PR。默认自动调用 `auto` 发起审查；取消勾选「自动审查」后仅展示状态，需点击「开始审查 / 重新审查」手动发起；偏好保存在浏览器 `localStorage`（默认开启）。无论开关状态如何，手动按钮始终可用；「审查历史」可回看此前 PR。旧浮窗默认不注册，仅保留回退开关（`localStorage.codex-review:legacyOverlay='1'`）。
 2. **自动修复默认关闭，需显式开启**：内嵌面板中的「发现问题后自动修复」默认**不勾选**，Host 配置 `autoFix` / `prAutoFix` 默认均为 `false`。显式开启后，发现 `blocker/high` 阻塞问题才进入修复、提交、推送、复审闭环；关闭时只做只读审查，但仍发布审查说明。自动与手动入口使用同一开关值。模型发起的 `codex_review_pr_start` 工具始终只读，不提供 `autoFix` 参数，只支持可选的 `maxRounds`。本地审查（非 PR）的 `autoFix` 同样默认 `false`，模型发起的 `codex_review_start` 始终只读。
-3. **隔离修复与防漂移**：PR 自动修复把源分支克隆到插件状态目录下的独立工作副本 `pr-<hash>/workspace`，不修改用户本地工作仓库。修改前校验远端源分支 head 与已审查的 `headSha` 一致；不一致（如 fork PR、分支刚更新）立即停止。每轮由同一引擎修复，校验有实际文件改动后提交，可选运行 `prTestCommand`，以普通 push（不使用 force）只向 PR 源分支推送修复提交，再以本地 `baseSha...HEAD` 复审。达到 `maxRounds` 仍有阻塞为 `max_rounds`，用户可在面板上对同一任务「继续修复」追加预算（见 FR-14）；修复无有效改动为 `blocked`；推送失败为 `push_failed` 并保留本地提交。插件**不合并 PR**。非阻塞建议不自动修复；用户可按 FR-15 手动定向修复（v3.6.0 已实现）。
+3. **隔离修复与防漂移**：PR 自动修复把源分支克隆到插件状态目录下的独立工作副本 `pr-<hash>/workspace`，不修改用户本地工作仓库。修改前校验远端源分支 head 与已审查的 `headSha` 一致；不一致（如 fork PR、分支刚更新）立即停止。每轮由同一引擎修复，校验有实际文件改动后提交，可选运行 `prTestCommand`，以普通 push（不使用 force）只向 PR 源分支推送修复提交，再以本地 `baseSha...HEAD` 复审。达到 `maxRounds` 仍有阻塞为 `max_rounds`，用户可在面板上对同一任务「继续修复」追加预算（见 FR-14）；修复无有效改动为 `blocked`；推送失败为 `push_failed` 并保留本地提交，用户可点击「重新推送」恢复并续跑当轮复审（v3.6.1，见 §5.6）。插件**不合并 PR**。非阻塞建议不自动修复；用户可按 FR-15 手动定向修复（v3.6.0 已实现）。
 4. **审查说明评论**：无论手动/自动、只读/自动修复，任务结束（`clean / issues_found / max_rounds / push_failed / blocked`）都通过 Forge `submitReview(ref, { headSha, kind: 'review', event: 'comment', body, comments: [] })` 发布审查说明到评论区，绑定最终审查提交。Markdown 包含结论、实际引擎、修复轮次（已执行/上限/修复提交数）、分支、总结、逐轮修复记录、问题清单（级别、文件位置、问题、已修复/未解决/建议状态，复审新问题单列）及署名。评论结果 `published / failed / unknown / disabled`，发布失败不改变代码审查结论；发布期间快照 `commenting: true`，状态查询等待发布完成。`prComment: false` 时不发布，结果为 `disabled`。
 5. **引擎、上下文与安全**：沿用 `engine=auto`，有 Codex CLI 用 Codex，否则用当前会话 DSH 模型。Codex 审查以只读沙箱、独立状态目录、stdin prompt 运行，PR 审查不允许 bypass；DSH 仅调用 `ctx.llm.stream`，不授予工具。PR 标题、描述、diff 视为不可信数据并用边界包裹；diff 超过 80,000 字符或描述超过 8,000 字符时截断并明确提示。PR 描述读取失败只记日志。模型/引擎/修复能力沿用本地审查的路径与文本替换安全校验。
-6. **Host API**：浏览器通过同源、需认证的 `POST /codex-review/pr-api` 提交 `auto/start/state/cancel`、PR 链接、模型选择及自动修复参数（v3.6.0 已新增 `fix-advisory`，见 FR-15）。模型选择由客户端从当前会话解析 `provider/model/reasoningEffort`，Host 校验结构、长度并转发；不携带密钥或任意端点。Host 通过 `ctx.forge.changeRequestFromUrl` / `latest` 解析变更请求并读取 `fetchChecks`、`diff`、`readDescription`；不执行本地 `git fetch`、不切换用户分支。
-7. **幂等与恢复**：同一 PR 同一 head 运行中复用任务，已完成直接复用结果；同一 head 已取消/阻塞/中断不自动重试，需显式「重新审查」。head 变化时，即使上一任务是 `cancelled / blocked / interrupted`，`auto` 也会比较最新 head 并启动新任务；`paused / push_failed` 保持原状态。面板保持打开时每 12 秒节流探测新 head（窗口重新获得焦点也会探测）。自动修复推送后 head 变化时，复审基于该次修复的最终提交，不重复触发新任务。状态持久化到 `~/.dsh/codex-review/pr-<hash>/state.json`，重启后未完成任务标记为 `interrupted`；运行中可取消，取消会中断 Forge 读取、Codex 子进程、DSH 模型流或 Git 操作。
+6. **Host API**：浏览器通过同源、需认证的 `POST /codex-review/pr-api` 提交 `auto/start/state/cancel`、PR 链接、模型选择及自动修复参数（v3.6.0 已新增 `fix-advisory`，见 FR-15；v3.6.1 已新增 `retry-push`，见 FR-16）。模型选择由客户端从当前会话解析 `provider/model/reasoningEffort`，Host 校验结构、长度并转发；不携带密钥或任意端点。Host 通过 `ctx.forge.changeRequestFromUrl` / `latest` 解析变更请求并读取 `fetchChecks`、`diff`、`readDescription`；不执行本地 `git fetch`、不切换用户分支。
+7. **幂等与恢复**：同一 PR 同一 head 运行中复用任务，已完成直接复用结果；同一 head 已取消/阻塞/中断不自动重试，需显式「重新审查」。head 变化时，即使上一任务是 `cancelled / blocked / interrupted`，`auto` 也会比较最新 head 并启动新任务；`paused / push_failed` 保持原状态（`push_failed` 需用户显式「重新推送」恢复，见 §5.6）。面板保持打开时每 12 秒节流探测新 head（窗口重新获得焦点也会探测）。自动修复推送后 head 变化时，复审基于该次修复的最终提交，不重复触发新任务。状态持久化到 `~/.dsh/codex-review/pr-<hash>/state.json`，重启后未完成任务标记为 `interrupted`；运行中可取消，取消会中断 Forge 读取、Codex 子进程、DSH 模型流或 Git 操作。
 8. **PR 面板渲染隔离（v1.9，v3.0 沿用）**：内嵌面板与会话侧栏面板是两个独立组件；PR 面板必须自行持有审查历史 `historyOpen/historyItems/historyDetailId/historySnapshot/historyLoading/historyError` 等状态，不能引用侧栏组件内部的 state。面板外层设置渲染错误边界，组件异常时显示可读错误堆栈，避免被 DSH slot 静默 abdicate；错误只在代码审查页展示，不进入普通对话。
 9. **面板内嵌与身份传递（当前实现）**：PR 面板通过 `shell.overlay` 插槽 + `ReactDOM.createPortal` 挂载到 Forge PR 详情原生右栏 `<aside>` 内的 `#codex-review-dock-host`，不是固定浮层，也不再注册独立右侧栏 tab；仅当代码审查 PR 详情存在时渲染，离开页面即卸载、后台任务不中断。卡片头部保留「用 Codex 审查」动作与状态徽标，卡片挂载时把其 `ownerProps.url` 登记为当前审查目标并写入 `prUiStore`（按 URL 分桶）。旧 `PrOverlay` 浮窗仅在 `localStorage.codex-review:legacyOverlay='1'` 时作为回退注册；默认只渲染内嵌形态。
 
@@ -145,6 +147,15 @@
 3. **确认**：点击按钮弹出「修复建议 #N」确认对话框，展示「仅修复这一条非阻塞建议：<标题>」、执行步骤与不合并/不改其他建议的说明。取消、Esc 或点击遮罩关闭对话框且不改变任何状态；只有点击「开始修复」/「再次修复」才发起请求。
 4. **执行**：确认后调用 `fix-advisory`，仅针对选中 `issueId` 准备/重置隔离工作区 → 定向修复 → 运行已配置的测试命令 → 提交 → 推送 PR 源分支 → 基于新提交自动复审。同一任务同一时间只允许一个修复流程运行（包含自动修复、继续修复、手动修复与恢复），重复请求被拒绝且不产生并发写入；不新增独立任务，沿用原 `jobId`、问题编号、时间线、日志与轮次编号。
 5. **结果**：推送成功后该建议进入 `pending_review`；下一轮复审未再报告才转为 `resolved`，仍报告则回到 `advisory` 并提示已尝试手动修复，可再次发起。失败、测试失败、推送失败或取消后问题保持/恢复 `advisory`、任务回到 `clean`，不阻塞合并且可重试；推送失败时保留本地提交并明确显示本地 sha、尚未复审与推送失败。若复审发现新的阻塞问题，按既有阻塞流程处理，不自动修复其他问题。详见 FR-15。
+
+### 5.6 推送失败后重新推送并续跑复审（v3.6.1 新增，已实现）
+
+1. **触发条件**：PR 自动修复任务以 `push_failed` 结束时（修复已提交到隔离工作区、远端源分支尚未更新），面板底部主按钮显示「重新推送」；「重新审查」「刷新状态」为次按钮。只有用户点击后才发起，插件不会自动重试。手动定向修复的推送失败按 FR-15 收口为 `clean`，不进入本流程。
+2. **复用本地提交**：点击「重新推送」调用 `retry-push`，任务立即进入 `running / pushing`（徽标「重新推送中」）。服务端校验隔离工作区的 HEAD 仍等于该轮记录的本地提交 `commitSha` 后直接复用，不重跑模型修复、测试或重新提交；若工作区缺失或 HEAD 不一致，则按已审查的 `headSha` 重新准备工作区并重跑该轮修复作为兜底。
+3. **普通推送与远端新提交**：先以普通 push（不使用 force）推送到 PR 源分支；若远端分支仍等于记录的上次 head，推送直接成功。若远端已有新提交导致非快进，则 `git fetch origin <branch>` 后把本地修复提交变基到远端最新（`git rebase FETCH_HEAD`），成功后再普通推送。
+4. **变基冲突**：立即 `git rebase --abort`，本地修复提交恢复到变基前并保留；远端分支不被改写、不执行 push；任务回到 `push_failed`，日志与面板提示变基冲突及处理建议（人工处理或重新审查）。
+5. **成功续跑复审**：推送成功后以实际推送的提交更新 `job.pr.headSha` 与修复记录（变基后 sha 可能变化），`pushedFixRounds/pushedFixCommits` 记入实际提交；随后直接进入当轮复审，不重复修复已推送提交、不新增任务或重置轮次编号。复审基于新 head 的 diff：无阻塞则按既有成功路径收口；仍有阻塞且自动修复开启、轮次未用尽则继续下一轮自动修复，否则进入既有 `max_rounds / issues_found` 等终态。PR 审查说明仍按既有链路幂等更新。
+6. **取消与暂停**：重新推送运行中支持「暂停审查」「终止审查」；终止收敛为 `cancelled` 且不推送，暂停在安全边界生效。
 
 ## 6. 功能需求
 
@@ -403,6 +414,45 @@
 - 验收用例见 [TEST_CASES.md](./TEST_CASES.md) 第 18 节 `TC-ADV-01~20`，覆盖入口/确认、API 校验、并发与 head 过期、只修选中建议、成功与仍存在、测试/模型/提交/推送失败、取消、暂停/恢复、评论同步、日志/快照、旧快照兼容与真实 DSH 面板冒烟；自动化映射在实现后补充。
 - 实现完成后必须满足：`npm test` 全绿（含 `test/dock-panel.test.mjs` 的 TDZ 静态门禁），并完成仓库 `AGENTS.md` 强制要求的真实 DSH 渲染冒烟（`TC-RENDER-01/02/03` 与 `TC-ADV-20`）；`npm test` 通过不能替代真实 DSH 冒烟。测试结论以测试报告中的实际执行证据为准。
 
+### FR-16 推送失败后重新推送并续跑复审（v3.6.1 增补，2026-12-21 已实现）
+
+> 本 FR 只作用于 PR 审查任务中的自动修复推送失败状态（`status === 'push_failed'`，存在带本地提交的自动修复记录）。不改变只读模式、自动修复开关、手动定向修复与合并门禁的既有语义；不自动重试、不自动合并 PR。
+
+**入口与显示条件**
+
+- 仅当快照 `status === 'push_failed'` 且存在一条自动修复记录（`mode` 为空或 `'auto'`）带有本地提交 `commitSha` 时，底部主按钮显示「重新推送」（全宽），次按钮为「重新审查」「刷新状态」。只读任务、其它终态、没有本地修复提交记录时不显示该入口。
+- 请求处理中按钮禁用并显示「正在重新推送…」，防止重复点击。重新推送运行中（`status === 'running'` 且 `retryingPush === true`）顶部状态徽标显示「重新推送中」，底部按钮切为「暂停审查」「终止审查」「刷新状态」；修复轮次卡片状态为「重新推送中」并展示当前阶段与提示。
+- 推送失败时修复轮次卡片显示失败原因（`pushError` 原始摘要）、本地提交 sha、「已保留本地提交」及下一步提示「点击「重新推送」重试；本地提交会保留。若远端已有新提交，会先变基到远端最新再普通推送；变基冲突不会覆盖远端。」
+
+**API 契约与错误映射**
+
+- `POST /codex-review/pr-api` 新增 action `retry-push`，请求体 `{action:'retry-push', url}`；成功返回 `{ok:true, state: snapshot}`，`state` 为已进入 `running / pushing / retryingPush: true` 的任务快照。
+- 错误沿用 `{ok:false, error:{code, message}}`：缺少 `url`、未知 action 返回 400；任务不存在返回 404；任务不是 `push_failed`、没有可恢复的本地修复提交、评论发布中或任务已有运行中流程返回 409；变基冲突在任务内收敛为 `push_failed` 并给出可读失败原因（不产生未捕获异常）；`message` 必须用户可读。`retry-push` 加入 `pr-api.js` 白名单并映射错误码，既有 action 行为不变。
+
+**执行流程与成功口径**
+
+1. 校验任务状态为 `push_failed`、无运行中流程、评论不在发布中，并定位 `status === 'push_failed'` 且 `pushed !== true` 的自动修复记录（含 `commitSha`）。校验失败抛 409，任务状态、修复记录、台账、评论与 PR 分支保持不变。
+2. 通过校验后立即把任务置为 `running`、`phase = 'pushing'`、`retryingPush = true`、清空 `error`，写入关键日志「用户请求重新推送第 N 轮修复提交 <sha>」，API 立即返回快照；后续推送与复审在后台继续（与 `start / continue` 相同的轮询模型）。
+3. **准备隔离工作区（不操作用户本地仓库）**：若隔离工作区已存在且 HEAD 等于记录的 `commitSha`，直接复用该本地提交，不重跑模型修复与测试；若工作区缺失或 HEAD 不一致，则按 `job.pr.headSha` 重新检出工作区并重跑该轮修复（模型修复 → 测试 → 提交）作为兜底，再继续推送。
+4. **普通 push（不使用 force）** 推送到 PR 源分支（`refs/heads/<branch>`）。若远端仍等于记录的上次 head，推送直接成功；若远端已有新提交（非快进），执行 `git fetch origin <branch>` 并将本地修复提交 `git rebase FETCH_HEAD` 到远端最新后再次普通 push。
+5. **变基冲突**：立即 `git rebase --abort`，确认本地修复提交恢复到变基前并保留；远端分支不变；任务回到 `push_failed`，记录失败原因（提示变基冲突，需人工处理或重新审查），修复记录保持 `push_failed` 且 `pushed: false`，问题台账仍为未解决（`reason: 'push_failed'`），不进入复审。用户仍可再次点击「重新推送」或改选「重新审查」。
+6. **推送成功**：以实际推送后的 HEAD（变基后 sha 可能变化）更新 `job.pr.headSha` 与 `fixRecord.commitSha`；`fixRecord.status = 'pushed'`、`pushed = true`、清除 `pushError`、`retryingPush = false`；`pushedFixRounds / pushedFixCommits` 记录该轮与实际提交；台账 `completeFix` 对 `push_failed → pushed` 把此前记为 `unresolved (reason: push_failed)` 的阻塞问题恢复为 `pending_review`；写入「已重新推送修复提交 <sha>」「重新推送成功，进入第 N 轮复审」等日志。**成功推送本身不把问题标为已解决**，仍以复审结果为准。
+7. **续跑当轮复审**：不新增 `jobId`，不重置轮次编号与台账；沿用该次修复对应的轮次，直接进入下一轮审查（`phase = 'reviewing'`），基于新 head 的 `base...HEAD` diff 调用同一审查引擎并记录 `reviewRounds`。复审无阻塞时按既有成功路径收口（`clean`，存在修复提交时按既有 `awaiting_merge` 口径）；仍有阻塞且自动修复开启、轮次未用尽时继续下一轮自动修复；否则按既有规则进入 `max_rounds / issues_found`。PR 审查说明评论按既有链路幂等更新。
+8. **暂停 / 终止**：重新推送运行中支持暂停与终止；终止收敛为 `cancelled` 且不推送；暂停在安全边界生效。进程中断后沿用既有 `interrupted` 恢复链路，已推送的检查点不重复推送。
+
+**数据模型与快照（完整契约见 §7.5）**
+
+- 任务级新增运行期字段 `retryingPush`（布尔，重新推送进行中为 `true`，结束后清除）与 `pushError`（最近一次推送失败原因）；修复记录 `fixRounds[]` 保留 `commitSha`、`status: 'push_failed'`、`pushError`、`pushed: false`，重试成功后更新为 `status: 'pushed'`、`pushed: true`、`commitSha` 为实际提交；`pushedFixRounds / pushedFixCommits` 以实际提交为准。旧快照缺省 `retryingPush: false` 兼容。
+
+**日志与可读性**
+
+- 关键日志包含：「用户请求重新推送第 N 轮修复提交 <sha>」「开始重新推送第 N 轮修复提交 <sha>」「远端分支已有新提交，正在变基后重试推送」「变基冲突，已中止并保留本地修复提交」「已重新推送修复提交 <实际 sha>」「重新推送成功，进入第 N 轮复审」；失败原因与 git 原始输出仅进入技术详情并脱敏，同一事件进行中创建、完成后原地更新。
+
+**原型与测试**
+
+- 原型 `docs/审查轮次与日志原型.html` 的 `push_failed` 场景底部主按钮为「重新推送」，点击演示 `pushing → reviewing → passed`（场景 `retry-push`），冲突失败场景 `retry-failed` 演示变基冲突后回到 `push_failed` 并保留本地提交；截图 `docs/prototype-shots/proto-push-failed.png`、`proto-retry-pushing.png`、`proto-retry-reviewing.png`、`proto-retry-passed.png`、`proto-retry-failed.png`、`proto-retry-passed-logs.png`。
+- 自动化：`test/pr-retry-push.test.mjs` 覆盖「远端未变：复用保留的本地提交、普通推送成功并复审通过」「远端已有新提交：变基到远端最新后推送成功并复审通过」「变基冲突：中止变基、恢复并保留本地提交、远端不变、仍可重试」「非 `push_failed` 状态拒绝」四个场景；`test/pr-api.test.mjs` 7c 覆盖 `retry-push` 分发与 409 映射；`test/dock-panel.test.mjs` 覆盖 `push_failed` 按钮契约、`retryingPush` 徽标与失败文案；`test/review-ledger-service.test.mjs` 与 `test/review-ledger.test.mjs` 覆盖台账恢复与提示文案；原型测试覆盖 `push_failed / retry-push / retry-failed` 场景。实际结果与未覆盖范围见 [测试报告 §20](./TEST_REPORT.md)。
+
 ## 7. 状态机与数据契约
 
 ### 7.1 运行阶段 `phase`
@@ -425,12 +475,12 @@
 | `merged` / `merged_local` | 已合并（远端已推送/仅本地） | 是 | 否 |
 | `max_rounds` | 达到最大轮次仍有阻塞；可在同一任务「继续修复」追加预算（每次 +3，上限 10 轮），或开始新审查/人工处理 | 是 | 否 |
 | `blocked` | 修复无改动、模型/CLI 错误、JSON 不可解析等 | 是 | 否 |
-| `push_failed` | 修复已提交但推送分支失败 | 是 | 否 |
+| `push_failed` | 修复已提交但推送分支失败；本地提交保留在隔离工作区，面板主按钮「重新推送」可复用本地提交、变基后普通推送并续跑当轮复审（v3.6.1） | 是 | 否 |
 | `cancelled` / `interrupted` | 用户取消 / 上次进程中断 | 是 | 否 |
 
 ### 7.3 快照关键字段
 
-`jobId, repoPath, status, phase, message, engine, engineLabel, modelSelection, scope, base, commit?, targetBranch, branch, startHead, approvedHead, autoFix, maxRounds, round, testCommand, model, testFailure, testResult, findings, blockingFindings, verdict, summary, fixSummary, commits[], pushed, pushNote, merged, mergeOffered, mergeTarget, mergeCommit, mergedAt, decision, error, logs[], startedAt, updatedAt, finishedAt`。
+`jobId, repoPath, status, phase, message, engine, engineLabel, modelSelection, scope, base, commit?, targetBranch, branch, startHead, approvedHead, autoFix, maxRounds, round, testCommand, model, testFailure, testResult, findings, blockingFindings, verdict, summary, fixSummary, commits[], pushed, pushNote, retryingPush, pushError, merged, mergeOffered, mergeTarget, mergeCommit, mergedAt, decision, error, logs[], startedAt, updatedAt, finishedAt`。
 
 `blockingFindings` 是 `findings` 中 `blocker/high` 的子集，作为“本轮正在修复”的展示源；前端按 `${severity}|${file}|${line}|${title}` 做关键匹配，判断某条 finding 是否属于当前修复目标，并据此在界面上追加“正在修复”标记。
 
@@ -441,6 +491,13 @@
 - **修复记录 `fixRounds[]`**：新增可选字段 `mode: 'manual_advisory'`、`targetIssueId`、`targetIssueNo`、`issueIds` / `issueNos`（只含选中的建议）、`status`（`running / pushed / fix_failed / push_failed / cancelled / failed` 等）、`error`、`pushError`、`pushed`；并保留 `round`、`commitSha`、`testOk`/`testSummary`、`filesChanged`、`startedAt` 等既有字段。自动修复记录保持兼容，无 `mode` 视为 `auto`。
 - **状态流转**：开始尝试 → 问题 `fixing`、任务 `running`、修复记录 `status: 'running'`、`pushed: false`；测试通过并提交后推送成功 → 问题 `pending_review`、修复记录 `status: 'pushed'`、`pushed: true`、`commitSha` 为推送提交；下一轮复审未再报告 → 问题 `resolved`、`resolvedByRound` 为该轮；复审仍报告 → 问题 `advisory` 并更新 `note`，修复记录保留已推送事实；模型无改动/报错、测试失败、提交失败 → 问题 `advisory`、修复记录 `status: 'fix_failed'`（其它内部失败可用 `'failed'`）、`error` 记录原因、`pushed: false`；推送失败 → 问题 `advisory`、修复记录 `status: 'push_failed'`、`pushed: false`、`pushError` 记录原因，问题记录 `lastFixSha` 与 `reason: 'manual_push_failed'`；取消 → 问题 `advisory`、修复记录 `status: 'cancelled'`、`pushed: false`。上述非成功收口时任务均回到 `clean`（复审发现新阻塞时按既有阻塞流程），不阻塞合并。
 - **旧快照兼容**：缺少 `lastFixMode`、`manualFixAttempts` 的旧问题默认 `null`（未标记，按自动/未修复语义兼容展示）、`0`；缺少 `mode` 的旧 `fixRounds` 视为自动修复；旧 `finalizeLedger` 迁移不破坏，旧问题编号与轮次保持。旧快照加载、渲染与 API 输出不得因新字段缺失而报错。
+
+### 7.5 推送失败重新推送契约（v3.6.1，已实现）
+
+- **任务与快照**：不新增 `jobId`、不重置轮次；快照新增/使用 `retryingPush`（布尔，重新推送运行中为 `true`，结束或失败后清除；旧快照缺省视为 `false`）与 `pushError`（最近一次推送失败原因）。`status` 沿用既有值，不新增对外状态：重新推送中为 `running`、`phase: 'pushing'`；成功进入复审为 `running`、`phase: 'reviewing'`；变基冲突回到 `push_failed`；取消为 `cancelled`。
+- **修复记录 `fixRounds[]`**：推送失败时该轮自动修复记录 `status: 'push_failed'`、`pushed: false`、`commitSha` 为本地提交、`pushError` 记录失败原因；重新推送成功后 `status: 'pushed'`、`pushed: true`、`commitSha` 为实际推送后的提交（变基后可能不同于原本地 sha），`pushError` 清除；`pushedFixRounds` 包含该轮、`pushedFixCommits[round]` 记录实际提交。若兜底重跑该轮修复，`fixRounds` 仍沿用同一轮次号，不新增重复轮次。
+- **问题台账**：`completeFix(..., 'pushed', commitSha)` 对 `push_failed → pushed` 的恢复把此前因推送失败记为 `unresolved`（`reason: 'push_failed'`）的阻塞问题转回 `pending_review`；仅推送成功不把任何问题标为已解决，后续复审未再报告才由复审流程转 `resolved`。变基冲突回到 `push_failed` 时问题保持未解决状态。
+- **API**：`POST /codex-review/pr-api` 的 `retry-push` 成功返回进入 `running / pushing` 的快照；非法参数 400、任务不存在 404、状态不满足/并发/发布中 409；错误体沿用 `{ok:false, error:{code, message}}`。
 
 ## 8. 交互与视觉规范
 
@@ -470,6 +527,13 @@
 - 确认弹层：标题「修复建议 #N」，正文展示「仅修复这一条非阻塞建议：<标题>」、步骤「模型修改代码 → 运行已配置的测试命令 → 提交并推送到 PR 源分支 → 自动复审」与补充说明「不会自动合并 PR，也不会改动其他未选中的建议。」；主按钮首次为「开始修复」、再次修复为「再次修复」，次按钮为「取消」。取消、Esc、点击遮罩关闭且无副作用；确认后才显示进行中并调用 `fix-advisory`。
 - 状态展示：修复中问题显示 `fixing` 与手动定向修复标识；推送成功后显示「手动修复已推送到 <sha>，等待第 N 轮复审」；推送失败显示本地提交 sha、「尚未复审」「推送失败」及原因；复审仍存在显示「第 N 轮复审仍报告且已尝试手动修复」并可再次修复；复审未再报告显示已解决及复审轮次。时间线修复卡/行与日志分组明确区分「自动修复」与「手动修复（仅建议 #N）」，并展示提交 sha、测试结果、推送状态与复审结果。
 
+### 8.6 推送失败重新推送交互（v3.6.1，已实现）
+
+- **顶部徽标**：`status === 'push_failed'` 显示「推送失败」；重新推送运行中（`retryingPush === true`）显示蓝色「重新推送中」徽标与运行中提示；推送成功后回到「审查中 / 审查通过」等对应状态。
+- **底部操作区**：`status === 'push_failed'` 时主按钮为全宽「重新推送」（请求中「正在重新推送…」并禁用），次按钮为「重新审查」「刷新状态」；运行/暂停/中断分支不出现「重新推送」。重新推送运行中显示「暂停审查」「终止审查」「刷新状态」。
+- **修复轮次卡片**：推送失败的自动修复卡显示「推送失败」状态、失败原因摘要、本地提交 sha、保留本地提交与下一步提示（点击「重新推送」重试、远端有新提交会先变基再普通推送、变基冲突不会覆盖远端）；重新推送中显示「重新推送中」与当前阶段；成功后显示「已推送」与实际提交，进入下一轮审查卡。
+- **审查日志**：按轮次分组展示重新推送关键事件（用户请求、开始重新推送、远端有新提交正在变基、变基冲突已中止、已重新推送、进入复审）；失败事件使用警示色并提供下一步提示，原始 git 输出仅在「含技术输出」中展示。
+
 ## 9. 非功能需求
 
 - **可靠性**：状态写入失败记录警告但不使任务崩溃；后台异常落到 `blocked`；取消必须收敛到终态；合并异常尽量恢复原分支。
@@ -477,6 +541,7 @@
 - **兼容性**：Windows 为主要验证平台，Linux/macOS 通过 `/bin/sh`、`which` 等分支支持；Node.js ≥ 20（本环境 v24.22.1）。
 - **运行时渲染健壮性（v3.5.1）**：`client.js` 中组件依赖的顶层 `const`（样式、文案表、工具函数）必须在其首次被组件读取之前声明；`node --check` 与模拟环境单测不足以发现渲染期 TDZ，需以真实 DSH 宿主打开代码审查 PR 详情、观察控制台无异常且面板实际可见作为验收证据。
 - **手动定向修复（v3.6.0，已实现）**：隔离工作区与 `headSha` 校验、同一任务单写者（自动/继续/手动/恢复互斥）、失败不推送且可重试；评论更新失败不回滚代码流程并记录 `commentStatus`；旧快照兼容；日志与评论沿用脱敏规则，原始 git/模型输出仅进入技术详情。
+- **重新推送（v3.6.1，已实现）**：重新推送复用保留的本地提交，不重复调用模型修复与测试；只使用普通 push（不使用 force），远端有新提交时先变基；变基冲突必须 `rebase --abort` 并保留本地提交、不得覆盖远端；同一任务同一时间只允许一个流程运行，重复请求返回 409；取消/暂停/中断恢复沿用既有语义；旧快照缺省 `retryingPush: false` 兼容。
 - **可访问性**：dialog role/aria-label、触发器 aria-haspopup/aria-expanded、Esc 关闭、按钮原生 `button`、状态文字不只用颜色表达。
 - **隐私**：不主动上传状态；调用远端模型时发送 diff/相关文件内容；DSH 回退使用当前 provider，不额外保存密钥。
 
@@ -506,6 +571,11 @@
 21. **成功闭环与复审判定（v3.6.0，已实现）**：手动修复期间问题为 `fixing`、任务为 `running`，`phase` 按 `preparing/fixing/testing/committing/pushing/reviewing` 推进；测试通过后按建议生成提交（如 `fix(codex-review): address suggestion #1 (round N)`）并普通推送 PR 源分支，成功后问题为 `pending_review` 且说明等待第 N 轮复审；只有基于新提交的下一轮复审未再报告才转为 `resolved` 且 `resolvedByRound` 为该轮；仍报告则回 `advisory`、显示已尝试手动修复并可再次发起；复审发现新阻塞按既有阻塞流程处理且不自动修复；全程不自动合并 PR。
 22. **失败、取消、暂停与恢复（v3.6.0，已实现）**：模型无改动/报错、测试失败、提交失败、推送失败或取消均不阻塞合并，问题恢复/保持 `advisory`、任务回到 `clean` 并给出可读原因，可再次修复；其中测试失败不提交不推送，自动修复既有测试失败行为不变；推送失败保留本地提交，记录 `lastFixSha` 与 `reason`（如 `manual_push_failed`），不标已解决/不进入待复审，评论与 UI 显示本地 sha、尚未复审、推送失败；取消中止子进程、不推送、修复记录 `cancelled`，不取消整个审查历史；暂停/中断恢复保留台账与已推送检查点，未推送重跑该轮、已推送直接复审，仍为手动定向修复而非自动循环。
 23. **评论、日志、兼容与质量门禁（v3.6.0，已实现）**：手动修复开始/完成/失败后 PR 评论（含已发布评论）同步更新并区分「自动修复」与「手动修复（仅建议 #N）」，展示手动修复卡/行、sha、测试结果、推送状态与复审结果；`clean` 且仍有建议时说明未处理建议保持非阻塞、可人工处理或手动修复；评论更新失败不回滚代码流程并记录 `commentStatus` 失败；日志事件、快照字段、问题编号与时间线同步且区分自动/手动，原始输出仅入技术详情并脱敏；旧快照问题 `lastFixMode` 缺省为 `null`（视为自动/未标记）、`manualFixAttempts:0`，旧 `finalizeLedger` 迁移与旧自动修复记录兼容；`npm test` 全绿且通过真实 DSH 渲染冒烟（强制门禁，含 `TC-ADV-20` 与 `TC-RENDER-01/02/03`），测试结论以实际执行证据为准。
+24. **重新推送入口与 API（v3.6.1，已实现）**：仅当 `status === 'push_failed'` 且存在带本地 `commitSha` 的自动修复记录时，面板底部显示全宽主按钮「重新推送」（请求中「正在重新推送…」并禁用），次按钮「重新审查」「刷新状态」；重新推送运行中徽标显示「重新推送中」，底部为「暂停审查」「终止审查」「刷新状态」且不显示「重新推送」；`POST /codex-review/pr-api` 的 `retry-push` 在 `pr-api.js` 白名单中，合法请求返回进入 `running / pushing / retryingPush: true` 的快照，非法参数 400、不存在 404、状态不满足/并发/发布中 409，错误体为 `{ok:false,error:{code,message}}`。
+25. **复用本地提交与普通推送（v3.6.1，已实现）**：隔离工作区 HEAD 等于记录的本地 `commitSha` 时直接复用该提交，不重跑模型修复、测试或重新提交；只使用普通 push（不使用 force）推送到 PR 源分支；远端仍等于记录的上次 head 时直接推送成功；推送失败/变基冲突不改变远端分支、不把问题标为已解决。
+26. **远端新提交先变基再推送（v3.6.1，已实现）**：远端源分支已有新提交（非快进）时，先 `git fetch origin <branch>` 并把本地修复提交 `git rebase FETCH_HEAD` 到远端最新，成功后普通 push；推送成功后以实际提交更新 `job.pr.headSha`、修复记录 `commitSha` 与 `pushedFixCommits`，后续复审基于该新 head 的 diff 进行。
+27. **变基冲突安全收口（v3.6.1，已实现）**：变基冲突时立即 `git rebase --abort`，本地修复提交恢复到变基前并保留，远端分支不被改写、不 push；任务回到 `push_failed`，修复记录保持 `status: 'push_failed'`、`pushed: false`、`pushError` 记录冲突原因，问题仍为未解决；面板显示可读失败提示与下一步建议，用户可再次「重新推送」或「重新审查」。
+28. **成功续跑复审、台账与质量门禁（v3.6.1，已实现）**：推送成功后 `fixRecord.status = 'pushed'`、`pushed: true`、清除 `pushError` 与 `retryingPush`；`completeFix` 把此前因推送失败记为 `unresolved (reason: 'push_failed')` 的阻塞问题恢复为 `pending_review`，仅推送成功不标已解决；沿用同一 `jobId` 与轮次编号直接进入当轮复审（不重复修复已推送提交），复审无阻塞按既有成功路径收口，仍有阻塞且自动修复开启、轮次未用尽则继续下一轮；日志含重新推送关键事件且原始输出仅入技术详情；`npm test` 全绿且通过真实 DSH 渲染冒烟（含 `TC-RP-01~12`、`TC-RENDER-01/02/03`），测试结论以实际执行证据为准。
 
 ## 11. 风险、假设与限制
 
@@ -521,6 +591,7 @@
 | PR 自动修复误推远端 | 影响协作者分支 | 隔离副本、headSha 校验、只处理阻塞问题、普通 push 不 force、不合并；用户可关闭自动修复 |
 | 手动定向修复误改其他建议/代码或覆盖远端新提交 | 引入无关改动或覆盖协作者提交 | 仅针对选中 `issueId`、prompt 明确限定、隔离工作区、同一任务单写者互斥、`headSha` 校验、失败不推送、不自动合并；可人工复核提交 |
 | 手动修复失败/推送失败被误显示为已解决 | 用户误以为问题已修复并合并 | 只有新提交复审未再报告才 `resolved`；失败/取消/推送失败保持 `advisory`；UI 与评论明确本地 sha、尚未复审、推送失败；支持再次修复 |
+| 重新推送覆盖协作者提交、变基冲突丢失本地修复或重复推送/重复修复 | 远端分支被改写或本地修复丢失 | 只使用普通 push、不使用 force；远端有新提交先 fetch 并变基；冲突立即 `rebase --abort` 并保留本地提交、远端不变；复用工作区本地提交时不重跑模型与测试；同一任务单写者，重复请求 409；变基后 sha 变化以实际 HEAD 记录 |
 | PR 评论发布失败或权限不足 | 审查说明缺失 | 记录 failed/unknown 并保留审查结论；`commenting` 期间等待，可人工确认重发 |
 | PR 评论包含敏感代码信息 | 可见性合规风险 | 发布前提示；用户可设 `prComment: false` 关闭 |
 | 测试环境 Windows 特有行为 | 跨平台差异 | 抽象命令；Linux/macOS 路径由静态检查覆盖，后续在 CI 补跑 |

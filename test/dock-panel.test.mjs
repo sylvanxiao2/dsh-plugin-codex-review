@@ -217,10 +217,31 @@ test('dock offers same-task continue fixing only when the round budget is exhaus
   assert.match(panel, /style: Object\.assign\(actionStyle\('primary', actionDisabled\), \{ flexBasis: '100%' \}\)/);
   assert.match(panel, /flexWrap: 'wrap'/);
   // 继续修复只出现在轮次用尽的 else 分支；运行/暂停/中断分支不得出现该按钮。
-  const elseStart = panel.indexOf("} else {\n              // 达到最大修复轮次后");
+  const elseStart = panel.indexOf("} else {\n              // 修复已提交但推送失败");
   const footerStart = panel.indexOf("return h('div', {\n              style: { flex: 'none', display: 'flex', flexWrap: 'wrap'", elseStart);
   assert.ok(elseStart > 0 && footerStart > elseStart, 'continue branch not found');
   assert.equal(panel.slice(0, elseStart).includes("'data-codex-review-action': 'continue'"), false);
+});
+
+test('dock offers retry push for push_failed snapshots with a preserved local fix commit', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  assert.match(panel, /controlReview\('retry-push'\)/);
+  assert.match(panel, /status === 'push_failed' && snapshot && snapshot\.autoFix === true && snapshot\.readOnly !== true/);
+  assert.match(panel, /lastFix\.status === 'push_failed' && lastFix\.pushed === false && Boolean\(lastFix\.commitSha\)/);
+  assert.match(panel, /'data-codex-review-action': 'retry-push'/);
+  assert.match(panel, /actionBusy === 'retry-push' \? '正在重新推送…' : '重新推送'/);
+  assert.match(panel, /snapshot\.retryingPush === true\s*\? \{ tone: 'blue', label: '重新推送中'/);
+  assert.match(panel, /const retryingThisFix = outcome === 'push_failed' && status === 'running'/);
+  assert.match(panel, /label = '重新推送中'/);
+  assert.match(panel, /if \(!retryingThisFix && \(outcome === 'push_failed' \|\| outcome === 'failed' \|\| outcome === 'fix_failed'\)\)/);
+  assert.match(panel, /点击「重新推送」重试；本地提交会保留/);
+  // 重新推送入口只在 else 分支（终态操作区），运行/暂停/中断分支不得出现。
+  const elseStart = panel.indexOf("} else {\n              // 修复已提交但推送失败");
+  const footerStart = panel.indexOf("return h('div', {\n              style: { flex: 'none', display: 'flex', flexWrap: 'wrap'", elseStart);
+  assert.ok(elseStart > 0 && footerStart > elseStart, 'retry push branch not found');
+  assert.equal(panel.slice(0, elseStart).includes("'data-codex-review-action': 'retry-push'"), false);
 });
 
 test('prototype demonstrates continue fixing in the same task with budget event and preserved rounds', () => {

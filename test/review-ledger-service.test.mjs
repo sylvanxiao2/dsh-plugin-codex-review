@@ -305,7 +305,7 @@ try {
       assert.ok(errorEvent, 'push failure must emit an error event');
       assert.match(errorEvent.text, /^推送失败：/);
       assert.match(errorEvent.detail, /本地提交 [0-9a-f]{7} 已保留，尚未复审/);
-      assert.match(errorEvent.next, /继续审查/);
+      assert.match(errorEvent.next, /重新推送/);
       assert.ok(typeof errorEvent.technical === 'string' && /Git push .*失败/.test(errorEvent.technical), 'raw git error is kept only in technical');
       assert.doesNotMatch(errorEvent.text, /git push 失败|error:|fatal:/, 'readable title must not contain raw git output');
 

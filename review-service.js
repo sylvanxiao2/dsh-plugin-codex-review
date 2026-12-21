@@ -2996,14 +2996,20 @@ export class ReviewService {
         try {
           const outcome = await this.runPrRetryPush(job, ref, { fixRound, localSha, persistedHead, fixRecord });
           if (!outcome?.pushed) return;
+          // 推送成功后徽标应立即回到普通复审状态，而不是继续显示「重新推送中」。
+          job.retryingPush = false;
           // 推送与台账已更新为「已推送、待复审」；沿用既有恢复逻辑从下一轮复审继续，
           // 之后仍按原有 autoFix / maxRounds / 评论收口流程执行。
           await this.runPrJob(job, ref, { resume: true, expectedHead: outcome.newHead });
         } catch (error) {
           this.logger.error?.(`[codex-review] unexpected PR retry-push failure: ${error?.stack || error}`);
         } finally {
+          const wasRetrying = job.retryingPush === true;
           job.retryingPush = false;
           job.promise = null;
+          // 推送未成功时 runPrRetryPush 已自行保存终态，这里把 retryingPush=false 一并落盘，
+          // 避免应用重启后把已暂停/失败的记录误显示为仍在重新推送。
+          if (wasRetrying) await this.save(job).catch(() => {});
         }
       })();
       return this.snapshot(job);
@@ -3092,20 +3098,25 @@ export class ReviewService {
           }).finish({});
           needsRestore = true;
           try {
-            await this.runPrGit(job, ['rebase', '--onto', remoteHead, persistedHead], { timeoutMs: 3 * 60 * 1000 });
+            await this.runPrGit(job, ['-c', 'user.name=DSH Code Review', '-c', 'user.email=codex-review@localhost', 'rebase', '--onto', remoteHead, persistedHead], { timeoutMs: 3 * 60 * 1000 });
           } catch (error) {
             if (job.cancelRequested || error?.name === 'AbortError') throw error;
-            let inProgress = false;
-            for (const dirName of ['rebase-merge', 'rebase-apply']) {
-              try {
-                await fs.access(path.join(workspace, '.git', dirName));
-                inProgress = true;
-                break;
-              } catch {
-                // 没有残留变基目录时继续按错误文本判断。
-              }
+            // 变基因身份配置等其他原因失败时也可能残留 rebase 目录，必须用未合并
+            // 文件或 git 的冲突输出判断，不能把身份错误误报成代码冲突。
+            let unmerged = '';
+            try {
+              unmerged = (await this.runPrGit(job, ['diff', '--name-only', '--diff-filter=U'], { timeoutMs: 30 * 1000 })).stdout.trim();
+            } catch {
+              // 读取未合并文件失败时回退到错误文本判断。
             }
-            if (inProgress || /CONFLICT|could not apply|resolve all conflicts/i.test(String(error?.message || error))) {
+            if (unmerged || /CONFLICT|could not apply|resolve all conflicts/i.test(String(error?.message || error))) {
+              const gitDetail = truncate(String(error?.message || error || '').replace(/\s+/g, ' ').trim(), 300);
+              this.logEvent(job, {
+                source: 'fix', round: fixRound, phase: 'push', level: 'warning',
+                text: '变基失败：本地修复提交与远端最新提交冲突',
+                detail: gitDetail || 'Git 报告了未合并文件',
+                technical: String(error?.message || error || ''),
+              }).finish({});
               throw new Error('本地修复提交与远端最新提交存在冲突，已中止变基并恢复本地修复提交；远端未被修改。请手动解决冲突或重新审查。');
             }
             throw error;

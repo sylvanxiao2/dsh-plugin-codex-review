@@ -368,6 +368,41 @@ try {
     }
   }
 
+  // 7c. 「重新推送」动作：分发给 retryPushPr，并把非 push_failed 状态映射为 409。
+  {
+    const calls = [];
+    const fake = {
+      async retryPushPr(url) {
+        calls.push(url);
+        return { jobId: 'pr-same', status: 'running', phase: 'pushing', retryingPush: true };
+      },
+      getReviewConfig() { return { maxRounds: 3 }; },
+    };
+    const { server, base } = await listen(createPrApiHandler(fake));
+    try {
+      const url = 'https://github.com/acme/demo/pull/152';
+      const ok = await call(base, { body: { action: 'retry-push', url } });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json.ok, true);
+      assert.equal(ok.json.snapshot.status, 'running');
+      assert.equal(ok.json.snapshot.phase, 'pushing');
+      assert.equal(ok.json.snapshot.retryingPush, true);
+      assert.deepEqual(calls, [url]);
+
+      fake.retryPushPr = async () => {
+        throw new Error('只有修复已提交但推送失败的 PR 审查可以重新推送。');
+      };
+      const conflict = await call(base, { body: { action: 'retry-push', url } });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.json.ok, false);
+      assert.equal(conflict.json.error.code, 'conflict');
+      assert.match(conflict.json.error.message, /推送失败/);
+      pass('retry-push action dispatches to retryPushPr and maps invalid state to 409');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
   // 8. Static client contract: automatic entry uses the API, not slash commands, and never blocks with a backdrop.
   // 7b. 「修复此建议」动作：校验 issueNo、分发 fix-advisory，并映射 409/404。
   {
