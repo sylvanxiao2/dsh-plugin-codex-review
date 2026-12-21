@@ -3370,7 +3370,7 @@ export class ReviewService {
    * 用户手动发起一次非阻塞建议的定向修复（只处理选中的一条建议）。
    * 与自动修复轮次预算无关，不会把任务改回自动修复，也不会改动其他建议。
    */
-  async fixAdvisoryPr(urlHint, issueNo) {
+  async fixAdvisoryPr(urlHint, issueNo, { jobId, issueId } = {}) {
     if (typeof issueNo !== 'number' || !Number.isInteger(issueNo) || issueNo <= 0) {
       throw new Error('issueNo 必须是正整数。');
     }
@@ -3380,6 +3380,8 @@ export class ReviewService {
     if (this.prResumings.has(url)) throw new Error('该 PR 正在继续审查或修复，请稍候再操作。');
     const job = await this.loadPr(url);
     if (!job) throw new Error('没有找到这个 PR 的审查记录，请先审查该 PR。');
+    const staleMessage = '审查或建议状态已变化，请刷新后重新确认要修复的建议。';
+    if (!jobId || job.jobId !== jobId) throw new Error(staleMessage);
     if (this.prCommentPending(job)) throw new Error('审查说明仍在发布中，请稍候再修复该建议。');
     if (job.status !== 'clean') {
       throw new Error('只有当前审查已通过、没有待处理阻塞问题时，才能手动修复非阻塞建议。');
@@ -3387,13 +3389,20 @@ export class ReviewService {
     if (this.checkFix?.isWriteActive?.(url)) throw new Error('该 PR 正在执行检查修复任务，请等待完成后再修复该建议。');
     if (typeof this.forge.fetchChecks !== 'function') throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法修复该建议。');
     const ledger = this.ledgerOf(job);
+    const issue = ledger.issues.find((item) => item.no === issueNo);
+    if (!issueId || issue?.id !== issueId) throw new Error(staleMessage);
     if (!canManualAdvisoryFix(ledger, issueNo)) {
       throw new Error('只能修复最新一轮审查仍报告、且当前仍为非阻塞的建议。请刷新状态后再试。');
     }
-    const issue = ledger.issues.find((item) => String(item.no) === String(issueNo) || item.id === issueNo);
-    if (!issue) throw new Error('没有找到这条建议，请刷新状态后再试。');
+    const lastReview = job.reviewRounds.at(-1);
+    const fixCount = job.fixRounds.length;
     // 手动修复前必须核对远端 head：只允许基于当前审查结论对应的提交进行。
     const snapshot = await this.forge.fetchChecks(ref);
+    if (this.prJobs.get(url) !== job || job.status !== 'clean' || this.prCommentPending(job)
+      || job.reviewRounds.at(-1) !== lastReview || job.fixRounds.length !== fixCount
+      || this.prResumings.has(url) || this.checkFix?.isWriteActive?.(url)) {
+      throw new Error(staleMessage);
+    }
     if (isForgeFailure(snapshot)) throw new Error(formatForgeFailure(snapshot));
     if (!snapshot || typeof snapshot !== 'object' || !snapshot.headSha) {
       throw new Error('Forge 未返回该 PR 的 head 提交信息，无法修复该建议。');
@@ -3403,7 +3412,6 @@ export class ReviewService {
     if (String(snapshot.headSha) !== persistedHead) {
       throw new Error('PR 已有新的提交，无法沿用当前审查结论修复建议；请点击「重新审查」审查最新提交。');
     }
-    const lastReview = (job.reviewRounds || [])[job.reviewRounds.length - 1];
     const lastDisplayRound = Math.max(1, (Number(lastReview?.round) || 0) + 1);
     const maxFixRound = (job.fixRounds || []).reduce((max, item) => Math.max(max, Number(item?.round) || 0), 0);
     const fixRound = Math.max(lastDisplayRound, maxFixRound) + 1;

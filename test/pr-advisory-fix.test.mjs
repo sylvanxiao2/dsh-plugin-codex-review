@@ -202,7 +202,12 @@ try {
       assert.equal(before.fixRounds.length, 0, 'advisory must not trigger automatic fixes');
       assert.equal(before.reviewRounds[0].findings[0].canFix, true);
 
-      const started = await service.fixAdvisoryPr(url, 1);
+      const target = { jobId: before.jobId, issueId: before.issues[0].id };
+      await assert.rejects(() => service.fixAdvisoryPr(url, 1, { ...target, jobId: 'pr-superseded' }), /状态已变化/);
+      await assert.rejects(() => service.fixAdvisoryPr(url, 1, { ...target, issueId: 'i2' }), /状态已变化/);
+      assert.equal(llm.fixCalls(), 0);
+      assert.equal((await service.statusPr(url)).fixRounds.length, 0);
+      const started = await service.fixAdvisoryPr(url, 1, target);
       assert.equal(started.status, 'running');
       const final = await waitTerminal(service, url);
       assert.equal(final.status, 'clean', JSON.stringify({ error: final.error, message: final.message }));
@@ -243,7 +248,7 @@ try {
       await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
       const before = await waitTerminal(service, url);
       assert.equal(before.status, 'clean');
-      await service.fixAdvisoryPr(url, 1);
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
       const final = await waitTerminal(service, url);
       assert.equal(final.status, 'clean', JSON.stringify({ error: final.error, message: final.message }));
       assert.equal(final.issues[0].status, 'advisory');
@@ -278,7 +283,7 @@ try {
       await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
       const before = await waitTerminal(service, url);
       assert.equal(before.status, 'clean');
-      await service.fixAdvisoryPr(url, 1);
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
       const final = await waitTerminal(service, url);
       assert.equal(final.status, 'clean', JSON.stringify({ error: final.error, message: final.message, testCommand: final.testCommand, fixRounds: final.fixRounds, testResult: final.testResult }));
       assert.equal(final.issues[0].status, 'advisory');
@@ -311,7 +316,10 @@ try {
       await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
       const before = await waitTerminal(service, url);
       assert.equal(before.status, 'issues_found');
-      await assert.rejects(() => service.fixAdvisoryPr(url, 1), /只有当前审查已通过/);
+      await assert.rejects(
+        () => service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id }),
+        /只有当前审查已通过/,
+      );
       await assert.rejects(() => service.fixAdvisoryPr(url, 0), /issueNo 必须是正整数/);
       await assert.rejects(() => service.fixAdvisoryPr(url, '1'), /issueNo 必须是正整数/);
       assert.equal(llm.fixCalls(), 0);

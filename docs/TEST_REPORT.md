@@ -556,3 +556,10 @@ npm --prefix codex-review test
 - 竞态检查通过。延迟返回的旧路径错误不会清除新选择，旧快照不会覆盖新快照，切回同一路径也不会接受旧请求。当前路径失效时仍会清除覆盖并回退到会话目录。
 - `node --check client.js`、仓库路径用例及 Dock TDZ 检查通过。`npm test` 在 `ci-fix-prototype.test.mjs` 的 CDP `Page.enable` 处因未完成的顶层 await 退出，切换到 Edge 重试结果相同。
 - 隔离 DSH 使用本次修改的插件启动。无头 Chrome 在建立可用的 CDP 页面前以 `2147483651` 退出，未能采集页面或控制台截图，真实 DSH 渲染门禁未通过。
+
+## 25. 手动修复建议的过期确认（审查第 1 轮）
+
+- API 与服务回归覆盖缺少标识、审查任务 ID 不匹配及建议 ID 不匹配。过期确认未调用修复模型，也未创建修复轮次。Dock TDZ 检查通过。
+- 默认 `npm test` 在无头 Chrome 的 CDP `Page.enable` 处退出。重跑时通过临时启动参数为测试浏览器添加 `--no-sandbox`，两个原型测试完成后通过 CDP 关闭各自的浏览器实例，完整测试退出码为 0。
+- 在隔离 DSH 的真实 PR 详情中，用临时右栏和只读快照挂载本次修改的插件。验证建议确认弹层的打开和取消、轮次正序与倒序、审查日志、返回审查代码、展开模型设置。未发起修复或保存设置。CDP 记录的未捕获异常、`console.error` 和浏览器错误日志均为 0。
+- 原始 CDP 记录和截图保存在 `%TEMP%/dsh-advisory-pr-bbf9da6/`，包括 `advisory-console.json`、`advisory-dock.png`、`advisory-dialog.png`、`advisory-logs.png` 和 `advisory-settings.png`。

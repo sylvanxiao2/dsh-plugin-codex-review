@@ -278,7 +278,13 @@ export function createPrApiHandler(service, io = {}) {
       else if (action === 'resume') snapshot = await service.resumePr(url);
       else if (action === 'continue') snapshot = await service.continuePr(url);
       else if (action === 'retry-push') snapshot = await service.retryPushPr(url);
-      else if (action === 'fix-advisory') snapshot = await service.fixAdvisoryPr(url, readIssueNo(body));
+      else if (action === 'fix-advisory') {
+        const issueNo = readIssueNo(body);
+        const jobId = readJobId(body);
+        const issueId = readOptionalString(body, 'issueId');
+        if (!issueId) throw new ApiError(400, '缺少要修复的建议 ID（issueId）。');
+        snapshot = await service.fixAdvisoryPr(url, issueNo, { jobId, issueId });
+      }
       else snapshot = await service.cancelPr(url);
       sendJson(res, 200, {
         ok: true,

@@ -408,8 +408,8 @@ try {
   {
     const calls = [];
     const fake = {
-      async fixAdvisoryPr(url, issueNo) {
-        calls.push({ url, issueNo });
+      async fixAdvisoryPr(url, issueNo, target) {
+        calls.push({ url, issueNo, ...target });
         return { jobId: 'pr-same', status: 'running', phase: 'preparing' };
       },
       getReviewConfig() { return { maxRounds: 3 }; },
@@ -417,38 +417,44 @@ try {
     const { server, base } = await listen(createPrApiHandler(fake));
     try {
       const url = 'https://github.com/acme/demo/pull/151';
-      const ok = await call(base, { body: { action: 'fix-advisory', url, issueNo: 2 } });
+      const request = { action: 'fix-advisory', url, jobId: 'pr-same', issueId: 'i2', issueNo: 2 };
+      const ok = await call(base, { body: request });
       assert.equal(ok.status, 200);
       assert.equal(ok.json.ok, true);
       assert.equal(ok.json.snapshot.status, 'running');
-      assert.deepEqual(calls, [{ url, issueNo: 2 }]);
+      assert.deepEqual(calls, [{ url, issueNo: 2, jobId: 'pr-same', issueId: 'i2' }]);
 
       for (const bad of [undefined, null, 0, -1, 1.5, '2']) {
-        const body = { action: 'fix-advisory', url };
-        if (bad !== undefined) body.issueNo = bad;
+        const body = { ...request, issueNo: bad };
         const invalid = await call(base, { body });
         assert.equal(invalid.status, 400, `issueNo=${String(bad)} must be rejected`);
         assert.equal(invalid.json.error.code, 'invalid_request');
       }
-      assert.equal(calls.length, 1, 'invalid issueNo must not reach the service');
+      for (const key of ['jobId', 'issueId']) {
+        for (const bad of [undefined, '', 42]) {
+          const invalid = await call(base, { body: { ...request, [key]: bad } });
+          assert.equal(invalid.status, 400, `${key}=${String(bad)} must be rejected`);
+        }
+      }
+      assert.equal(calls.length, 1, 'invalid targets must not reach the service');
 
       fake.fixAdvisoryPr = async () => {
         throw new Error('只有当前审查已通过且没有待处理阻塞问题，才能手动修复非阻塞建议。');
       };
-      const conflict = await call(base, { body: { action: 'fix-advisory', url, issueNo: 1 } });
+      const conflict = await call(base, { body: request });
       assert.equal(conflict.status, 409);
       assert.equal(conflict.json.error.code, 'conflict');
 
       fake.fixAdvisoryPr = async () => {
-        throw new Error('PR 已有新的提交，无法修复旧审查中的建议；请重新审查最新提交。');
+        throw new Error('审查或建议状态已变化，请刷新后重新确认要修复的建议。');
       };
-      const stale = await call(base, { body: { action: 'fix-advisory', url, issueNo: 1 } });
+      const stale = await call(base, { body: request });
       assert.equal(stale.status, 409);
 
       fake.fixAdvisoryPr = async () => {
         throw new Error('没有找到这条建议：它可能不是非阻塞建议，或已被解决。');
       };
-      const missing = await call(base, { body: { action: 'fix-advisory', url, issueNo: 99 } });
+      const missing = await call(base, { body: request });
       assert.equal(missing.status, 404);
       assert.equal(missing.json.error.code, 'not_found');
       pass('fix-advisory validates issueNo, dispatches to fixAdvisoryPr and maps 409/404');

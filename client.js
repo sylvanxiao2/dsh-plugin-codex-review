@@ -3033,13 +3033,13 @@ window.__ModuleLoader__.load({
           }
         };
 
-        const controlFixAdvisory = async (issueNo) => {
+        const controlFixAdvisory = async ({ no: issueNo, jobId, issueId }) => {
           if (!prUrl || busy || actionBusy) return;
           setPendingFix(null);
           setActionBusy(`fix-advisory:${issueNo}`);
           setError('');
           try {
-            const result = await prApi('fix-advisory', prUrl, undefined, { issueNo });
+            const result = await prApi('fix-advisory', prUrl, undefined, { issueNo, jobId, issueId });
             if (!aliveRef.current) return;
             applySnapshot(result);
           } catch (err) {
@@ -3313,7 +3313,10 @@ window.__ModuleLoader__.load({
                 'data-codex-review-fix-advisory': String(no),
                 disabled: manualFixDisabled,
                 title: manualFixDisabled ? '当前审查仍在进行，完成后才能发起手动修复' : '仅修复这一条非阻塞建议',
-                onClick: () => setPendingFix({ no, title: item.title ? String(item.title) : '未命名建议' }),
+                onClick: () => setPendingFix({
+                  no, jobId: snapshot.jobId, issueId: item.id,
+                  title: item.title ? String(item.title) : '未命名建议',
+                }),
                 style: {
                   display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 9px', borderRadius: 6,
                   border: `1px solid ${manualFixDisabled ? DOCK_C.line : dockTint(DOCK_C.blue, 45, DOCK_C.line)}`,
@@ -4302,7 +4305,7 @@ window.__ModuleLoader__.load({
               h('button', {
                 type: 'button', 'data-codex-review-action': 'fix-advisory-confirm',
                 disabled: Boolean(actionBusy),
-                onClick: () => controlFixAdvisory(pendingFix.no),
+                onClick: () => controlFixAdvisory(pendingFix),
                 style: {
                   padding: '5px 12px', borderRadius: 6, border: `1px solid ${DOCK_C.accent}`, background: DOCK_C.accent,
                   color: '#ffffff', fontSize: 11.5, fontWeight: 650, fontFamily: 'inherit',

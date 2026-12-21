@@ -722,7 +722,7 @@ try {
       assert.equal(initial.fixRounds.length, 0);
       assert.equal(llm.reviewCalls(), 1);
 
-      await service.fixAdvisoryPr(url, 1);
+      await service.fixAdvisoryPr(url, 1, { jobId: initial.jobId, issueId: initial.issues[0].id });
       const before = await waitTerminal(service, url);
       assert.equal(before.status, 'issues_found', JSON.stringify({ message: before.message, error: before.error }));
       assert.equal(before.jobId, initial.jobId, 'manual advisory fix stays in the same job');
