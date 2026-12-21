@@ -424,6 +424,64 @@ try {
     }
   }
 
+  for (const checkpoint of ['local', 'remote', 'advanced']) {
+    const repo = makeRepo(`resume-${checkpoint}`);
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
+    const service = makeService(`resume-${checkpoint}`, { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/307';
+    const push = service.pushPrFix.bind(service);
+    let pushAttempts = 0;
+    service.pushPrFix = async (job, sha) => {
+      pushAttempts += 1;
+      if (pushAttempts === 1) {
+        if (checkpoint === 'remote') {
+          await push(job, sha);
+          forge.state.headSha = sha;
+        }
+        job.pauseRequested = true;
+        throw new Error('Interrupted before recording the push result');
+      }
+      await push(job, sha);
+    };
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      const paused = await service.statusPr(url, { waitSeconds: 10 });
+      assert.equal(paused.status, 'paused');
+      const { commitSha, pushed } = paused.fixRounds[0];
+      assert.ok(commitSha);
+      assert.equal(pushed, false);
+      if (checkpoint === 'advanced') {
+        git(repo.seed, ['commit', '--allow-empty', '-m', 'Advance the PR branch']);
+        git(repo.seed, ['push', 'origin', 'fix/math']);
+        forge.state.headSha = git(repo.seed, ['rev-parse', 'HEAD']);
+      }
+      await service.resumePr(url);
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean');
+      assert.equal(final.fixRounds.length, 1);
+      assert.equal(final.fixRounds[0].commitSha, commitSha);
+      assert.equal(llm.fixCalls(), 1);
+      assert.equal(pushAttempts, checkpoint === 'local' ? 2 : 1);
+      if (checkpoint === 'advanced') {
+        assert.match(final.fixRounds[0].error, /PR 已有新的提交/);
+        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), forge.state.headSha);
+        assert.equal(llm.reviewCalls(), 1);
+      } else {
+        assert.equal(final.fixRounds[0].pushed, true);
+        assert.equal(final.reviewRounds.at(-1).headSha, commitSha);
+        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), commitSha);
+        assert.equal(final.issues[0].status, 'resolved');
+        assert.equal(llm.reviewCalls(), 2);
+      }
+      pass(`manual advisory resume reconciles the ${checkpoint} checkpoint`);
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
   console.log(`All advisory fix tests passed (${passed} scenarios).`);
 } finally {
   await fs.rm(root, { recursive: true, force: true });

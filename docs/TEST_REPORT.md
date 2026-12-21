@@ -750,3 +750,10 @@ npm --prefix codex-review test
 - 定向回归覆盖清空输入框和填写当前会话工作区两种操作。默认工作区报告有多个子仓库时，保存的覆盖已删除，旧审查状态已清除，界面显示解析错误，后续审查请求指向当前会话工作区。
 - 隔离 DSH 加载本轮 `client.js`。GitHub GraphQL 连接受环境限制，原生 PR 详情加载受阻。使用只读快照和临时侧栏挂载真实插件面板，确认 PR、状态和两轮审查可见，正序、倒序、审查日志、切回审查代码及展开模型设置均通过。CDP 捕获的 `console.error` 与未捕获异常均为 0。
 - 证据保存在 `%TEMP%/dsh-clear-override-bbd20ab2/`，包含面板截图 `push-failed.png`、控制台截图 `devtools-console.png`、控制台记录 `cdp-console.json`、原生详情截图 `native-pr.png` 和定向回归脚本 `panel-regression.mjs`。
+
+### 手动修复提交检查点恢复
+
+- `npm test` 退出码为 0，包含 Dock TDZ 检查及两套原型测试。原型浏览器使用临时 `--no-sandbox` 参数，断言通过后通过 CDP 关闭。
+- 定向回归覆盖修复提交仍在本地、推送已完成但状态尚未保存，以及远端分支出现其他提交。前两种情况沿用原提交完成复审，远端变化时停止恢复。三种情况均未再次调用修复模型。
+- 隔离 DSH 加载本轮插件。打开「代码审查」和 PR 详情后，原生 PR 数据加载因环境拒绝连接 GitHub GraphQL 而受阻。通过临时右栏与只读快照验证真实插件面板，确认 PR、状态和两轮记录可见，并完成正序与倒序、审查日志、切回审查代码和展开模型设置。CDP 捕获的 `console.error` 与未捕获异常均为 0。
+- 证据保存在 `%TEMP%/dsh-manual-checkpoint-823c4827/`，包含原生详情截图 `native-pr.png`、面板截图 `push-failed.png`、`logs.png` 和 `settings.png`，以及控制台截图 `devtools-console.png` 与记录 `cdp-console.json`。
