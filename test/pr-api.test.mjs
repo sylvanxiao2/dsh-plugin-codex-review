@@ -333,7 +333,42 @@ try {
     pass('head-check failure keeps the last completed review');
   }
 
-  // 7. Static client contract: automatic entry uses the API, not slash commands, and never blocks with a backdrop.
+  // 7. 「继续修复」动作：分发给 continuePr，并把非 max_rounds 状态映射为 409。
+  {
+    const calls = [];
+    const fake = {
+      async continuePr(url) {
+        calls.push(url);
+        return { jobId: 'pr-same', status: 'running', maxRounds: 4 };
+      },
+      getReviewConfig() { return { maxRounds: 3 }; },
+    };
+    const { server, base } = await listen(createPrApiHandler(fake));
+    try {
+      const url = 'https://github.com/acme/demo/pull/150';
+      const ok = await call(base, { body: { action: 'continue', url } });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json.ok, true);
+      assert.equal(ok.json.snapshot.jobId, 'pr-same');
+      assert.equal(ok.json.snapshot.status, 'running');
+      assert.equal(ok.json.snapshot.maxRounds, 4);
+      assert.deepEqual(calls, [url]);
+
+      fake.continuePr = async () => {
+        throw new Error('只有达到最大修复轮次且仍有阻塞问题的 PR 审查可以继续修复。');
+      };
+      const conflict = await call(base, { body: { action: 'continue', url } });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.json.ok, false);
+      assert.equal(conflict.json.error.code, 'conflict');
+      assert.match(conflict.json.error.message, /只有达到最大修复轮次/);
+      pass('continue action dispatches to continuePr and maps invalid state to 409');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  // 8. Static client contract: automatic entry uses the API, not slash commands, and never blocks with a backdrop.
   {
     const client = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
     assert.match(client, /const autoTarget = active \? \(String\(url \|\| ''\)\.trim\(\) \|\| detectedUrl\) : '';/);

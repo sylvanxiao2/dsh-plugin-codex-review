@@ -1,0 +1,830 @@
+/**
+ * 审查轮次问题台账（issue ledger）
+ *
+ * 纯函数模块：不读写文件、不访问网络、不依赖时间，便于单元测试与旧快照迁移。
+ * 所有导出函数都不修改入参，而是返回新的台账/数组。
+ */
+
+export const LEDGER_VERSION = 2;
+export const DEFAULT_BLOCKING_SEVERITIES = ['blocker', 'high'];
+
+export const ISSUE_STATUS = {
+  OPEN: 'open',
+  FIXING: 'fixing',
+  PENDING_REVIEW: 'pending_review',
+  RESOLVED: 'resolved',
+  STILL_OPEN: 'still_open',
+  UNRESOLVED: 'unresolved',
+  ADVISORY: 'advisory',
+};
+
+export const ISSUE_STATUS_LABEL = {
+  open: '待修复',
+  fixing: '修复中',
+  pending_review: '待复审',
+  resolved: '已解决',
+  still_open: '仍存在',
+  unresolved: '未解决',
+  advisory: '建议',
+};
+
+/** 台账摘要中状态标签的展示顺序。 */
+export const ISSUE_STATUS_ORDER = ['open', 'fixing', 'pending_review', 'still_open', 'unresolved', 'resolved', 'advisory'];
+
+/** 视为流程终态的状态；进入这些状态时台账要收口。 */
+export const TERMINAL_STATUSES = new Set([
+  'clean', 'issues_found', 'max_rounds', 'blocked', 'push_failed', 'cancelled', 'interrupted', 'awaiting_merge', 'merged', 'merged_local',
+]);
+
+export function emptyLedger() {
+  return { version: LEDGER_VERSION, nextNo: 1, issues: [], pushedFixRounds: [] };
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function normalizeSeverityValue(value) {
+  const raw = String(value || '').trim().toLowerCase();
+  if (['blocker', 'critical', 'fatal', 'p0'].includes(raw)) return 'blocker';
+  if (['high', 'error', 'major', 'p1'].includes(raw)) return 'high';
+  if (['low', 'info', 'minor', 'nit', 'p3'].includes(raw)) return 'low';
+  return 'medium';
+}
+
+function normalizeBlockingSet(value) {
+  const list = Array.isArray(value) && value.length ? value : DEFAULT_BLOCKING_SEVERITIES;
+  return new Set(list.map(normalizeSeverityValue));
+}
+
+const TITLE_PREFIX_RE = /^(?:(?:fix|bug|todo|issue|chore|refactor|hotfix)\s*[:：]\s*|\[(?:bug|fix|todo|issue)\]\s*)+/i;
+const TITLE_PUNCT_RE = /[`"'“”‘’.,;:!?，。；：！？、()（）\[\]【】{}<>《》]/g;
+
+/** 标题归一化：忽略大小写、全半角、标点、空白以及 fix:/[bug] 等常见前缀。 */
+export function normalizeTitle(title) {
+  let text = String(title ?? '').normalize('NFKC').toLowerCase().trim();
+  text = text.replace(TITLE_PREFIX_RE, '');
+  text = text.replace(TITLE_PUNCT_RE, ' ');
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/** 文件路径归一化：统一斜杠、去掉前导 ./ 与盘符、忽略大小写。 */
+export function normalizeFile(file) {
+  let text = String(file ?? '').trim().replace(/\\/g, '/');
+  text = text.replace(/^[a-zA-Z]:\//, '');
+  text = text.replace(/^(?:\.\/)+/, '').replace(/^\/+/, '').replace(/\/{2,}/g, '/');
+  return text.toLowerCase();
+}
+
+function bigrams(text) {
+  const map = new Map();
+  const value = text.replace(/\s+/g, ' ');
+  if (value.length < 2) {
+    if (value) map.set(value, 1);
+    return map;
+  }
+  for (let i = 0; i < value.length - 1; i += 1) {
+    const gram = value.slice(i, i + 2);
+    map.set(gram, (map.get(gram) || 0) + 1);
+  }
+  return map;
+}
+
+/** 字符二元组 Dice 相似度，范围 0..1；中英文标题均适用。 */
+export function titleSimilarity(a, b) {
+  const left = normalizeTitle(a);
+  const right = normalizeTitle(b);
+  if (!left && !right) return 1;
+  if (!left || !right) return 0;
+  if (left === right) return 1;
+  const gramsA = bigrams(left);
+  const gramsB = bigrams(right);
+  let total = 0;
+  let overlap = 0;
+  for (const count of gramsA.values()) total += count;
+  for (const count of gramsB.values()) total += count;
+  if (!total) return 0;
+  for (const [gram, count] of gramsA) {
+    const other = gramsB.get(gram);
+    if (other) overlap += Math.min(count, other);
+  }
+  const score = (2 * overlap) / total;
+  // 短标题只差一个后缀（如「修复登录超时」与「修复登录超时问题」）时 Dice 会被长度稀释，
+  // 对包含关系给一个下限，避免真正相同的问题因措辞更长而漏配。
+  const shorter = Math.min(left.length, right.length);
+  if (shorter >= 4 && (left.includes(right) || right.includes(left))) return Math.max(score, 0.85);
+  return score;
+}
+
+function validLine(value) {
+  const line = Number(value);
+  return Number.isFinite(line) && line > 0 ? Math.trunc(line) : null;
+}
+
+/**
+ * 在台账中查找与一条新发现对应的问题。
+ * - 同文件 + 归一化标题完全一致：匹配（忽略行号与级别）；
+ * - 同文件 + 标题相似度 ≥ 0.72：匹配；
+ * - 同文件 + 行号相差 ≤ 5 + 相似度 ≥ 0.60：匹配；
+ * - 任一方缺少文件：仅相似度 ≥ 0.85 时匹配。
+ */
+export function findIssueMatch(issues, finding, usedIds = new Set()) {
+  const title = normalizeTitle(finding?.title);
+  const file = normalizeFile(finding?.file);
+  const line = validLine(finding?.line);
+  let best = null;
+  for (const issue of issues || []) {
+    if (!issue || usedIds.has(issue.id)) continue;
+    const issueFile = normalizeFile(issue.file);
+    const similarity = titleSimilarity(finding?.title, issue.title);
+    let matched = false;
+    if (file && issueFile) {
+      if (file !== issueFile) continue;
+      const issueLine = validLine(issue.line);
+      const closeLine = line !== null && issueLine !== null && Math.abs(line - issueLine) <= 5;
+      matched = similarity >= 0.72 || (closeLine && similarity >= 0.60);
+    } else {
+      matched = similarity >= 0.85;
+    }
+    if (!matched) continue;
+    if (!best
+      || similarity > best.similarity + 1e-9
+      || (Math.abs(similarity - best.similarity) <= 1e-9 && (issue.lastReportedRound || 0) > (best.issue.lastReportedRound || 0))) {
+      best = { issue, similarity };
+    }
+  }
+  return best ? best.issue : null;
+}
+
+function normalizeFindingForLedger(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  return {
+    ...clone(source),
+    severity: normalizeSeverityValue(source.severity),
+    title: String(source.title ?? '').trim(),
+    file: String(source.file ?? ''),
+    line: validLine(source.line) ?? 0,
+  };
+}
+
+function issueStatusForBlocking(blocking, hasFix) {
+  if (!blocking) return ISSUE_STATUS.ADVISORY;
+  return hasFix ? ISSUE_STATUS.STILL_OPEN : ISSUE_STATUS.OPEN;
+}
+
+/**
+ * 记录一轮审查结果，并更新台账。
+ * 返回新的台账以及带有 id/status 的发现列表（供 reviewRounds 持久化）。
+ */
+export function recordReview(ledgerInput, round, headSha, findings, blockingSet = DEFAULT_BLOCKING_SEVERITIES) {
+  const ledger = ledgerInput ? clone(ledgerInput) : emptyLedger();
+  ledger.issues = Array.isArray(ledger.issues) ? ledger.issues : [];
+  ledger.pushedFixRounds = Array.isArray(ledger.pushedFixRounds) ? ledger.pushedFixRounds : [];
+  ledger.nextNo = Number.isFinite(Number(ledger.nextNo)) && Number(ledger.nextNo) >= 1 ? Number(ledger.nextNo) : 1;
+  const blocking = normalizeBlockingSet(blockingSet);
+  const used = new Set();
+  const reportedIds = new Set();
+  const sha = headSha ? String(headSha) : null;
+  const decorated = [];
+
+  for (const raw of Array.isArray(findings) ? findings : []) {
+    const finding = normalizeFindingForLedger(raw);
+    let issue = findIssueMatch(ledger.issues, finding, used);
+    let outcome;
+    if (issue) {
+      const wasResolved = issue.status === ISSUE_STATUS.RESOLVED;
+      outcome = wasResolved ? 'reopened' : 'repeated';
+      if (wasResolved) {
+        issue.reopenCount = (issue.reopenCount || 0) + 1;
+        issue.resolvedByRound = null;
+        issue.resolvedHeadSha = null;
+      }
+      const alias = String(finding.title || '').trim();
+      if (alias && normalizeTitle(alias) !== normalizeTitle(issue.title)) {
+        issue.aliases = Array.isArray(issue.aliases) ? issue.aliases : [];
+        if (!issue.aliases.some((item) => normalizeTitle(item) === normalizeTitle(alias))) issue.aliases.push(alias);
+      }
+      issue.severity = finding.severity;
+      issue.file = finding.file;
+      issue.line = finding.line;
+      if (finding.description !== undefined) issue.description = finding.description;
+      if (finding.suggestion !== undefined) issue.suggestion = finding.suggestion;
+      issue.lastReportedRound = round;
+      issue.occurrences = Array.isArray(issue.occurrences) ? issue.occurrences : [];
+      issue.occurrences.push({ round, headSha: sha, outcome });
+      issue.fixRounds = Array.isArray(issue.fixRounds) ? issue.fixRounds : [];
+      issue.status = issueStatusForBlocking(blocking.has(finding.severity), issue.fixRounds.length > 0);
+      issue.reason = null;
+    } else {
+      const no = ledger.nextNo;
+      ledger.nextNo += 1;
+      outcome = 'new';
+      issue = {
+        id: `i${no}`,
+        no,
+        title: finding.title || '未命名问题',
+        aliases: [],
+        severity: finding.severity,
+        file: finding.file,
+        line: finding.line,
+        description: finding.description ?? '',
+        suggestion: finding.suggestion ?? '',
+        status: issueStatusForBlocking(blocking.has(finding.severity), false),
+        firstRound: round,
+        lastReportedRound: round,
+        firstHeadSha: sha,
+        occurrences: [{ round, headSha: sha, outcome: 'new' }],
+        fixRounds: [],
+        resolvedByRound: null,
+        resolvedHeadSha: null,
+        lastFixRound: null,
+        lastFixSha: null,
+        reopenCount: 0,
+        reason: null,
+      };
+      ledger.issues.push(issue);
+    }
+    used.add(issue.id);
+    reportedIds.add(issue.id);
+    decorated.push({
+      ...finding,
+      id: issue.id,
+      no: issue.no,
+      status: issue.status,
+      note: issueNote(issue, 'running'),
+    });
+  }
+
+  // 本轮未再报告的问题：只有拿到「修复推送后的新提交复审」证据才标记为已解决。
+  const unresolvedStates = new Set([
+    ISSUE_STATUS.OPEN, ISSUE_STATUS.FIXING, ISSUE_STATUS.PENDING_REVIEW, ISSUE_STATUS.UNRESOLVED,
+    ISSUE_STATUS.STILL_OPEN, ISSUE_STATUS.ADVISORY,
+  ]);
+  for (const issue of ledger.issues) {
+    if (reportedIds.has(issue.id)) continue;
+    if (!unresolvedStates.has(issue.status)) continue;
+    if ((issue.lastReportedRound || 0) >= round) continue;
+    const occurrences = Array.isArray(issue.occurrences) ? issue.occurrences : [];
+    const lastOccurrence = [...occurrences].reverse().find((item) => item.round === issue.lastReportedRound);
+    const previousSha = lastOccurrence?.headSha || null;
+    const headChanged = Boolean(sha && previousSha && sha !== previousSha);
+    // 不要求该问题自己进过自动修复：非阻塞建议不会被修复，但同一轮推送修复后的
+    // 新提交复审未再报告它，同样说明它已不再是问题。
+    const pushedAfter = ledger.pushedFixRounds.some((fixRound) => fixRound >= (issue.lastReportedRound || 0)
+      && fixRound < round);
+    // 必须是「修复推送之后、基于新 headSha 的复审」；同一提交的重复审查
+    // 或没有修复推送的外部提交都不足以把问题标绿。
+    if (headChanged && pushedAfter) {
+      issue.status = ISSUE_STATUS.RESOLVED;
+      issue.resolvedByRound = round;
+      issue.resolvedHeadSha = sha;
+      issue.reason = null;
+    }
+  }
+
+  return {
+    ledger,
+    findings: decorated,
+    reportedIds: [...reportedIds],
+    resolvedIds: ledger.issues.filter((issue) => issue.resolvedByRound === round).map((issue) => issue.id),
+  };
+}
+
+/** 开始某一轮自动修复：仅对阻塞类问题生效。 */
+export function beginFix(ledgerInput, round, targetIds) {
+  const ledger = clone(ledgerInput);
+  const targets = new Set(targetIds || []);
+  for (const issue of ledger.issues || []) {
+    if (!targets.has(issue.id)) continue;
+    if (issue.status === ISSUE_STATUS.ADVISORY) continue;
+    issue.status = ISSUE_STATUS.FIXING;
+    issue.fixRounds = Array.isArray(issue.fixRounds) ? issue.fixRounds : [];
+    if (!issue.fixRounds.includes(round)) issue.fixRounds.push(round);
+    issue.lastFixRound = round;
+    issue.reason = null;
+  }
+  return ledger;
+}
+
+/**
+ * 结束某一轮修复。
+ * outcome: pushed（已提交并推送）| push_failed（已提交但推送失败）| failed | cancelled | interrupted
+ */
+export function completeFix(ledgerInput, round, issueIds, options = {}) {
+  const ledger = clone(ledgerInput);
+  const targets = new Set(issueIds || []);
+  const outcome = options.outcome || 'pushed';
+  const commitSha = options.commitSha || null;
+  if (!Array.isArray(ledger.pushedFixRounds)) ledger.pushedFixRounds = [];
+  for (const issue of ledger.issues || []) {
+    if (!targets.has(issue.id)) continue;
+    if (issue.status !== ISSUE_STATUS.FIXING) continue;
+    if (outcome === 'pushed') {
+      issue.status = ISSUE_STATUS.PENDING_REVIEW;
+      issue.lastFixSha = commitSha;
+      issue.lastFixRound = round;
+      issue.reason = null;
+    } else if (outcome === 'push_failed') {
+      issue.status = ISSUE_STATUS.UNRESOLVED;
+      issue.lastFixSha = commitSha;
+      issue.lastFixRound = round;
+      issue.reason = 'push_failed';
+    } else {
+      issue.status = ISSUE_STATUS.OPEN;
+      issue.lastFixRound = round;
+      issue.reason = outcome;
+    }
+  }
+  if (outcome === 'pushed' && !ledger.pushedFixRounds.includes(round)) ledger.pushedFixRounds.push(round);
+  return ledger;
+}
+
+/**
+ * 流程结束时收口台账。
+ * status: clean | issues_found | max_rounds | blocked | push_failed | cancelled | interrupted | ...
+ */
+export function finalizeLedger(ledgerInput, options = {}) {
+  const ledger = clone(ledgerInput);
+  const status = options.status || '';
+  const reason = options.reason || '';
+  for (const issue of ledger.issues || []) {
+    const blocking = ['blocker', 'high'].includes(normalizeSeverityValue(issue.severity));
+    if (status === 'max_rounds') {
+      if (issue.status === ISSUE_STATUS.STILL_OPEN) {
+        issue.reason = 'max_rounds';
+      } else if (issue.status === ISSUE_STATUS.OPEN && blocking && issue.lastReportedRound === options.round) {
+        issue.status = ISSUE_STATUS.STILL_OPEN;
+        issue.reason = 'max_rounds';
+      } else if (issue.status === ISSUE_STATUS.FIXING || issue.status === ISSUE_STATUS.PENDING_REVIEW) {
+        issue.status = ISSUE_STATUS.UNRESOLVED;
+        issue.reason = 'max_rounds';
+      }
+    } else if (status === 'push_failed') {
+      if (issue.status === ISSUE_STATUS.FIXING) {
+        issue.status = ISSUE_STATUS.UNRESOLVED;
+        issue.reason = 'push_failed';
+      } else if (issue.status === ISSUE_STATUS.UNRESOLVED && !issue.reason) {
+        issue.reason = 'push_failed';
+      }
+    } else if (status === 'blocked') {
+      if (issue.status === ISSUE_STATUS.FIXING) {
+        issue.status = ISSUE_STATUS.OPEN;
+        issue.reason = reason || 'fix_failed';
+      } else if (issue.status === ISSUE_STATUS.OPEN && !issue.reason) {
+        issue.reason = reason || 'blocked';
+      } else if (issue.status === ISSUE_STATUS.PENDING_REVIEW) {
+        issue.status = ISSUE_STATUS.UNRESOLVED;
+        issue.reason = reason || 'blocked';
+      }
+    } else if (status === 'cancelled' || status === 'interrupted') {
+      if (issue.status === ISSUE_STATUS.FIXING || issue.status === ISSUE_STATUS.OPEN) {
+        issue.status = ISSUE_STATUS.OPEN;
+        issue.reason = status;
+      } else if (issue.status === ISSUE_STATUS.PENDING_REVIEW) {
+        issue.status = ISSUE_STATUS.UNRESOLVED;
+        issue.reason = status;
+      }
+    } else if (['clean', 'awaiting_merge', 'merged', 'merged_local'].includes(status)) {
+      if (issue.status === ISSUE_STATUS.PENDING_REVIEW || issue.status === ISSUE_STATUS.FIXING) {
+        issue.status = ISSUE_STATUS.UNRESOLVED;
+        issue.reason = 'not_reconfirmed';
+      }
+    }
+  }
+  return ledger;
+}
+
+function shortSha(sha) {
+  return sha ? String(sha).slice(0, 7) : '';
+}
+
+/** 根据问题当前状态与任务状态，生成给人看的「说明」。 */
+export function issueNote(issue, jobStatus = '') {
+  if (!issue) return '';
+  const status = issue.status;
+  if (status === ISSUE_STATUS.RESOLVED) {
+    return issue.resolvedByRound ? `第 ${issue.resolvedByRound} 轮复审未再报告` : '后续复审未再报告';
+  }
+  if (status === ISSUE_STATUS.ADVISORY) {
+    return issue.lastReportedRound > issue.firstRound ? `第 ${issue.lastReportedRound} 轮复审仍报告 · 不阻塞合并` : '非阻塞建议 · 不自动修复';
+  }
+  if (status === ISSUE_STATUS.FIXING) {
+    const round = issue.lastFixRound ?? issue.fixRounds?.[issue.fixRounds.length - 1] ?? issue.lastReportedRound;
+    if (jobStatus === 'paused') return `第 ${round} 轮修复已暂停，进度已保留`;
+    if (jobStatus === 'interrupted') return `第 ${round} 轮修复被中断，可继续审查`;
+    if (issue.lastReportedRound === round && issue.firstRound < round) return `第 ${round} 轮复审再次报告 · 正在第 ${round} 轮修复`;
+    return `第 ${round} 轮自动修复进行中…`;
+  }
+  if (status === ISSUE_STATUS.PENDING_REVIEW) {
+    const fixRound = issue.lastFixRound ?? issue.lastReportedRound;
+    return `修复已推送到 ${shortSha(issue.lastFixSha)}，等待第 ${fixRound + 1} 轮复审`;
+  }
+  if (status === ISSUE_STATUS.UNRESOLVED) {
+    if (issue.reason === 'push_failed') {
+      return `修复已提交到本地 ${shortSha(issue.lastFixSha)}，但推送失败，尚未复审`;
+    }
+    if (issue.reason === 'cancelled') return '流程已取消，尚未复审确认';
+    if (issue.reason === 'interrupted') return '流程已中断，尚未复审确认';
+    if (issue.reason === 'max_rounds') return `第 ${issue.lastReportedRound} 轮复审再次报告 · 已达最大修复轮次`;
+    return '流程已结束，尚未复审确认';
+  }
+  if (status === ISSUE_STATUS.STILL_OPEN) {
+    if (issue.reason === 'max_rounds') return `第 ${issue.lastReportedRound} 轮复审再次报告 · 已达最大修复轮次`;
+    if (issue.reason === 'cancelled') return '流程已取消，问题仍存在';
+    if (issue.reason === 'interrupted') return '流程已中断，问题仍存在';
+    return `第 ${issue.lastReportedRound} 轮复审再次报告 · 尚未解决`;
+  }
+  // open
+  if (issue.reason === 'cancelled') return '审查已取消，尚未修复';
+  if (issue.reason === 'interrupted') return '审查已中断，尚未修复';
+  if (issue.reason === 'fix_failed') return `第 ${issue.lastFixRound ?? issue.lastReportedRound} 轮修复未成功，尚未修复`;
+  if (issue.reason === 'blocked') return '流程已中止，尚未修复';
+  if (issue.reason === 'max_rounds') return `第 ${issue.lastReportedRound} 轮复审再次报告 · 已达最大修复轮次`;
+  if (issue.lastReportedRound > issue.firstRound) return `第 ${issue.lastReportedRound} 轮复审再次报告 · 尚未修复`;
+  return `首次发现（第 ${issue.firstRound} 轮）`;
+}
+
+/** 用台账当前状态刷新每轮发现里的 status / note，供快照与 UI 使用。 */
+export function decorateRounds(issues, rounds, jobStatus = '') {
+  const byId = new Map((issues || []).map((issue) => [issue.id, issue]));
+  return (Array.isArray(rounds) ? rounds : []).map((round) => ({
+    ...round,
+    findings: (Array.isArray(round.findings) ? round.findings : []).map((finding) => {
+      const issue = byId.get(finding.id);
+      if (!issue) return { ...finding };
+      return {
+        ...finding,
+        id: issue.id,
+        no: issue.no,
+        status: issue.status,
+        note: issueNote(issue, jobStatus),
+      };
+    }),
+  }));
+}
+
+/** 生成面板/PR 评论用的台账摘要：状态计数 chips 与一句话 note。 */
+export function summarizeLedger(ledger, job = {}) {
+  const issues = Array.isArray(ledger?.issues) ? ledger.issues : [];
+  const counts = {};
+  for (const issue of issues) counts[issue.status] = (counts[issue.status] || 0) + 1;
+  const chips = ISSUE_STATUS_ORDER
+    .filter((status) => counts[status] > 0)
+    .map((status) => ({ status, label: ISSUE_STATUS_LABEL[status], count: counts[status] }));
+  const idsOf = (status) => issues.filter((issue) => issue.status === status).map((issue) => `#${issue.no}`).join('、');
+  const status = job.status || '';
+  const reviewCount = Array.isArray(job.reviewRounds) ? job.reviewRounds.length : 0;
+  const fixCount = Array.isArray(job.fixRounds) ? job.fixRounds.length : 0;
+  const advisory = counts.advisory || 0;
+  const resolved = counts.resolved || 0;
+  let note;
+  if (['clean', 'awaiting_merge', 'merged', 'merged_local'].includes(status)) {
+    note = `阻塞问题均已解决${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
+  } else if (status === 'issues_found') {
+    note = `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，未开启自动修复。`;
+  } else if (status === 'push_failed') {
+    const failed = issues.filter((issue) => issue.reason === 'push_failed').map((issue) => `#${issue.no}`).join('、');
+    note = `流程在推送阶段停止：${failed || '修复'} 的修复未推送，尚未复审。`;
+  } else if (status === 'max_rounds') {
+    const open = issues.filter((issue) => issue.status === ISSUE_STATUS.STILL_OPEN || issue.status === ISSUE_STATUS.OPEN).map((issue) => `#${issue.no}`).join('、');
+    note = `阻塞问题 ${open || ''} 在第 ${job.round || Math.max(1, reviewCount)} 轮复审中仍存在，已达最大修复轮次。`;
+  } else if (status === 'paused') {
+    note = '已暂停：修复进度已保留，可继续审查。';
+  } else if (status === 'interrupted') {
+    note = '上次审查被中断，可从检查点继续。';
+  } else if (status === 'cancelled') {
+    note = '审查已取消，未确认的问题保留在台账中。';
+  } else if (status === 'blocked') {
+    note = `流程已中止：${String(job.message || job.error || '请查看日志').replace(/[。.]$/, '')}。`;
+  } else if (status === 'running') {
+    const fixing = issues.filter((issue) => issue.status === ISSUE_STATUS.FIXING).map((issue) => `#${issue.no}`).join('、');
+    if (fixing) note = `第 ${job.round || fixCount || 1} 轮修复进行中：正在处理 ${fixing}。`;
+    else if (['reviewing', 'preparing', 'testing', 'committing', 'pushing', 'fetching'].includes(job.phase)) {
+      note = job.phase === 'reviewing' ? `正在进行第 ${Math.max(1, reviewCount + (job.phase === 'reviewing' ? 1 : 0))} 轮审查…` : `第 ${job.round || 1} 轮流程进行中…`;
+    } else note = '审查进行中…';
+  } else if (!issues.length) {
+    note = '尚无问题记录。';
+  } else {
+    note = `共 ${issues.length} 个问题：已解决 ${resolved} 个${advisory ? `，建议 ${advisory} 条` : ''}。`;
+  }
+  return {
+    chips,
+    counts,
+    note,
+    reviewCount,
+    fixCount,
+    total: issues.length,
+    resolved,
+    advisory,
+  };
+}
+
+function fixOutcomeForLegacy(fix, snapshot) {
+  if (fix.pushed === true) return 'pushed';
+  const status = snapshot.status || '';
+  if (fix.status === 'push_failed' || (fix.commitSha && (status === 'push_failed' || fix.status === 'failed'))) return 'push_failed';
+  if (status === 'paused' || status === 'running') return null;
+  if (status === 'interrupted') return 'interrupted';
+  if (status === 'cancelled') return 'cancelled';
+  return 'failed';
+}
+
+function matchFixTitles(ledger, round, fix) {
+  const ids = [];
+  const used = new Set();
+  // 台账统一用 1 起的展示轮次：第 N 轮审查报告的问题，由第 N 轮修复处理。
+  const reported = (ledger.issues || []).filter((issue) => (issue.occurrences || []).some((item) => item.round === round));
+  for (const title of Array.isArray(fix.findings) ? fix.findings : []) {
+    const issue = findIssueMatch(reported, { title, file: '' }, used);
+    if (issue) {
+      used.add(issue.id);
+      ids.push(issue.id);
+    }
+  }
+  if (ids.length === 0 && fix.findings === undefined) {
+    for (const issue of reported) {
+      if (issue.lastReportedRound === round && ['blocker', 'high'].includes(issue.severity)) ids.push(issue.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * 旧快照（只有 reviewRounds / fixRounds，没有 issues 台账）迁移。
+ * 纯函数：输入 snapshot，输出 { ledger, migrated, hadRounds }。
+ */
+export function buildLedgerFromSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return { ledger: emptyLedger(), migrated: false, hadRounds: false };
+  if (Array.isArray(snapshot.issues) && Number(snapshot.schemaVersion) >= LEDGER_VERSION) {
+    return {
+      ledger: {
+        version: LEDGER_VERSION,
+        nextNo: Number(snapshot.nextIssueNo) || 1,
+        issues: clone(snapshot.issues),
+        pushedFixRounds: Array.isArray(snapshot.pushedFixRounds) ? [...snapshot.pushedFixRounds] : [],
+      },
+      migrated: false,
+      hadRounds: Array.isArray(snapshot.reviewRounds) && snapshot.reviewRounds.length > 0,
+    };
+  }
+  const reviews = Array.isArray(snapshot.reviewRounds) ? snapshot.reviewRounds : [];
+  const fixes = Array.isArray(snapshot.fixRounds) ? snapshot.fixRounds : [];
+  if (reviews.length === 0) return { ledger: emptyLedger(), migrated: false, hadRounds: false };
+  let ledger = emptyLedger();
+  const blocking = snapshot.blockingSeverities || DEFAULT_BLOCKING_SEVERITIES;
+  const orderedReviews = [...reviews].filter((item) => Number.isFinite(Number(item?.round))).sort((a, b) => Number(a.round) - Number(b.round));
+  const processedFixes = new Set();
+  const applyFix = (fix) => {
+    const fixRound = Number(fix.round);
+    const ids = Array.isArray(fix.issueIds) && fix.issueIds.length ? fix.issueIds : matchFixTitles(ledger, fixRound, fix);
+    ledger = beginFix(ledger, fixRound, ids);
+    const outcome = fixOutcomeForLegacy(fix, snapshot);
+    if (outcome) ledger = completeFix(ledger, fixRound, ids, { outcome, commitSha: fix.commitSha || null });
+    processedFixes.add(fix);
+  };
+  for (const review of orderedReviews) {
+    const reviewRound = Number(review.round);
+    // 旧快照的 reviewRounds.round 是 0 起的索引，台账统一转成 1 起的展示轮次。
+    ledger = recordReview(ledger, reviewRound + 1, review.headSha || snapshot.pr?.headSha || null, review.findings || [], blocking).ledger;
+    // 真实顺序：第 N 轮审查 → 第 N 轮修复 → 推送 → 第 N+1 轮审查。修复记录在它对应的下一轮审查之前重放。
+    for (const fix of fixes) {
+      if (!processedFixes.has(fix) && Number(fix.round) === reviewRound + 1) applyFix(fix);
+    }
+  }
+  for (const fix of fixes) {
+    if (!processedFixes.has(fix) && Number.isFinite(Number(fix?.round))) applyFix(fix);
+  }
+  const lastRound = orderedReviews.length ? Number(orderedReviews[orderedReviews.length - 1].round) + 1 : 1;
+  if (TERMINAL_STATUSES.has(snapshot.status)) {
+    ledger = finalizeLedger(ledger, {
+      status: snapshot.status,
+      round: lastRound,
+      reason: snapshot.status === 'blocked' && !reviews.some((item) => fixes.some((fix) => Number(fix.round) === Number(item.round) + 1)) ? 'blocked' : '',
+    });
+  }
+  return { ledger, migrated: true, hadRounds: true };
+}
+
+// ---------------------------------------------------------------------------
+// 结构化运行日志（与问题台账同属纯函数模块，供服务端与测试共用）
+// ---------------------------------------------------------------------------
+
+import { redactSensitiveText } from './redact.js';
+
+export const LOG_LEVELS = ['success', 'error', 'warning', 'info', 'running'];
+export const DEFAULT_MAX_LOG_EVENTS = 300;
+export const DEFAULT_MAX_TECHNICAL_CHARS = 6000;
+export const MAX_TECHNICAL_TOTAL_BYTES = 256 * 1024;
+
+function cleanLine(value, max) {
+  return truncateText(redactSensitiveText(String(value ?? '').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')), max).trim();
+}
+
+function truncateText(text, max) {
+  const value = String(text ?? '');
+  if (!Number.isFinite(max) || max <= 0 || value.length <= max) return value;
+  return `${value.slice(0, Math.max(0, max - 1))}…`;
+}
+
+function bytesOf(text) {
+  const value = String(text ?? '');
+  if (!value) return 0;
+  return typeof Buffer !== 'undefined' ? Buffer.byteLength(value, 'utf8') : value.length * 2;
+}
+
+/** 事件按 seq 升序；绝不按时间字符串排序（跨零点时字符串顺序不可靠）。 */
+export function sortLogEvents(events) {
+  // 保持事件对象引用不变：进行中的事件通过句柄原地更新，排序/裁剪不能把它们换成副本。
+  return (Array.isArray(events) ? events : [])
+    .filter((event) => event && typeof event === 'object')
+    .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0));
+}
+
+/** 单个事件的技术详情超长时只保留尾部，并置 technicalTruncated。 */
+export function applyTechnicalTail(event, maxChars = DEFAULT_MAX_TECHNICAL_CHARS) {
+  if (!event || typeof event.technical !== 'string' || !event.technical) return event;
+  const max = Math.max(64, Number(maxChars) || DEFAULT_MAX_TECHNICAL_CHARS);
+  if (event.technical.length <= max) return event;
+  const prefix = '…（前面已省略）\n';
+  event.technical = prefix + event.technical.slice(-(max - prefix.length));
+  event.technicalTruncated = true;
+  return event;
+}
+
+/**
+ * 日志保留策略：
+ * - 单事件 technical 超 maxTechnicalChars 只留尾部；
+ * - 技术输出总量超 256KB 时从最旧事件开始清空 technical（保留事件行）；
+ * - 事件数超 maxLogEvents 时从最旧的非关键事件开始丢弃；进行中/终态、全部 error、
+ *   每组首尾事件永远保留（上限极小时至少保留这些）。
+ */
+export function pruneLogEvents(events, options = {}) {
+  const maxEvents = Math.max(1, Number(options.maxEvents) || DEFAULT_MAX_LOG_EVENTS);
+  const maxChars = Math.max(64, Number(options.maxTechnicalChars) || DEFAULT_MAX_TECHNICAL_CHARS);
+  const maxTotal = Math.max(1024, Number(options.maxTotalTechnicalBytes) || MAX_TECHNICAL_TOTAL_BYTES);
+  let list = sortLogEvents(events).map((event) => applyTechnicalTail(event, maxChars));
+
+  let total = list.reduce((sum, event) => sum + bytesOf(event.technical), 0);
+  for (const event of list) {
+    if (total <= maxTotal) break;
+    if (!event.technical) continue;
+    total -= bytesOf(event.technical);
+    event.technical = '';
+    event.technicalCleared = true;
+  }
+
+  if (list.length <= maxEvents) return list;
+  const protectedIds = new Set();
+  const groupFirst = new Map();
+  const groupLast = new Map();
+  for (const event of list) {
+    const key = `${event.source || 'review'}|${event.round ?? 'none'}`;
+    if (!groupFirst.has(key)) groupFirst.set(key, event.id);
+    groupLast.set(key, event.id);
+    if (event.level === 'running' || event.level === 'error') protectedIds.add(event.id);
+  }
+  for (const id of groupFirst.values()) protectedIds.add(id);
+  for (const id of groupLast.values()) protectedIds.add(id);
+  protectedIds.add(list[list.length - 1].id);
+
+  const protectedEvents = list.filter((event) => protectedIds.has(event.id));
+  if (protectedEvents.length >= maxEvents) return protectedEvents;
+  const keep = new Set(protectedIds);
+  let remaining = maxEvents - protectedEvents.length;
+  // 超限时从最旧的非关键事件开始丢弃：从新到旧挑选要保留的普通事件。
+  for (let index = list.length - 1; index >= 0 && remaining > 0; index -= 1) {
+    const event = list[index];
+    if (keep.has(event.id)) continue;
+    keep.add(event.id);
+    remaining -= 1;
+  }
+  return list.filter((event) => keep.has(event.id));
+}
+
+function mirrorText(job, text, options) {
+  if (!Array.isArray(job.logs)) job.logs = [];
+  const max = Math.max(1, Number(options.maxLogLines) || 80);
+  const stamp = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  job.logs.push(`${stamp} ${text}`);
+  if (job.logs.length > max) job.logs.splice(0, job.logs.length - max);
+}
+
+/**
+ * 创建结构化日志事件并返回句柄：
+ * - update(patch)：原地更新同一事件（进行中 → 完成不会新增事件行）；
+ * - appendTechnical(chunk)：把清洗/脱敏后的原始输出追加到 technical（只保留尾部）；
+ * - finish(patch)：更新并按保留策略收口。
+ * 同时把主文案镜像进旧 job.logs（兼容旧面板、CLI 与既有断言）。
+ */
+export function createLogEventHandle(job, input = {}, options = {}) {
+  if (!Array.isArray(job.logEvents)) job.logEvents = [];
+  if (!Array.isArray(job.logs)) job.logs = [];
+  const seq = (Number(job.logSeq) || 0) + 1;
+  job.logSeq = seq;
+  const text = cleanLine(input.text, 500);
+  const event = {
+    id: `ev_${seq}`,
+    seq,
+    at: input.at || new Date().toISOString(),
+    source: input.source || 'review',
+    round: input.round ?? null,
+    phase: input.phase || 'lifecycle',
+    level: LOG_LEVELS.includes(input.level) ? input.level : 'info',
+    text,
+  };
+  const detail = cleanLine(input.detail, 800);
+  if (detail) event.detail = detail;
+  const next = cleanLine(input.next, 1200);
+  if (next) event.next = next;
+  if (typeof input.technical === 'string' && input.technical) {
+    event.technical = redactSensitiveText(input.technical.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, ''));
+    applyTechnicalTail(event, options.maxTechnicalChars);
+  }
+  job.logEvents.push(event);
+  mirrorText(job, text, options);
+  let lastMirrorText = text;
+  job.logEvents = pruneLogEvents(job.logEvents, options);
+
+  const update = (patch = {}) => {
+    if (!patch || typeof patch !== 'object') return event;
+    if (patch.level !== undefined && LOG_LEVELS.includes(patch.level)) event.level = patch.level;
+    if (patch.phase !== undefined) event.phase = patch.phase;
+    if (patch.round !== undefined) event.round = patch.round;
+    if (patch.text !== undefined) {
+      const newText = cleanLine(patch.text, 500);
+      if (newText && newText !== event.text) {
+        event.text = newText;
+        const index = job.logs.map((line) => String(line).endsWith(` ${lastMirrorText}`)).lastIndexOf(true);
+        if (index >= 0) {
+          const stamp = String(job.logs[index]).slice(0, String(job.logs[index]).length - lastMirrorText.length).trim();
+          job.logs[index] = `${stamp} ${newText}`;
+        } else {
+          mirrorText(job, newText, options);
+        }
+        lastMirrorText = newText;
+      }
+    }
+    if (patch.detail !== undefined) {
+      const detailValue = cleanLine(patch.detail, 800);
+      if (detailValue) event.detail = detailValue; else delete event.detail;
+    }
+    if (patch.next !== undefined) {
+      const nextValue = cleanLine(patch.next, 1200);
+      if (nextValue) event.next = nextValue; else delete event.next;
+    }
+    if (typeof patch.technical === 'string') {
+      event.technical = redactSensitiveText(patch.technical.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, ''));
+      event.technicalTruncated = false;
+      applyTechnicalTail(event, options.maxTechnicalChars);
+    }
+    if (patch.at) event.at = patch.at;
+    job.logEvents = pruneLogEvents(job.logEvents, options);
+    return event;
+  };
+  const appendTechnical = (chunk) => {
+    const cleaned = redactSensitiveText(String(chunk ?? '').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, ''));
+    if (!cleaned.trim()) return event;
+    event.technical = `${event.technical || ''}${cleaned}${cleaned.endsWith('\n') ? '' : '\n'}`;
+    applyTechnicalTail(event, options.maxTechnicalChars);
+    return event;
+  };
+  const finish = (patch = {}) => {
+    update(patch);
+    job.logEvents = pruneLogEvents(job.logEvents, options);
+    return event;
+  };
+  return { event, update, appendTechnical, finish };
+}
+
+/**
+ * 把事件按「来源 + 轮次」分组（一组审查 / 一组自动修复 / 一组检查修复），
+ * 组顺序与组内顺序都按 seq，不按时间字符串。
+ */
+export function groupLogEvents(events) {
+  const sorted = sortLogEvents(events);
+  const map = new Map();
+  for (const event of sorted) {
+    const source = event.source || 'review';
+    const round = event.round ?? null;
+    const key = `${source}|${round ?? 'none'}`;
+    if (!map.has(key)) map.set(key, { key, source, round, events: [] });
+    map.get(key).events.push(event);
+  }
+  const groups = [...map.values()].map((group) => {
+    let title;
+    if (group.source === 'checkfix') title = group.round != null ? `检查修复 · 第 ${group.round} 轮` : '检查修复';
+    else if (group.source === 'fix') title = group.round != null ? `第 ${group.round} 轮 · 自动修复` : '自动修复';
+    else if (group.round != null) title = `第 ${group.round} 轮 · 代码审查`;
+    else if (group.events.some((event) => event.phase === 'comment')) title = '审查说明发布';
+    else title = '审查流程';
+    return {
+      ...group,
+      title,
+      firstSeq: group.events[0].seq,
+      startAt: group.events[0].at,
+      endAt: group.events[group.events.length - 1].at,
+      running: group.events.some((event) => event.level === 'running'),
+    };
+  });
+  return groups.sort((a, b) => a.firstSeq - b.firstSeq);
+}

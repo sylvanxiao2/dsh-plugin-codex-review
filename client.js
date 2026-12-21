@@ -2642,6 +2642,105 @@ window.__ModuleLoader__.load({
       function dockErrorText(err) {
         return err && err.message ? err.message : String(err);
       }
+      // ---- Review ledger + structured log view helpers (shared by the PR dock) ----
+      const DOCK_MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      const DOCK_ISSUE_STATUS = {
+        open: { label: '待修复', tone: 'amber', icon: '•' },
+        fixing: { label: '修复中', tone: 'blue', icon: '↻' },
+        pending_review: { label: '待复审', tone: 'blue', icon: '◷' },
+        resolved: { label: '已解决', tone: 'green', icon: '✓' },
+        still_open: { label: '仍存在', tone: 'red', icon: '✕' },
+        unresolved: { label: '未解决', tone: 'red', icon: '✕' },
+        advisory: { label: '建议', tone: 'gray', icon: '•' },
+      };
+      const DOCK_ISSUE_STATUS_ORDER = ['open', 'fixing', 'pending_review', 'still_open', 'unresolved', 'resolved', 'advisory'];
+      const DOCK_LEVEL = {
+        success: { icon: '✓', color: DOCK_C.greenText, text: DOCK_C.text },
+        error: { icon: '✕', color: DOCK_C.redText, text: DOCK_C.redText },
+        running: { icon: '↻', color: DOCK_C.runText, text: DOCK_C.blueText },
+        warning: { icon: '!', color: DOCK_C.amberText, text: DOCK_C.text },
+        info: { icon: '•', color: DOCK_C.dim, text: DOCK_C.text },
+      };
+      function dockClock(value) {
+        if (!value) return '';
+        const date = value instanceof Date ? value : new Date(value);
+        if (Number.isNaN(date.getTime())) return '';
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+      }
+      function dockShortSha(value) {
+        return String(value || '').slice(0, 7);
+      }
+      function dockSeverityLabel(severity) {
+        const value = String(severity || '').toLowerCase();
+        if (value === 'blocker' || value === 'high') return '高';
+        if (value === 'medium') return '中';
+        if (value === 'low') return '低';
+        return value ? value.toUpperCase() : '中';
+      }
+      function dockSeverityRank(severity) {
+        const value = String(severity || '').toLowerCase();
+        if (value === 'blocker') return 0;
+        if (value === 'high') return 1;
+        if (value === 'medium') return 2;
+        if (value === 'low') return 3;
+        return 2;
+      }
+      function dockFindingIsBlocking(finding) {
+        const status = finding && finding.status;
+        if (status === 'advisory') return false;
+        if (status && DOCK_ISSUE_STATUS[status]) return true;
+        return ['blocker', 'high'].includes(String((finding && finding.severity) || '').toLowerCase());
+      }
+      function dockStatusPill(tone, text) {
+        const palette = DOCK_BADGE[tone] || DOCK_BADGE.gray;
+        return h('span', {
+          style: {
+            display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 7px', borderRadius: 999,
+            background: palette.bg, color: palette.fg, fontSize: 10, fontWeight: 650, lineHeight: 1.6,
+            whiteSpace: 'nowrap', verticalAlign: 'middle',
+          },
+        }, text);
+      }
+      function dockTag(text, tone, mono) {
+        const palette = DOCK_BADGE[tone || 'gray'] || DOCK_BADGE.gray;
+        return h('span', {
+          style: {
+            display: 'inline-flex', alignItems: 'center', padding: '1px 6px', borderRadius: 4,
+            background: palette.bg, color: palette.fg, fontSize: 10, fontWeight: 550, lineHeight: 1.6,
+            whiteSpace: 'nowrap', fontFamily: mono ? DOCK_MONO : 'inherit',
+          },
+        }, text);
+      }
+      // Group structured log events by source + round (one review round, one fix round, one
+      // check-fix round). Groups follow the first event's arrival order; events inside a group
+      // follow their monotonic seq so in-place updates never reorder rows.
+      function dockLogGroups(events) {
+        const groups = new Map();
+        (Array.isArray(events) ? events : []).forEach((raw, index) => {
+          if (!raw || typeof raw !== 'object') return;
+          const source = ['review', 'fix', 'checkfix'].includes(raw.source) ? raw.source : 'review';
+          const roundKey = raw.round === null || raw.round === undefined || raw.round === '' ? 'none' : String(raw.round);
+          const key = `${source}|${roundKey}`;
+          if (!groups.has(key)) groups.set(key, { key, source, round: roundKey === 'none' ? null : raw.round, events: [] });
+          groups.get(key).events.push({ ...raw, _arrival: index });
+        });
+        const list = Array.from(groups.values()).map((group) => {
+          group.events.sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0) || a._arrival - b._arrival);
+          group.order = Math.min(...group.events.map((item) => item._arrival));
+          return group;
+        });
+        list.sort((a, b) => a.order - b.order);
+        return list;
+      }
+
+      // Timeline cards are built oldest-first (review round N, then its fix round N).
+      // The dock defaults to newest-first; reversing the chronological list keeps the
+      // ordering stable inside a round as well (a later fix is listed before its review).
+      function dockOrderTimeline(items, order) {
+        const list = Array.isArray(items) ? items.slice() : [];
+        return order === 'asc' ? list : list.reverse();
+      }
 
       function CodexReviewDockPanel(props) {
         const prUrl = String((props && props.prUrl) || '');
@@ -2658,10 +2757,19 @@ window.__ModuleLoader__.load({
         const [configError, setConfigError] = useState('');
         const [configNotice, setConfigNotice] = useState('');
         const [settingsOpen, setSettingsOpen] = useState(false);
+        // Presentation-only state for the round timeline and structured log view. Collapsed
+        // rounds and expanded technical blocks live in this component session and are never
+        // written to the review state file.
+        const [collapsedRounds, setCollapsedRounds] = useState({});
+        const [expandedEvents, setExpandedEvents] = useState({});
+        const [logMode, setLogMode] = useState('key');
+        const [timelineOrder, setTimelineOrder] = useState('desc');
+        const [showJump, setShowJump] = useState(false);
         const aliveRef = useRef(true);
         const pollingRef = useRef(false);
         const autoProbeRef = useRef(null);
         const logRef = useRef(null);
+        const followRef = useRef(true);
         // `state` returns the review snapshot with an attached `checkFix`
         // snapshot. Other review actions return only the review snapshot, so
         // keep the latest check-fix slice until the next state poll.
@@ -2721,6 +2829,11 @@ window.__ModuleLoader__.load({
           setActiveTab('review');
           setSettingsOpen(false);
           setConfigNotice('');
+          setCollapsedRounds({});
+          setExpandedEvents({});
+          setLogMode('key');
+          setShowJump(false);
+          followRef.current = true;
           let autoMode = true;
           try { autoMode = window.localStorage.getItem('codex-review:prAuto') !== '0'; } catch { /* default on */ }
           let autoProbeBusy = false;
@@ -3015,31 +3128,51 @@ window.__ModuleLoader__.load({
           return 'idle';
         });
 
-        const issueItems = [];
-        const seen = new Set();
-        const addItem = (item, fixed) => {
-          if (!item || typeof item !== 'object') return;
-          const key = dockFindingKey(item);
-          if (seen.has(key)) return;
-          seen.add(key);
-          issueItems.push({ key, item, fixed });
-        };
-        if (doneStatus) {
-          for (let index = rounds.length - 1; index >= 0; index -= 1) {
-            const list = rounds[index] && Array.isArray(rounds[index].findings) ? rounds[index].findings : [];
-            if (list.length > 0) {
-              list.forEach((item) => addItem(item, true));
-              break;
-            }
-          }
-        } else {
-          const latest = findings.length > 0
-            ? findings
-            : (rounds.length > 0 && rounds[rounds.length - 1] && Array.isArray(rounds[rounds.length - 1].findings)
-              ? rounds[rounds.length - 1].findings : []);
-          latest.forEach((item) => addItem(item, false));
+        // The ledger is the source of truth for issue status; reviewRounds keeps each round's
+        // original findings and fixRounds keeps every fix attempt, so the timeline is rebuilt
+        // from both instead of only rendering the latest findings.
+        const ledgerIssues = snapshot && Array.isArray(snapshot.issues) ? snapshot.issues : [];
+        const hasLedger = Boolean(snapshot && Array.isArray(snapshot.issues));
+        const ledgerSummary = snapshot && snapshot.ledgerSummary && typeof snapshot.ledgerSummary === 'object' ? snapshot.ledgerSummary : null;
+        const reviewEntries = rounds.map((round, index) => ({
+          ...(round && typeof round === 'object' ? round : {}),
+          displayRound: Number.isFinite(Number(round && round.round)) ? Number(round.round) + 1 : index + 1,
+        }));
+        const fixEntries = fixRounds.map((fix) => ({ ...(fix && typeof fix === 'object' ? fix : {}), round: Number(fix && fix.round) || 0 }));
+        const timelineMax = Math.max(0, ...reviewEntries.map((item) => item.displayRound), ...fixEntries.map((item) => item.round));
+        const timelineChronological = [];
+        for (let n = 1; n <= timelineMax; n += 1) {
+          reviewEntries.filter((item) => item.displayRound === n).forEach((item) => timelineChronological.push({ kind: 'review', key: `review:${n}`, round: n, data: item }));
+          fixEntries.filter((item) => item.round === n).forEach((item) => timelineChronological.push({ kind: 'fix', key: `fix:${n}`, round: n, data: item }));
         }
-        const pendingCount = doneStatus ? 0 : blocking.length;
+        const timeline = dockOrderTimeline(timelineChronological, timelineOrder);
+        let summaryChips = ledgerSummary && Array.isArray(ledgerSummary.chips) ? ledgerSummary.chips : null;
+        let summaryNote = ledgerSummary && ledgerSummary.note ? String(ledgerSummary.note) : '';
+        if (!summaryChips) {
+          const counts = {};
+          if (ledgerIssues.length > 0) {
+            ledgerIssues.forEach((issue) => { counts[issue.status] = (counts[issue.status] || 0) + 1; });
+          } else {
+            findings.forEach((item) => {
+              const st = doneStatus ? 'resolved' : (dockFindingIsBlocking(item) ? 'open' : 'advisory');
+              counts[st] = (counts[st] || 0) + 1;
+            });
+          }
+          summaryChips = DOCK_ISSUE_STATUS_ORDER.filter((st) => counts[st] > 0).map((st) => ({
+            status: st, label: DOCK_ISSUE_STATUS[st].label, count: counts[st],
+          }));
+          if (!summaryNote) {
+            const advisory = counts.advisory || 0;
+            if (doneStatus) summaryNote = `阻塞问题均已解决${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
+            else if (status === 'issues_found') summaryNote = `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，未开启自动修复。`;
+            else if (running) summaryNote = '审查进行中…';
+            else if (!loaded) summaryNote = '';
+            else summaryNote = `共 ${ledgerIssues.length || findings.length} 个问题。`;
+          }
+        }
+        const pendingCount = hasLedger
+          ? ledgerIssues.filter((issue) => !['resolved', 'advisory'].includes(issue.status)).length
+          : (doneStatus ? 0 : findings.filter(dockFindingIsBlocking).length);
         let emptyText = '';
         if (!loaded) emptyText = busy ? '正在开始审查…' : '正在加载审查状态…';
         else if (!snapshot) emptyText = busy ? '正在开始审查…' : '尚未审查，点击「重新审查」开始。';
@@ -3050,17 +3183,352 @@ window.__ModuleLoader__.load({
         else if (stoppedStatus) emptyText = '审查未完成，暂无待修复问题。';
         else emptyText = '暂无待修复问题。';
 
-        useEffect(() => {
-          const el = logRef.current;
-          if (el) {
-            try { el.scrollTop = el.scrollHeight; } catch { /* ignore */ }
-          }
-        }, [logs.length, prUrl, activeTab]);
-
+        // 共享卡片样式。必须在渲染函数（renderReviewCard / renderFixCard / ledgerBlock）
+        // 首次读取它之前初始化，否则组件会在渲染时触发 TDZ ReferenceError。
         const blockStyle = {
           background: DOCK_C.panel, border: `1px solid ${DOCK_C.line}`,
           borderRadius: 8, padding: 12, marginBottom: 12,
         };
+
+        const renderIssueRow = (finding, index, fallbackStatus) => {
+          const item = finding && typeof finding === 'object' ? finding : {};
+          const statusKey = item.status && DOCK_ISSUE_STATUS[item.status]
+            ? item.status
+            : (fallbackStatus || (dockFindingIsBlocking(item) ? 'open' : 'advisory'));
+          const meta = DOCK_ISSUE_STATUS[statusKey] || DOCK_ISSUE_STATUS.open;
+          const no = item.no !== undefined && item.no !== null && item.no !== '' ? item.no : index + 1;
+          let defaultNote = '尚未解决';
+          if (statusKey === 'resolved') defaultNote = fallbackStatus ? '审查已通过，后续未再报告' : '后续复审未再报告';
+          else if (statusKey === 'advisory') defaultNote = '非阻塞建议 · 不自动修复';
+          else if (fallbackStatus) defaultNote = '历史记录，未经过复审确认';
+          const note = item.note ? String(item.note) : defaultNote;
+          const noteColor = meta.tone === 'green' ? DOCK_C.greenText : meta.tone === 'red' ? DOCK_C.redText : DOCK_C.muted;
+          const resolved = statusKey === 'resolved';
+          return h('div', {
+            key: item.id || `issue-${no}-${index}`,
+            'data-codex-review-issue': String(no),
+            'data-issue-status': statusKey,
+            style: { padding: index > 0 ? '7px 0 0' : '0', marginTop: index > 0 ? 7 : 0, borderTop: index > 0 ? `1px solid ${DOCK_C.lineSoft}` : 'none' },
+          },
+            h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 6 } },
+              h('span', {
+                style: {
+                  flex: 'none', fontFamily: DOCK_MONO, fontWeight: 700, fontSize: 11.5, lineHeight: 1.6,
+                  color: resolved ? DOCK_C.greenText : DOCK_C.blueText,
+                },
+              }, `#${no}`),
+              h('span', {
+                style: {
+                  flex: '1 1 auto', minWidth: 0, fontSize: 11.5, lineHeight: 1.6, wordBreak: 'break-word',
+                  color: resolved ? DOCK_C.muted : DOCK_C.text, fontWeight: 550,
+                },
+              }, item.title ? String(item.title) : '未命名问题')
+            ),
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 4 } },
+              dockTag(dockSeverityLabel(item.severity), 'gray'),
+              dockStatusPill(meta.tone, `${meta.icon} ${meta.label}`),
+              item.file ? dockTag(`${item.file}${item.line ? ':' + item.line : ''}`, 'gray', true) : null
+            ),
+            note ? h('div', { style: { marginTop: 3, fontSize: 10.5, lineHeight: 1.55, color: noteColor, wordBreak: 'break-word' } }, note) : null
+          );
+        };
+
+        const renderReviewCard = (entry) => {
+          const key = `review:${entry.round}`;
+          const collapsed = collapsedRounds[key] === true;
+          const roundData = entry.data || {};
+          const list = Array.isArray(roundData.findings) ? roundData.findings.slice() : [];
+          list.sort((a, b) => dockSeverityRank(a && a.severity) - dockSeverityRank(b && b.severity)
+            || (Number(a && a.no) || 0) - (Number(b && b.no) || 0));
+          const blockingCount = list.filter(dockFindingIsBlocking).length;
+          const advisoryCount = list.length - blockingCount;
+          let pillTone = 'green';
+          let pillText = '未发现问题';
+          if (entry.round > 1) {
+            if (blockingCount > 0) { pillTone = 'red'; pillText = `仍有 ${blockingCount} 个阻塞问题`; }
+            else { pillTone = 'green'; pillText = '复审通过'; }
+          } else if (list.length > 0) {
+            pillTone = 'red';
+            pillText = `发现 ${list.length} 个问题`;
+          }
+          const sha = dockShortSha(roundData.headSha);
+          const clock = dockClock(roundData.at);
+          const metaParts = [sha ? `提交 ${sha}` : '', clock, `${blockingCount} 项阻塞`, `${advisoryCount} 条建议`].filter(Boolean);
+          const resolvedHere = ledgerIssues.filter((issue) => Number(issue.resolvedByRound) === entry.round);
+          const stillHere = ledgerIssues.filter((issue) => issue.status === 'still_open' && Number(issue.lastReportedRound) === entry.round);
+          return h('div', {
+            key,
+            'data-codex-review-card': 'review',
+            'data-round': String(entry.round),
+            'data-collapsed': collapsed ? 'true' : 'false',
+            style: Object.assign({}, blockStyle, { padding: '10px 12px', marginBottom: 10 }),
+          },
+            h('button', {
+              type: 'button',
+              'aria-expanded': !collapsed,
+              'data-codex-review-toggle': key,
+              onClick: () => setCollapsedRounds((prev) => ({ ...prev, [key]: !prev[key] })),
+              style: {
+                display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: 0, margin: 0,
+                border: 'none', background: 'transparent', color: 'inherit', font: 'inherit',
+                textAlign: 'left', cursor: 'pointer',
+              },
+            },
+              h('span', {
+                style: {
+                  flex: 'none', padding: '1px 6px', borderRadius: 5, fontSize: 10.5, fontWeight: 650, lineHeight: 1.6,
+                  background: DOCK_BADGE.blue.bg, color: DOCK_BADGE.blue.fg, whiteSpace: 'nowrap',
+                },
+              }, `第 ${entry.round} 轮`),
+              h('span', { style: { fontSize: 12, fontWeight: 650, color: DOCK_C.text, whiteSpace: 'nowrap' } }, '代码审查'),
+              h('span', { style: { marginLeft: 'auto', display: 'inline-flex', minWidth: 0 } }, dockStatusPill(pillTone, pillText)),
+              h('span', { 'aria-hidden': 'true', style: { flex: 'none', color: DOCK_C.dim, fontSize: 10, marginLeft: 2 } }, collapsed ? '▸' : '▾')
+            ),
+            collapsed ? null : h('div', null,
+              h('div', { style: { marginTop: 5, marginBottom: 8, fontSize: 10.5, color: DOCK_C.dim, lineHeight: 1.6, wordBreak: 'break-word' } }, metaParts.join(' · ')),
+              list.length === 0
+                ? h('div', { style: { fontSize: 11.5, color: DOCK_C.muted, padding: '2px 0 1px' } }, '本轮未发现任何问题')
+                : h('div', null, list.map((item, index) => renderIssueRow(item, index, item && item.status ? undefined : 'open'))),
+              resolvedHere.length > 0 ? h('div', {
+                style: { marginTop: 8, paddingTop: 7, borderTop: `1px solid ${DOCK_C.lineSoft}`, fontSize: 10.5, lineHeight: 1.6, color: DOCK_C.greenText, wordBreak: 'break-word' },
+              }, `✓ 复审已解决 ${resolvedHere.length} 项：${resolvedHere.map((issue) => `#${issue.no}`).join('、')}；后续复审未再报告`) : null,
+              stillHere.length > 0 ? h('div', {
+                style: { marginTop: 6, fontSize: 10.5, lineHeight: 1.6, color: DOCK_C.redText, wordBreak: 'break-word' },
+              }, `✕ 仍有 ${stillHere.length} 个阻塞问题未解决：${stillHere.map((issue) => `#${issue.no}`).join('、')}`) : null
+            )
+          );
+        };
+
+        const renderFixCard = (entry) => {
+          const fix = entry.data || {};
+          const rawOutcome = fix.status || (fix.pushed === true ? 'pushed' : 'running');
+          let outcome = rawOutcome;
+          if (outcome === 'running' && status === 'paused') outcome = 'paused';
+          else if (outcome === 'running' && status === 'interrupted') outcome = 'interrupted';
+          else if (outcome === 'running' && status === 'cancelled') outcome = 'cancelled';
+          let tone = 'blue';
+          let label = '修复中';
+          if (fix.pushed === true || outcome === 'pushed') { tone = 'green'; label = '已推送'; }
+          else if (outcome === 'push_failed') { tone = 'red'; label = '推送失败'; }
+          else if (outcome === 'failed') { tone = 'red'; label = '失败'; }
+          else if (outcome === 'paused') { tone = 'amber'; label = '已暂停'; }
+          else if (outcome === 'interrupted') { tone = 'amber'; label = '已中断'; }
+          else if (outcome === 'cancelled') { tone = 'gray'; label = '已取消'; }
+          else if (outcome !== 'running') { tone = 'gray'; label = '未完成'; }
+          const fixIssueNos = Array.isArray(fix.issueNos) && fix.issueNos.length > 0
+            ? fix.issueNos
+            : (Array.isArray(fix.issueIds)
+              ? fix.issueIds.map((id) => {
+                const issue = ledgerIssues.find((candidate) => candidate && candidate.id === id);
+                return issue ? issue.no : null;
+              }).filter((no) => no !== null && no !== undefined)
+              : []);
+          const nosText = fixIssueNos.length > 0 ? fixIssueNos.map((no) => `#${no}`).join('、') : '';
+          let fact = '本轮修复尚未完成';
+          if (fix.pushed === true || outcome === 'pushed') fact = nosText ? `已修复阻塞问题 ${nosText}，并推送到 PR 分支` : '已修复阻塞问题并推送到 PR 分支';
+          else if (outcome === 'push_failed') fact = nosText ? `阻塞问题 ${nosText} 的修复已提交到本地，但未能推送` : '修复已提交到本地，但未能推送';
+          else if (outcome === 'failed') fact = '本轮修复未产生可提交的改动';
+          else if (outcome === 'paused' || outcome === 'interrupted') fact = nosText ? `阻塞问题 ${nosText} 的修复已暂停，尚未推送` : '修复已暂停，尚未推送';
+          else if (outcome === 'cancelled') fact = '本轮修复已取消，尚未推送';
+          else if (outcome === 'running') fact = nosText ? `正在修复阻塞问题 ${nosText}` : '正在修复阻塞问题';
+          const tags = [];
+          if (fix.commitSha) tags.push(dockTag(`提交 ${dockShortSha(fix.commitSha)}`, 'gray', true));
+          if (fix.testOk === true) tags.push(dockTag('测试通过', 'green'));
+          else if (fix.testOk === false) tags.push(dockTag('测试失败', 'red'));
+          if (fix.pushed === true || outcome === 'pushed') tags.push(dockTag('已推送', 'green'));
+          else if (fix.commitSha || outcome === 'push_failed') tags.push(dockTag('未推送', 'gray'));
+          let checklist = null;
+          if (outcome === 'running' && status === 'running') {
+            const phase = snapshot && snapshot.phase;
+            const currentStep = phase === 'preparing' ? 0
+              : phase === 'testing' ? 2
+                : (phase === 'committing' || phase === 'pushing') ? 3 : 1;
+            const steps = ['已准备隔离的修复工作副本', '模型正在修改代码…', '运行本地测试', '提交并推送修复'];
+            checklist = h('div', { 'data-codex-review-fix-steps': 'true', style: { marginTop: 8, fontSize: 10.5, lineHeight: 1.6 } },
+              steps.map((text, index) => {
+                const done = index < currentStep;
+                const current = index === currentStep;
+                return h('div', {
+                  key: text,
+                  style: {
+                    display: 'flex', alignItems: 'center', gap: 6, padding: '1px 0',
+                    color: done ? DOCK_C.greenText : current ? DOCK_C.blueText : DOCK_C.dim,
+                    fontWeight: current ? 650 : 400,
+                  },
+                },
+                  h('span', {
+                    'aria-hidden': 'true',
+                    style: {
+                      flex: 'none', width: 12, textAlign: 'center', display: 'inline-block',
+                      animation: current ? 'dsh-codex-review-spin 1.2s linear infinite' : undefined,
+                    },
+                  }, done ? '✓' : current ? '↻' : '○'),
+                  h('span', { style: { minWidth: 0, wordBreak: 'break-word' } }, text)
+                );
+              })
+            );
+          }
+          let failureBox = null;
+          if (outcome === 'push_failed' || outcome === 'failed') {
+            const rawReason = outcome === 'push_failed'
+              ? (fix.pushError || fix.error || (snapshot && snapshot.error) || '远端拒绝了推送')
+              : (fix.error || '未产生可提交的改动');
+            const reason = String(rawReason).replace(/\s+/g, ' ').trim();
+            const reasonShort = reason.length > 200 ? `${reason.slice(0, 200)}…` : reason;
+            const now = outcome === 'push_failed'
+              ? `提交 ${dockShortSha(fix.commitSha) || '（未知）'} 已保存在本地工作副本，尚未推送，也还没有经过复审；流程已停止。`
+              : '阻塞问题仍未解决；流程已停止。';
+            const next = outcome === 'push_failed'
+              ? '请检查分支保护、推送权限或远端状态后，点击「继续审查」重试推送或重新审查；本地提交会保留。'
+              : '请查看问题详情，必要时手动修复后重新审查。';
+            failureBox = h('div', {
+              'data-codex-review-fix-failure': outcome,
+              style: {
+                marginTop: 8, padding: '8px 9px', borderRadius: 6, fontSize: 10.5, lineHeight: 1.6,
+                background: dockTint(DOCK_C.red, 8, DOCK_C.panel), border: `1px solid ${dockTint(DOCK_C.red, 28, DOCK_C.line)}`,
+              },
+            },
+              h('div', { style: { color: DOCK_C.redText, fontWeight: 650, wordBreak: 'break-word' } }, outcome === 'push_failed' ? `推送失败：${reasonShort}` : `修复失败：${reasonShort}`),
+              h('div', { style: { marginTop: 3, color: DOCK_C.muted, wordBreak: 'break-word' } }, now),
+              h('div', { style: { marginTop: 2, color: DOCK_C.muted, wordBreak: 'break-word' } }, next)
+            );
+          }
+          return h('div', {
+            key: `fix:${entry.round}`,
+            'data-codex-review-card': 'fix',
+            'data-round': String(entry.round),
+            'data-fix-outcome': outcome,
+            style: Object.assign({}, blockStyle, { padding: '10px 12px', marginBottom: 10 }),
+          },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+              h('span', {
+                style: {
+                  flex: 'none', padding: '1px 6px', borderRadius: 5, fontSize: 10.5, fontWeight: 650, lineHeight: 1.6,
+                  background: DOCK_BADGE.amber.bg, color: DOCK_BADGE.amber.fg, whiteSpace: 'nowrap',
+                },
+              }, `第 ${entry.round} 轮`),
+              h('span', { style: { fontSize: 12, fontWeight: 650, color: DOCK_C.text, whiteSpace: 'nowrap' } }, '自动修复'),
+              h('span', { style: { marginLeft: 'auto', display: 'inline-flex', minWidth: 0 } }, dockStatusPill(tone, label))
+            ),
+            h('div', { style: { marginTop: 7, fontSize: 11.5, lineHeight: 1.6, color: DOCK_C.text, wordBreak: 'break-word' } }, fact),
+            tags.length > 0 ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 } }, tags) : null,
+            checklist,
+            outcome === 'paused' || outcome === 'interrupted' ? h('div', { style: { marginTop: 6, fontSize: 10.5, color: DOCK_C.muted, lineHeight: 1.6 } }, '继续审查会从本轮起点重做修复，已推送的历史提交不会丢失。') : null,
+            failureBox
+          );
+        };
+
+        let currentIssuesCard = null;
+        if (timeline.length === 0 && (ledgerIssues.length > 0 || findings.length > 0)) {
+          const list = (ledgerIssues.length > 0 ? ledgerIssues : findings).slice().sort((a, b) => dockSeverityRank(a && a.severity) - dockSeverityRank(b && b.severity)
+            || (Number(a && a.no) || 0) - (Number(b && b.no) || 0));
+          const fallback = hasLedger ? undefined : (doneStatus ? 'resolved' : undefined);
+          currentIssuesCard = h('div', {
+            key: 'current-issues',
+            'data-codex-review-card': 'current',
+            style: Object.assign({}, blockStyle, { padding: '10px 12px', marginBottom: 10 }),
+          },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+              h('span', { style: { fontSize: 12, fontWeight: 650, color: DOCK_C.text } }, '当前问题'),
+              h('span', { style: { marginLeft: 'auto', display: 'inline-flex' } }, dockStatusPill(doneStatus ? 'green' : 'amber', doneStatus ? '已解决' : `${list.length} 个问题`))
+            ),
+            h('div', { style: { marginTop: 8 } }, list.map((item, index) => renderIssueRow(item, index, fallback)))
+          );
+        }
+
+        const ledgerBlock = !snapshot
+          ? h('div', { role: 'region', 'aria-label': '审查问题', style: blockStyle },
+            h('div', { style: { fontWeight: 650, fontSize: 12.5, color: DOCK_C.text } }, '审查问题'),
+            h('div', { style: { marginTop: 4, fontSize: 11.5, color: DOCK_C.muted, lineHeight: 1.6 } }, emptyText)
+          )
+          : h('div', { 'data-codex-review-ledger': 'true', role: 'region', 'aria-label': '审查问题', style: { marginBottom: 2 } },
+            h('div', { 'data-codex-review-summary': 'true', style: blockStyle },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                h('span', { style: { fontWeight: 650, fontSize: 12.5, color: DOCK_C.text } }, '审查记录'),
+                h('span', { style: { marginLeft: 'auto', fontSize: 10.5, color: DOCK_C.dim, whiteSpace: 'nowrap' } }, `${rounds.length} 轮审查 · ${fixRounds.length} 轮修复`),
+                h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none' } },
+                  h('span', { style: { fontSize: 10.5, color: DOCK_C.dim, whiteSpace: 'nowrap' } }, '排序'),
+                  h('div', {
+                    role: 'group', 'aria-label': '审查记录排序', 'data-codex-review-sort-group': 'true',
+                    style: {
+                      display: 'inline-flex', padding: 2, borderRadius: 6, gap: 2,
+                      background: DOCK_C.button, border: `1px solid ${DOCK_C.line}`,
+                    },
+                  },
+                    [['desc', '倒序'], ['asc', '正序']].map(([order, label]) => h('button', {
+                      key: order,
+                      type: 'button',
+                      'data-codex-review-sort': order,
+                      'aria-pressed': timelineOrder === order,
+                      title: order === 'desc' ? '最新轮次在前' : '最早轮次在前',
+                      onClick: () => setTimelineOrder(order),
+                      style: {
+                        padding: '1px 8px', borderRadius: 4, border: 'none', fontFamily: 'inherit', fontSize: 10.5,
+                        lineHeight: 1.7, cursor: 'pointer', whiteSpace: 'nowrap',
+                        background: timelineOrder === order ? DOCK_C.panel : 'transparent',
+                        color: timelineOrder === order ? DOCK_C.text : DOCK_C.muted,
+                        fontWeight: timelineOrder === order ? 650 : 400,
+                        boxShadow: timelineOrder === order ? `0 0 0 1px ${DOCK_C.line}` : 'none',
+                      },
+                    }, label))
+                  )
+                )
+              ),
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 } },
+                summaryChips.map((chip) => {
+                  const meta = DOCK_ISSUE_STATUS[chip.status] || DOCK_ISSUE_STATUS.open;
+                  const icon = meta.tone === 'green' ? '✓' : meta.tone === 'red' ? '✕' : meta.tone === 'blue' ? '↻' : '•';
+                  return h('span', {
+                    key: chip.status,
+                    'data-codex-review-chip': chip.status,
+                    style: {
+                      display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 8px', borderRadius: 999,
+                      background: DOCK_BADGE[meta.tone].bg, color: DOCK_BADGE[meta.tone].fg, fontSize: 10.5,
+                      fontWeight: 600, lineHeight: 1.7, whiteSpace: 'nowrap',
+                    },
+                  }, `${icon} ${chip.label} ${chip.count}`);
+                })
+              ),
+              summaryNote ? h('div', { style: { marginTop: 7, fontSize: 11.5, color: DOCK_C.text, lineHeight: 1.6, wordBreak: 'break-word' } }, summaryNote) : null,
+              h('div', { style: { marginTop: 5, fontSize: 10.5, color: pendingCount > 0 ? DOCK_C.amberText : DOCK_C.dim, fontWeight: pendingCount > 0 ? 600 : 400 } }, `${pendingCount} 项待修复`)
+            ),
+            timeline.map((item) => (item.kind === 'review' ? renderReviewCard(item) : renderFixCard(item))),
+            currentIssuesCard,
+            timeline.length === 0 && !currentIssuesCard
+              ? h('div', { style: blockStyle }, h('div', { style: { fontSize: 11.5, color: DOCK_C.muted, lineHeight: 1.6 } }, emptyText || '暂无审查记录。'))
+              : null
+          );
+
+        // Structured logs: review events first, then check-fix events. Snapshots from older
+        // versions only have the legacy string mirror, which is rendered as a plain history group.
+        const reviewLogEvents = snapshot && Array.isArray(snapshot.logEvents) ? snapshot.logEvents : [];
+        const checkFixLogEvents = checkFix && Array.isArray(checkFix.logEvents) ? checkFix.logEvents : [];
+        const logEvents = reviewLogEvents.concat(checkFixLogEvents);
+        const logGroups = dockLogGroups(logEvents);
+        const logCount = logEvents.length > 0 ? logEvents.length : logs.length;
+        const jumpToLatest = () => {
+          followRef.current = true;
+          setShowJump(false);
+          const el = logRef.current;
+          if (el) {
+            try { el.scrollTop = el.scrollHeight; } catch { /* ignore */ }
+          }
+        };
+        const onLogScroll = () => {
+          const el = logRef.current;
+          if (!el) return;
+          const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+          followRef.current = nearBottom;
+          setShowJump(!nearBottom);
+        };
+
+        useEffect(() => {
+          const el = logRef.current;
+          if (el && followRef.current) {
+            try { el.scrollTop = el.scrollHeight; } catch { /* ignore */ }
+          }
+        }, [logCount, prUrl, activeTab]);
+
         const buttonBase = {
           flex: '1 1 0', appearance: 'none', border: `1px solid ${DOCK_C.line}`,
           background: DOCK_C.button, color: DOCK_C.text, padding: '7px 0', borderRadius: 6,
@@ -3401,48 +3869,8 @@ window.__ModuleLoader__.load({
                 );
               }),
             ),
-            h('div', { style: blockStyle },
-              h('div', {
-                style: {
-                  display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8,
-                  marginBottom: issueItems.length > 0 ? 4 : 0, fontSize: 12, fontWeight: 600, color: DOCK_C.muted,
-                },
-              },
-                h('span', null, '审查问题'),
-                h('span', { style: { fontWeight: 500, color: pendingCount > 0 ? DOCK_C.amberText : DOCK_C.dim } }, `${pendingCount} 项待修复`),
-              ),
-              issueItems.length > 0
-                ? issueItems.map((entry, index) => {
-                  const item = entry.item;
-                  const tooltip = [item.title || '未命名问题', item.file ? `${item.file}${item.line ? ':' + item.line : ''}` : '', item.description || '']
-                    .filter(Boolean).join('\n');
-                  return h('div', {
-                    key: entry.key,
-                    title: tooltip,
-                    style: {
-                      display: 'flex', alignItems: 'flex-start', gap: 8, padding: '6px 0',
-                      borderTop: index > 0 ? `1px solid ${DOCK_C.lineSoft}` : 'none', fontSize: 11.5, lineHeight: 1.5,
-                    },
-                  },
-                    h('span', {
-                      style: {
-                        width: 18, flex: 'none', fontWeight: 700, fontSize: 11,
-                        color: entry.fixed ? DOCK_C.green : DOCK_C.amber,
-                      },
-                    }, entry.fixed ? '✓' : '#' + (issueItems.length - index)),
-                    h('span', {
-                      style: { flex: '1 1 auto', minWidth: 0, color: entry.fixed ? DOCK_C.greenText : DOCK_C.text, wordBreak: 'break-word' },
-                    }, item.title || '未命名问题'),
-                    h('span', {
-                      style: {
-                        flex: 'none', fontSize: 9.5, padding: '1px 6px', borderRadius: 8,
-                        background: DOCK_BADGE.gray.bg, color: DOCK_C.muted,
-                      },
-                    }, severityLabel(item.severity)),
-                  );
-                })
-                : h('div', { style: { fontSize: 11.5, color: DOCK_C.dim, padding: '4px 0 2px' } }, emptyText),
-            ),
+            h('style', null, '@keyframes dsh-codex-review-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}'),
+            ledgerBlock,
             resumeInfo ? h('div', {
               role: 'status', 'data-codex-review-resume-note': 'true',
               style: {
@@ -3492,8 +3920,20 @@ window.__ModuleLoader__.load({
                 onClick: startReview, 'data-codex-review-action': 'restart',
               }, busy ? '处理中…' : '重新审查'));
             } else {
+              // 达到最大修复轮次后，可在同一任务内追加预算继续自动修复（每次 +3，单任务上限 10 轮）。
+              const continueAdd = status === 'max_rounds' && snapshot && snapshot.autoFix !== false && snapshot.readOnly !== true
+                ? Math.min(3, Math.max(0, 10 - maxRounds)) : 0;
+              if (continueAdd > 0) {
+                buttons.push(h('button', {
+                  key: 'continue', type: 'button',
+                  title: `在同一任务内追加 ${continueAdd} 轮自动修复，保留问题编号与已有轮次记录`,
+                  style: Object.assign(actionStyle('primary', actionDisabled), { flexBasis: '100%' }),
+                  disabled: actionDisabled, onClick: () => controlReview('continue'),
+                  'data-codex-review-action': 'continue',
+                }, actionBusy === 'continue' ? '正在继续…' : `继续修复（再给 ${continueAdd} 轮）`));
+              }
               buttons.push(h('button', {
-                key: 'restart', type: 'button', style: actionStyle('primary', actionDisabled), disabled: actionDisabled,
+                key: 'restart', type: 'button', style: actionStyle(continueAdd > 0 ? 'secondary' : 'primary', actionDisabled), disabled: actionDisabled,
                 onClick: startReview, 'data-codex-review-action': 'restart',
               }, busy ? (snapshot ? '处理中…' : '正在审查…') : '重新审查'));
             }
@@ -3503,10 +3943,102 @@ window.__ModuleLoader__.load({
               onClick: refreshState, 'data-codex-review-action': 'refresh',
             }, refreshing ? '刷新中…' : '刷新状态'));
             return h('div', {
-              style: { flex: 'none', display: 'flex', gap: 8, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${DOCK_C.lineSoft}` },
+              style: { flex: 'none', display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${DOCK_C.lineSoft}` },
             }, buttons);
           })(),
         );
+
+        const renderLogEvent = (ev, groupKey, index) => {
+          const key = `${groupKey}:${ev.id || ev.seq || index}`;
+          const meta = DOCK_LEVEL[ev.level] || DOCK_LEVEL.info;
+          const expanded = expandedEvents[key] === true;
+          const technical = typeof ev.technical === 'string' && ev.technical.length > 0;
+          return h('div', {
+            key,
+            'data-codex-review-log-event': ev.id || key,
+            'data-level': ev.level || 'info',
+            style: { display: 'flex', alignItems: 'flex-start', gap: 7, padding: '5px 0', borderTop: `1px solid ${DOCK_C.lineSoft}` },
+          },
+            h('span', {
+              'aria-hidden': 'true',
+              style: { flex: 'none', width: 14, textAlign: 'center', color: meta.color, fontWeight: 700, marginTop: 1 },
+            }, meta.icon),
+            h('div', { style: { flex: '1 1 auto', minWidth: 0 } },
+              h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' } },
+                h('span', { style: { color: meta.color, fontWeight: 600, fontSize: 11.5, lineHeight: 1.6, wordBreak: 'break-word' } }, ev.title || ''),
+                ev.time ? h('span', {
+                  style: { marginLeft: 'auto', color: DOCK_C.dim, fontSize: 10, fontFamily: DOCK_MONO, whiteSpace: 'nowrap' },
+                }, dockClock(ev.time)) : null
+              ),
+              ev.detail ? h('div', { style: { marginTop: 1, color: DOCK_C.muted, fontSize: 11, lineHeight: 1.6, wordBreak: 'break-word' } }, ev.detail) : null,
+              ev.next ? h('div', { style: { marginTop: 1, color: DOCK_C.blueText, fontSize: 10.5, lineHeight: 1.6, wordBreak: 'break-word' } }, '下一步：' + ev.next) : null,
+              technical && logMode !== 'technical' ? h('button', {
+                type: 'button',
+                'aria-expanded': expanded,
+                'data-codex-review-log-technical-toggle': ev.id || key,
+                onClick: () => setExpandedEvents((prev) => ({ ...prev, [key]: !prev[key] })),
+                style: {
+                  marginTop: 4, padding: 0, border: 'none', background: 'transparent', color: DOCK_C.dim,
+                  fontFamily: 'inherit', fontSize: 10.5, lineHeight: 1.6, cursor: 'pointer',
+                },
+              }, expanded ? '▾ 收起技术详情' : '▸ 技术详情') : null,
+              technical && (logMode === 'technical' || expanded) ? h('pre', {
+                'data-codex-review-log-technical': 'true',
+                style: {
+                  margin: '5px 0 0', padding: '7px 8px', maxHeight: 180, overflow: 'auto', whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                  fontSize: 10, lineHeight: 1.55, color: DOCK_C.muted, background: DOCK_C.panel,
+                  border: `1px solid ${DOCK_C.lineSoft}`, borderRadius: 5,
+                },
+              }, ev.technical) : null
+            )
+          );
+        };
+
+        let logContent;
+        if (logEvents.length > 0) {
+          logContent = logGroups.map((group) => {
+            const visible = logMode === 'technical' ? group.events : group.events.filter((ev) => ev.level !== 'technical');
+            if (visible.length === 0) return null;
+            let title;
+            if (group.source === 'checkfix') title = group.round ? `检查修复 · 第 ${group.round} 轮` : '检查修复';
+            else if (group.source === 'fix') title = group.round ? `第 ${group.round} 轮 · 自动修复` : '自动修复';
+            else title = group.round ? `第 ${group.round} 轮 · 代码审查` : '代码审查';
+            const techCount = group.events.filter((ev) => ev.level === 'technical').length;
+            return h('div', {
+              key: group.key,
+              'data-codex-review-log-group': group.key,
+              style: { marginBottom: 10 },
+            },
+              h('div', {
+                style: {
+                  display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0 5px',
+                  borderBottom: `1px solid ${DOCK_C.line}`, color: DOCK_C.text, fontSize: 11.5, fontWeight: 650,
+                },
+              },
+                h('span', { style: { flex: '1 1 auto', minWidth: 0, wordBreak: 'break-word' } }, title),
+                h('span', { style: { flex: 'none', color: DOCK_C.dim, fontSize: 10, fontWeight: 400 } },
+                  logMode === 'technical' ? `${visible.length} 条` : (techCount > 0 ? `${visible.length} 条 · ${techCount} 条技术` : `${visible.length} 条`))
+              ),
+              visible.map((ev, index) => renderLogEvent(ev, group.key, index))
+            );
+          });
+        } else if (logs.length > 0) {
+          logContent = h('div', { 'data-codex-review-log-legacy': 'true' },
+            h('div', { style: { color: DOCK_C.dim, fontSize: 10.5, marginBottom: 4 } }, '历史记录（旧格式）'),
+            logs.slice(-60).map((line, index, list) => {
+              const text = String(line);
+              const isError = /失败|错误|异常|中止|✗|error|failed/i.test(text);
+              const isOk = /通过|完成|成功|已发布|已修复|✓/i.test(text);
+              const isActive = running && index === list.length - 1;
+              const color = isError ? DOCK_C.redText : isActive ? DOCK_C.runText : isOk ? DOCK_C.greenText : DOCK_C.muted;
+              const prefix = isError ? '✗ ' : isActive ? '▶ ' : isOk ? '✓ ' : '· ';
+              return h('div', { key: index, style: { color, whiteSpace: 'pre-wrap' } }, prefix + text);
+            })
+          );
+        } else {
+          logContent = h('div', { style: { color: DOCK_C.dim } }, '暂无运行日志');
+        }
 
         const logsPane = h('div', {
           role: 'tabpanel', 'aria-label': '审查日志', 'data-codex-review-pane': 'logs',
@@ -3516,28 +4048,62 @@ window.__ModuleLoader__.load({
           },
         },
           h('div', {
-            ref: logRef, role: 'log', 'data-codex-review-log': 'true',
-            style: {
-              flex: '1 1 auto', minHeight: 0, overflowY: 'auto',
-              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 10.5,
-              color: DOCK_C.muted, background: DOCK_C.base, border: `1px solid ${DOCK_C.line}`,
-              borderRadius: 6, padding: '10px 11px', lineHeight: 1.7, wordBreak: 'break-word',
-            },
+            'data-codex-review-log-toolbar': 'true',
+            style: { flex: 'none', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 },
           },
-            logs.length > 0
-              ? logs.slice(-60).map((line, index, list) => {
-                const text = String(line);
-                const isError = /失败|错误|异常|中止|✗|error|failed/i.test(text);
-                const isOk = /通过|完成|成功|已发布|已修复|✓/i.test(text);
-                const isActive = running && index === list.length - 1;
-                const color = isError ? DOCK_C.redText : isActive ? DOCK_C.runText : isOk ? DOCK_C.greenText : DOCK_C.muted;
-                const prefix = isError ? '✗ ' : isActive ? '▶ ' : isOk ? '✓ ' : '· ';
-                return h('div', { key: index, style: { color, whiteSpace: 'pre-wrap' } }, prefix + text);
-              })
-              : h('div', { style: { color: DOCK_C.dim } }, '暂无运行日志'),
-            snapshot && snapshot.error ? h('div', { style: { color: DOCK_C.redText, whiteSpace: 'pre-wrap' } }, '✗ ' + snapshot.error) : null,
-            error ? h('div', { style: { color: DOCK_C.redText, whiteSpace: 'pre-wrap' } }, '✗ ' + error) : null,
+            h('div', {
+              role: 'group', 'aria-label': '日志显示范围',
+              style: {
+                display: 'inline-flex', padding: 2, borderRadius: 6, gap: 2,
+                background: DOCK_C.button, border: `1px solid ${DOCK_C.line}`,
+              },
+            },
+              [['key', '关键事件'], ['technical', '含技术输出']].map(([mode, label]) => h('button', {
+                key: mode,
+                type: 'button',
+                'data-codex-review-log-mode': mode,
+                'aria-pressed': logMode === mode,
+                onClick: () => setLogMode(mode),
+                style: {
+                  padding: '1px 8px', borderRadius: 4, border: 'none', fontFamily: 'inherit', fontSize: 10.5,
+                  lineHeight: 1.7, cursor: 'pointer',
+                  background: logMode === mode ? DOCK_C.panel : 'transparent',
+                  color: logMode === mode ? DOCK_C.text : DOCK_C.muted,
+                  fontWeight: logMode === mode ? 650 : 400,
+                  boxShadow: logMode === mode ? `0 0 0 1px ${DOCK_C.line}` : 'none',
+                },
+              }, label))
+            ),
+            h('span', { style: { marginLeft: 'auto', color: DOCK_C.dim, fontSize: 10.5, whiteSpace: 'nowrap' } },
+              logEvents.length > 0 ? `${logEvents.length} 条事件` : (logs.length > 0 ? `旧格式 ${logs.length} 条` : ''))
           ),
+          h('div', { style: { position: 'relative', flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } },
+            h('div', {
+              ref: logRef, role: 'log', 'data-codex-review-log': 'true',
+              onScroll: onLogScroll,
+              style: {
+                flex: '1 1 auto', minHeight: 0, overflowY: 'auto',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 10.5,
+                color: DOCK_C.muted, background: DOCK_C.base, border: `1px solid ${DOCK_C.line}`,
+                borderRadius: 6, padding: '10px 11px', lineHeight: 1.7, wordBreak: 'break-word',
+              },
+            },
+              logContent,
+              snapshot && snapshot.error ? h('div', { style: { color: DOCK_C.redText, whiteSpace: 'pre-wrap' } }, '✗ ' + snapshot.error) : null,
+              error ? h('div', { style: { color: DOCK_C.redText, whiteSpace: 'pre-wrap' } }, '✗ ' + error) : null,
+            ),
+            showJump ? h('button', {
+              type: 'button',
+              'data-codex-review-log-jump': 'true',
+              onClick: jumpToLatest,
+              style: {
+                position: 'absolute', right: 12, bottom: 10, padding: '3px 10px', borderRadius: 999,
+                border: `1px solid ${DOCK_C.line}`, background: DOCK_C.panel, color: DOCK_C.text,
+                fontFamily: 'inherit', fontSize: 10.5, lineHeight: 1.7, cursor: 'pointer',
+                boxShadow: '0 2px 6px rgba(0,0,0,0.12)',
+              },
+            }, '回到最新 ↓') : null
+          )
         );
 
         const settingsPane = h('div', {
@@ -3583,7 +4149,7 @@ window.__ModuleLoader__.load({
             },
           },
             tabButton('review', '代码审查'),
-            tabButton('logs', '审查日志', logs.length),
+            tabButton('logs', '审查日志', logCount),
             h('button', {
               type: 'button',
               onClick: () => { setSettingsOpen((open) => !open); setConfigNotice(''); },

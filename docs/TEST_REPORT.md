@@ -187,6 +187,7 @@
 - 仅 Windows 11 实机验证；Linux/macOS 分支通过代码静态核对，未实机运行。
 - 本机 Codex 曾因 `glm-5.3` 被 ChatGPT 账号拒绝，v2.0 已清空预设模型并在 auto 模式自动回退 DSH；v2.1 又修复了 ChatGPT 额度耗尽位于截断 stderr 末尾而未触发回退的问题。真实 PR 未在修复后重新触发。Codex 引擎的自动化使用假 `codex.exe`/模拟 CLI。大 PR 的模型耗时可能较长，任务上限 15 分钟，可取消。
 - v2.3/v2.4 多 PR 列表已由 `pr-detect.test.mjs` 与原型无头 Chrome 覆盖去重、摘要、独立入口和状态导出；真实 DSH GUI 的列表在早期曾出现重复 #43，原因是并发 stale 闭包合并与完整 URL 子路径未归一。v2.4 修复后已重载插件并在真实 DSH 代码审查页复验：评审列表从 4 行收敛为 3 行，#43 只剩一条，#44 与 #3 各自保留；未再次触发新 PR 抓取，避免向真实仓库发布新的审查评论。v2.7 根据用户反馈撤销插件自建的并列侧栏，改为复用内置 PR 卡片动作；自动化已覆盖旧侧栏片段不存在。
+- **v3.4 轮次问题追踪与日志可读性**：已完成模块、服务接入、主面板与 PR 评论同步，并通过纯函数、服务集成（模拟 Forge/模型/本地 bare 仓库）及面板源码断言。**尚未**在真实 DSH 宿主中重载插件并用真实模型/真实 PR 复验；视觉证据来自交互原型在无头 Chrome 359px 下的实拍，不代表真实宿主内的最终渲染。详见第 7 节。
 
 ## 6. 复现
 
@@ -195,3 +196,112 @@ npm --prefix codex-review test
 ```
 
 原型测试若未找到 Chrome/Edge 会输出 `PROTOTYPE_TEST_SKIPPED` 并跳过；可用环境变量 `CHROME_PATH` 指定浏览器。测试产物只写入临时目录或 `docs/assets/`。
+
+## 7. v3.4 审查轮次问题追踪与日志可读性测试记录（2026-12-21）
+
+### 7.1 自动化回归（通过）
+
+执行 `npm test`（工作目录 `codex-review/`），**退出码 0**，全部套件通过。新增与变更覆盖如下：
+
+| 套件 | 结果 | 本轮关注点 |
+| --- | --- | --- |
+| `test/review-ledger.test.mjs` | 22 passed | 新增 3 项日志测试；原有 19 项台账/迁移测试保持通过 |
+| `test/review-ledger-service.test.mjs` | 6 scenarios passed | 新增：`passed`、`push_failed`、`fixing`、`round2`、`max_rounds`、`manual`（PR 评论） |
+| `test/pr-autofix.test.mjs` | 9 passed | 旧评论断言同步为「审查与修复记录 / 问题与处理结果」口径 |
+| `test/pr-pause-resume.test.mjs` | 6 scenarios passed | 暂停/恢复与 `fixRounds[].status=paused` 台账收口 |
+| `test/dock-panel.test.mjs` | 13 项通过 | 主面板：逐轮时间线、分段日志、技术详情、旧格式回退、窄栏样式 |
+| `test/prototype.test.mjs` | 12 passed | 既有原型交互回归 |
+| 其余既有套件（package、fallback、pr-review 15、pr-api 14、review-api 7、review-config 7、pr-pause-api 4、check-fix 7、check-fix-api 2、review-stepper 1、ci-fix-prototype、history 6、pr-detect 等） | 全部通过 | 兼容旧消费方与旧快照 |
+
+关键断言与实测证据：
+
+- **问题台账**：编号按首次出现顺序递增且跨轮稳定；标题改写（Dice 相似度）沿用编号；同一提交重复审查不标绿；只有「修复已推送 + 新 `headSha` 的复审未再报告」才判 `resolved`，且说明写明「第 N 轮复审未再报告」；非阻塞建议在后续复审未再报告时同样转 `resolved`。
+- **异常终态**：`push_failed` 目标问题为 `unresolved`、保留本地提交短 sha、评论写明「尚未复审」；`max_rounds` 为 `still_open` 且 `reason=max_rounds`；修复无改动/取消/中断回到待修复，不产生虚假的已解决。
+- **修复中**：模型返回前快照可见 `fixing` 与 `fixRounds[0].status='running'`；同一日志事件完成后**原地更新**，`eventId` 不变（服务级实测：修复中 8 个事件，完成后 14 个事件，进行中的 `ev_8` 被原地收口）。
+- **PR 评论同步**：包含「问题与处理结果」表与「审查与修复记录」逐轮列表；无问题轮次写「未发现问题」；推送失败不把原始 Git 报错写进评论或可读日志主文案，原始报错只进入脱敏后的 `technical`；保留 marker 与署名。
+- **日志**：主文案为中文短句，ANSI 控制符被去除、Bearer/API Key 等敏感串脱敏；按 `seq` 而非时间字符串排序；超过 `maxLogEvents` 时丢弃最旧的非关键事件，保留每组首尾、进行中与 `error`；`technical` 超长保留尾部并置 `technicalTruncated`；总技术预算超限时从最旧事件开始清空 `technical`。
+- **旧快照**：无 `issues/logEvents` 的 `clean`、`push_failed`、`max_rounds`、运行中修复快照经迁移重放得到正确状态；`issueIds` 优先于标题模糊匹配；极老快照只显示当前问题，不编造轮次或已解决状态。
+
+### 7.2 开发过程中发现并修复的缺陷
+
+1. `sortLogEvents` 早期实现为每条事件创建浅拷贝，`pruneLogEvents` 又基于副本过滤，导致运行中事件句柄更新的是旧对象、持久化后的事件永远停在 `running`。已改为排序/过滤时保留原对象引用，并新增「句柄与存储对象同一性」断言。
+2. `pruneLogEvents` 早期在超过事件上限时从旧到新挑选普通事件，实际保留了最旧而非最新。已改为从新到旧回填保留名额，并新增「最旧的非关键事件先被丢弃」断言。
+3. `push_failed` 的评论与日志主文案曾直接拼接原始 `git push` 错误，违反「主文案可读、原始输出只进技术详情」。已改为中文事实摘要，原始报错仅进入脱敏 `technical`。
+4. 修复无改动时曾把 `fixRounds[0].status='failed'` 显示为「推送失败」，已区分为「修复失败/未产生可提交改动」，并同步更新 `pr-autofix` 断言。
+5. 非阻塞建议的首次 `resolvedByRound` 语义曾断言错误；统一口径后确认只有「后续复审未再报告」才写轮次，从未被修复过的建议保持 `null`。
+
+### 7.3 原型实拍（359px 窄栏）
+
+使用无头 Chrome 加载 `docs/审查轮次与日志原型.html`，在 359px 宽度下对 5 个场景 × 2 个 Tab（代码审查 / 审查日志）截图，另含深色主题，共 13 张，存放于 `docs/prototype-shots/`：
+
+- 场景：`passed`（两轮通过）、`fixing`（修复进行中）、`push_failed`（推送失败）、`max_rounds`（轮次用尽）、`round2`（复审再次报告 + 新增）；另有手动只读的 `issues_found` 评论场景在服务测试中覆盖。
+- 重点目检：时间线默认全部展开、历史轮次与问题编号在修复完成后仍可见；每轮审查卡保留原报告与当前状态说明；修复卡展示事实摘要/提交/测试/推送标签且不展开模型原文；日志默认「关键事件」、可切「含技术输出」、单条技术详情可展开；窄栏与深色主题下卡片和日志行均在 359px 内换行、无横向溢出。
+- 证据局限：以上为**交互原型**的浏览器实拍，不是真实 DSH 宿主内加载新客户端后的截图；`docs/prototype-shots/` 目前为未纳入版本跟踪的验证产物，可在合并前决定是否提交。
+
+### 7.4 尚未覆盖（明确遗留）
+
+- 未重载运行中的真实 DSH 宿主，未对真实 PR 触发一次真实模型审查/修复；真实宿主内新面板的渲染、点击交互与真实评论发布仍待实机复验。
+- 真实模型输出的标题改写、漏报/误报波动属于概率行为；匹配阈值（同文件标题相似度 ≥ 0.72，或行号差 ≤ 5 且相似度 ≥ 0.60；无文件 ≥ 0.85）目前只由构造样例验证。
+- 取消/中断/修复失败的台账收口由单元测试与既有暂停/恢复套件覆盖，未在真实宿主中断网或强杀进程复验。
+- 修复卡、日志键盘操作（Enter/Space 切换折叠、`aria-expanded`）通过源码断言与原型目检，未做完整键盘焦点遍历自动化。
+
+## 8. v3.4.1 审查记录排序补充验证（2026-12-21）
+
+- **需求**：用户要求审查记录卡片列表支持正序、倒序，默认倒序（最新轮次在前）。
+- **实现**：`client.js` 新增纯函数 `dockOrderTimeline(items, order)`（不改动入参，`asc` 保持正序，其余默认反转）；主面板新增 `timelineOrder` 前端会话状态（默认 `'desc'`），汇总卡头部加入「排序：倒序 / 正序」分段控件（`role="group"`、`aria-pressed`、`data-codex-review-sort`）。时间线仍按第 1 轮审查 → 第 1 轮修复 → 第 2 轮审查构建，倒序整体反转；不修改问题状态、折叠键、轮次数据或状态文件。原型同步加入排序控件、`?order=asc|desc` 参数与点击交互。
+- **自动化**：`node --check client.js` 通过；`node test/dock-panel.test.mjs` 14 项通过（新增排序用例，覆盖默认倒序、正序、未传值默认倒序、不修改源数组、空输入、控件绑定）；`npm test` 全量退出码 0；`test/prototype.test.mjs` 12 项通过。
+- **原型交互实测**：无头 Chrome 通过 CDP 打开 `passed` 场景并真实点击排序按钮——初始默认倒序为「第 2 轮审查 → 第 1 轮修复 → 第 1 轮审查」，`aria-pressed` 为 `desc`；点击「正序」后变为「第 1 轮审查 → 第 1 轮修复 → 第 2 轮审查」，`aria-pressed` 为 `asc`；再点「倒序」恢复初始顺序，输出 `SORT_CLICK_TEST_PASSED`。
+- **原型实拍**：359px 宽 Dock 下 `passed` 场景默认倒序（第 2 轮审查 → 第 1 轮修复 → 第 1 轮审查）与正序（第 1 轮审查 → 第 1 轮修复 → 第 2 轮审查）各一张：`docs/prototype-shots/dock-passed-review-sort-desc.png`、`docs/prototype-shots/dock-passed-review-sort-asc.png`；控件「排序：倒序 / 正序」在汇总卡头部单行显示，无横向溢出。
+- **遗留**：真实 DSH 宿主尚未重载复验排序点击；原型截图为无头 Chrome 实拍。
+
+## 9. v3.5 轮次用尽后同一任务继续修复（2026-12-21）
+
+- **需求**：轮次用尽（`max_rounds`）后用户选择「方式一」——由插件继续自动修复，且希望保留原任务的问题编号、轮次记录与日志，而不是调高上限后新建一次审查。
+- **实现**：
+  - `review-service.js` 新增 `continuePr(urlHint)`：仅在 `max_rounds` 终态、`autoFix===true`、非只读、评论非发布中、`maxRounds < 10` 时允许继续；每次追加 3 轮（3→6、6→9、9→10），单任务硬上限 10 轮。继续前先读取 Forge 远端 `headSha`，必须等于任务记录的 `job.pr.headSha`，否则返回冲突且不改任务。
+  - `runPrJob(job, ref, { continue: true, ... })` 沿用已保存的最后一轮审查结论，不重复调用模型审查同一提交；若仍有阻塞，`round = reviewRound + 1` 直接进入修复 → 测试 → 提交 → 推送 → 复审。台账 `beginFix` 把 `still_open` 阻塞项按原编号拉回 `fixing`，`advisory` 保持非阻塞不自动修复；追加预算内复审未再报告则按原口径转 `resolved`。若读取检查期间 head 再次变化，回滚预算与评论状态并写 warning「PR 已有新的提交，未继续自动修复」。
+  - 历史 `reviewRounds`/`fixRounds`、`issues` 编号与 `nextIssueNo`、`logEvents` 全部保留；继续成功写关键事件「追加 N 轮修复预算：上限 X → Y 轮」（`phase='budget'`，detail 说明沿用第 D 轮结论，next 提示核对提交并进入下一轮修复）及「继续修复：沿用第 D 轮审查结论，进入后续修复」；`max_rounds` 事件文案更新为「已达到最大修复轮次（M 轮），仍有 K 个阻塞问题」，提示继续修复或人工处理。结束时用同一 marker 幂等更新 PR 评论；`/codex-review/pr-api` 新增 `action:'continue'`，状态/预算/远端 head 冲突映射为 HTTP 409 `conflict`。
+  - `client.js` 主面板在 `max_rounds && autoFix!==false && readOnly!==true` 时显示底部宽主按钮「继续修复（再给 N 轮）」（`N = min(3, 10 - maxRounds)`），请求中显示「正在继续…」并禁用；「重新审查」「刷新状态」保留为次按钮。`docs/审查轮次与日志原型.html` 新增 `continued` 场景：在「轮次用尽仍存在」场景点击「继续修复（再给 3 轮）」即切到同一任务追加预算后的通过视图（2 → 4 轮、第 2 轮修复、第 3 轮复审通过、#1/#2/#3 全部已解决、25 条日志事件）。
+- **文档同步**：`docs/PRD.md` 升至 v3.5（新增 FR-14）；`docs/审查轮次与日志优化设计.md` 升至 v0.2（新增 3.8 节、事件表与 TL-15）；`docs/TEST_CASES.md` 对应 PRD v3.5（PR-API 增至 15 项、新增 TC-PRAPI-14 与 TC-TL-16，TL-05/TL-14 口径更新）。
+- **自动化回归（通过）**：在 `codex-review/` 执行 `npm test`，**退出码 0**；`node --check` 通过 `client.js`、`review-service.js`、`pr-api.js`、`review-ledger.js`。本轮相关套件：
+
+  | 套件 | 结果 | 本轮关注点 |
+  | --- | --- | --- |
+  | `test/review-ledger-service.test.mjs` | 7 scenarios passed | 新增 `continue` 场景：同一 `jobId`、`maxRounds` 1 → 4、3 轮审查 / 2 轮修复、仅 2 次模型提交（第 2 轮审查不重复调用模型）、#1/#2 保留编号最终均 `resolved`、历史轮次保留并反映最终状态、PR 评论两次提交且 marker 幂等、预算日志事件存在 |
+  | `test/dock-panel.test.mjs` | 16 项通过 | 新增「仅 max_rounds 且可自动修复时显示继续修复」与「原型演示同任务追加预算并保留轮次」两项源码/视图断言 |
+  | `test/pr-api.test.mjs` | 15 项通过 | 新增 `continue` 动作分发及非法状态 409 映射 |
+  | `test/review-ledger.test.mjs` | 22 passed | 台账/迁移/日志事件回归 |
+  | `test/pr-autofix.test.mjs` / `test/pr-pause-resume.test.mjs` | 9 passed / 6 scenarios passed | 评论与暂停恢复回归 |
+  | `test/prototype.test.mjs` | 12 passed | 既有原型交互回归 |
+
+- **原型交互实测（无头 Chrome + CDP）**：加载 `max_rounds` 场景，初始底部按钮为 `["继续修复（再给 3 轮）","重新审查","刷新状态"]`，汇总「2 轮审查 · 1 轮修复」，问题状态为未解决 1 / 已解决 1 / 建议 1，无横向溢出；点击继续后切换为 `continued`，底部按钮变为重新审查/刷新状态，时间线保留 5 张卡（第 1 轮审查、第 1 轮修复、第 2 轮审查、第 2 轮修复、第 3 轮审查），第 1 轮 #3/#2/#1 与第 2 轮 #3/#1 均显示已解决，汇总变为「3 轮审查 · 2 轮修复」「已解决 3」，日志 5 组 25 条且包含「追加 3 轮修复预算：上限 2 → 4 轮」与「继续修复：沿用第 2 轮审查结论，进入后续修复」。输出 `PROTOTYPE_CONTINUE_PASSED`。
+- **原型实拍**：`docs/prototype-shots/proto-continue-max-rounds.png`（继续修复前，底部宽主按钮）、`proto-continue-passed.png`（继续修复后审查时间线）、`proto-continue-passed-logs.png`（继续修复后日志；已等待提示消失后重拍，无遮挡）。
+- **未覆盖与限制**：真实 DSH 宿主尚未重载复验新按钮的点击与 `/codex-review/pr-api` 的 `continue` 动作，也未对真实 PR 调用真实模型执行追加预算后的修复；服务级验证使用真实本地 bare Git 远端与 clone/commit/push，模型与 Forge 为可取消的模拟实现。真实模型漏报/改写波动、网络中断或强杀进程时的继续修复恢复仍需实机复验。
+
+## 10. v3.5.1 真实 DSH 运行时渲染稳定性修复（2026-12-21）
+
+### 10.1 问题现象与定位
+
+- **用户反馈**：DSH 更新并加载新版插件后，真实 DSH 中代码审查面板消失；此前原型的无头 Chrome 交互检查、`node --check` 与 17 项面板源码单测均通过，未发现该问题。
+- **复现方式**：启动隔离的 DSH 实例，用无头 Chrome 经 CDP 打开代码审查页 → 进入 PR 详情（`strategy #57`），捕获浏览器 `console.error` 与页面异常。控制台报：`ReferenceError: Cannot access 'blockStyle' before initialization`，同时 `slot entry crashed in 'shell.overlay'`，堆栈指向 `CodexReviewDockPanel`。
+- **根因**：`codex-review/client.js` 中 `CodexReviewDockPanel` 组件函数体内的审查/修复卡片渲染先读取了模块级 `const blockStyle`，而该声明位于组件代码中更靠后的日志渲染段之后。真实 React 渲染执行到组件函数时触发暂时性死区（TDZ）异常，DSH 捕获后把崩溃的 slot 移除，于是面板不显示；`node --check` 只做语法检查、模拟单测未真正执行组件，所以漏检。检查其他样式/文案/工具常量与 `maxRounds` 等局部变量，未发现同类先使用后声明。
+- **修复**：将 `const blockStyle = { background: DOCK_C.panel, border: \`1px solid ${DOCK_C.line}\`, borderRadius: 8, padding: 12, marginBottom: 12, };` 移到 `renderIssueRow` 定义之前（`emptyText` 计算之后）并删除原位置声明，附注释要求后续新增渲染代码不得再把声明放到使用之后。修复仅调整声明位置，不改变样式与渲染逻辑。
+
+### 10.2 回归测试
+
+- 新增 `test/dock-panel.test.mjs` 用例 `dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`：截取 `CodexReviewDockPanel` 函数体至 `createPrOverlay` 前，收集组件体内 8 空格缩进的顶层 `const NAME =` 声明（共 71 个），逐一检查其声明行之前是否已存在对 `NAME` 的非属性、非对象键读取；有则判定为渲染期 TDZ 风险并使测试失败。
+- 该测试在修复前可复现误用（修正扫描边界与对象键 `checkFix:` 的误报后），修复后 `node test/dock-panel.test.mjs` **17 项通过**。
+- 修复后在 `codex-review/` 执行 `npm test`，**退出码 0**：`pr-review` 15、`pr-api` 15、`pr-autofix` 9、`pr-pause-resume` 6、`pause-api` 4、`check-fix` 7、`check-fix-api` 2、`stepper` 1、`prototype` 12 等既有套件与新增用例全部通过。说明：首次全套运行因并行启动的隔离 DSH 与无头 Chrome 占用内存导致 `git add -A` 出现 `fatal: Out of memory, malloc failed`；停止复现用隔离进程后单跑 `pr-autofix` 9 项通过、再跑全套退出码 0，确认与本次代码修改无关。
+
+### 10.3 真实界面复验
+
+- 重新加载修复后的插件，在同一隔离 DSH 中再次进入 `strategy #57`：控制台无任何 `console.error`，内嵌审查面板真实出现，显示当前 PR、状态「推送失败」、汇总「1 轮审查 · 1 轮修复」、排序控件「倒序 / 正序」、问题计数「未解决 1 · 建议 2」，以及第 1 轮自动修复卡（修复中、提交 `75d9229`、未推送）与第 1 轮代码审查卡（发现 3 个问题、#1/#2/#3 及「历史记录，未经过复审确认」提示）。
+- 真实点击复验：点击「正序」后卡片 DOM 顺序由 `[修复第 1 轮, 审查第 1 轮]` 切换为 `[审查第 1 轮, 修复第 1 轮]`；点击「审查日志」Tab 正常显示结构化日志界面（该旧任务无 `logEvents`，回退为「旧格式 80 条」原始输出），无异常；切回审查 Tab 后点击「模型设置」正常展开模型/轮次设置表单。未点击保存、重新审查、继续修复等会触发真实模型或写入的操作。
+- 截图留存：修复前空面板与修复后面板各一张（隔离验证临时目录 `dsh-review-verify/page6.png` 等，未纳入仓库）。
+
+### 10.4 文档同步与剩余限制
+
+- `docs/PRD.md` 升至 v3.5.1：FR-01 增补渲染稳定性约束，§9 增补运行时渲染健壮性要求，§10 增补验收项 18。
+- `docs/TEST_CASES.md` 同步 PRD v3.5.1：新增 `TC-E2E-06` 真实 DSH 内嵌面板渲染验收，更新 `TC-TL-14` 的实机复验证据口径。
+- 仍待完成：在用户实际桌面 DSH 窗口点击一次「刷新状态/重新审查/继续修复」走完整交互（本轮为避免触发真实模型与推送，仅验证了面板挂载、排序、日志 Tab 与模型设置展开）；v3.5 继续修复按钮的真实点击与真实模型端到端仍未执行；其余 6 场景 × 2 Tab 的窄栏截图矩阵未在真实宿主内重跑。
+- **后续强制门禁（v3.5.1）**：本次事故后已将真实 DSH 渲染冒烟固化为每次测试必跑项，见 `docs/TEST_CASES.md` 第 17 节 `TC-RENDER-01/02/03` 与 `TC-E2E-06`、`AGENTS.md` 及 README 回归测试说明；后续不得再以 `npm test` 或原型测试通过替代真实 DSH 挂载与控制台异常检查。

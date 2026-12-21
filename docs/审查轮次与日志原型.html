@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>代码审查面板 · 审查轮次与日志优化原型</title>
+<style>
+:root{
+  --page-bg:#e9ecf2; --dock-bg:#ffffff; --dock-border:#dde2ea;
+  --text:#1b1f27; --text-2:#4d5868; --text-3:#8a94a3;
+  --line:#e4e8ef; --line-soft:#eef1f5; --surface:#f6f7fa; --surface-2:#eef1f5;
+  --accent:#2f6bff; --primary-bg:#1b1e24; --primary-fg:#ffffff;
+  --code-bg:#f6f7f9; --code-fg:#475467;
+  --green-bg:#e6f6ee; --green-fg:#0b7a4b; --green-bd:#bfe8d2;
+  --red-bg:#fdecea; --red-fg:#c0342b; --red-bd:#f6c9c4;
+  --amber-bg:#fff5e3; --amber-fg:#9a5b00; --amber-bd:#f3dbb0;
+  --blue-bg:#e8f1ff; --blue-fg:#1c5fd6; --blue-bd:#c6dafc;
+  --indigo-bg:#eef0ff; --indigo-fg:#3f4dc4; --indigo-bd:#d3d9fa;
+  --gray-bg:#f0f2f5; --gray-fg:#5a6575; --gray-bd:#e0e4eb;
+  --shadow:0 14px 40px rgba(23,34,61,.14);
+  --mono:Consolas,"Cascadia Mono","SFMono-Regular",Menlo,monospace;
+  --sans:"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+}
+:root[data-theme="dark"]{
+  --page-bg:#101114; --dock-bg:#1b1d21; --dock-border:#2c3037;
+  --text:#e8eaee; --text-2:#a9b1be; --text-3:#6f7886;
+  --line:#2e323a; --line-soft:#262a31; --surface:#21242a; --surface-2:#2a2e36;
+  --accent:#6b9bff; --primary-bg:#3b7bff; --primary-fg:#ffffff;
+  --code-bg:#14161a; --code-fg:#aeb8c6;
+  --green-bg:#152b22; --green-fg:#4fd394; --green-bd:#234738;
+  --red-bg:#311b1a; --red-fg:#ff8076; --red-bd:#552c29;
+  --amber-bg:#2e2414; --amber-fg:#f0b354; --amber-bd:#4d3c20;
+  --blue-bg:#16263f; --blue-fg:#7fb0ff; --blue-bd:#25406a;
+  --indigo-bg:#1e2142; --indigo-fg:#a5aeff; --indigo-bd:#333a6e;
+  --gray-bg:#272b32; --gray-fg:#aab3c0; --gray-bd:#363b45;
+  --shadow:0 14px 40px rgba(0,0,0,.45);
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--page-bg);color:var(--text);font-family:var(--sans);font-size:13px;-webkit-font-smoothing:antialiased;transition:background .2s}
+button{font-family:inherit}
+.page{max-width:1160px;margin:0 auto;padding:22px 20px 48px}
+.topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.topbar h1{font-size:16px;font-weight:700;margin:0;letter-spacing:.2px}
+.demo-tag{font-size:11px;color:var(--text-2);background:var(--surface);border:1px solid var(--line);padding:2px 9px;border-radius:999px}
+.spacer{flex:1}
+.theme-btn{height:28px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--dock-bg);color:var(--text-2);font-size:12px;cursor:pointer}
+.theme-btn:hover{color:var(--text)}
+.scenario-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:14px 0 18px}
+.sb-label{font-size:11px;color:var(--text-3);margin-right:2px}
+.sc-btn{height:28px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--dock-bg);color:var(--text-2);font-size:12px;cursor:pointer;transition:all .15s}
+.sc-btn:hover{color:var(--text);border-color:var(--text-3)}
+.sc-btn.active{background:var(--primary-bg);color:var(--primary-fg);border-color:var(--primary-bg);font-weight:600}
+.layout{display:flex;gap:30px;align-items:flex-start;justify-content:center}
+
+/* ============ dock frame ============ */
+.dock{width:359px;flex:none;height:772px;display:flex;flex-direction:column;background:var(--dock-bg);border:1px solid var(--dock-border);border-radius:14px;box-shadow:var(--shadow);overflow:hidden;position:relative}
+.dock.full{height:auto}
+.dock.full .pane{flex:0 0 auto;overflow:visible}
+.dock-head{display:flex;align-items:center;gap:4px;height:44px;padding:0 10px 0 6px;border-bottom:1px solid var(--line);flex:none}
+.tabs{display:flex;align-items:stretch;gap:2px;height:100%;flex:1;min-width:0}
+.tab{appearance:none;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:0 8px;height:100%;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--text-3);cursor:pointer;white-space:nowrap}
+.tab:hover{color:var(--text-2)}
+.tab.active{color:var(--text);border-bottom-color:var(--text)}
+.tab .dot{width:6px;height:6px;border-radius:50%;background:var(--text-3);flex:none}
+.tab.active .dot{background:var(--text)}
+.tab .dot.hollow{background:transparent;border:1.5px solid var(--text-3)}
+.tab .cnt{font-size:10px;font-weight:600;line-height:1;padding:3px 5px;border-radius:8px;background:var(--surface-2);color:var(--text-2);min-width:18px;text-align:center}
+.settings-btn{appearance:none;background:var(--dock-bg);border:1px solid var(--line);border-radius:8px;height:27px;padding:0 9px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:500;color:var(--text-2);cursor:pointer;white-space:nowrap;flex:none}
+.settings-btn:hover{color:var(--text)}
+.settings-btn svg{width:12px;height:12px;display:block}
+.pane{flex:1;min-height:0;overflow-y:auto;padding:12px 12px 10px;scrollbar-width:thin}
+.pane::-webkit-scrollbar{width:6px}
+.pane::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
+.dock-foot{display:flex;flex-wrap:wrap;gap:8px;padding:9px 12px 11px;border-top:1px solid var(--line-soft);flex:none;background:var(--dock-bg)}
+.dock-foot.hidden{display:none}
+.btn{flex:1;height:35px;border-radius:8px;border:1px solid var(--line);background:var(--dock-bg);color:var(--text);font-size:12px;font-weight:600;cursor:pointer;transition:filter .15s}
+.btn:hover{filter:brightness(.97)}
+.btn.primary{background:var(--primary-bg);border-color:var(--primary-bg);color:var(--primary-fg)}
+.btn.danger{color:var(--red-fg);border-color:var(--red-bd)}
+.btn.wide{flex-basis:100%}
+.toast{position:absolute;left:50%;bottom:62px;transform:translateX(-50%) translateY(6px);background:var(--primary-bg);color:var(--primary-fg);font-size:11px;padding:6px 12px;border-radius:8px;opacity:0;pointer-events:none;transition:all .2s;white-space:nowrap;z-index:5}
+.toast.show{opacity:.94;transform:translateX(-50%) translateY(0)}
+
+/* ============ review pane ============ */
+.pr-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.pr-left{font-size:12px;color:var(--text-2);white-space:nowrap}
+.pr-name{font-size:13px;font-weight:700;color:var(--text);margin-left:4px}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.badge .bdot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.badge.green{background:var(--green-bg);color:var(--green-fg);border-color:var(--green-bd)}
+.badge.red{background:var(--red-bg);color:var(--red-fg);border-color:var(--red-bd)}
+.badge.blue{background:var(--blue-bg);color:var(--blue-fg);border-color:var(--blue-bd)}
+.badge.amber{background:var(--amber-bg);color:var(--amber-fg);border-color:var(--amber-bd)}
+.source-box{border:1px dashed var(--line);border-radius:8px;padding:7px 10px;margin-bottom:11px;background:var(--surface)}
+.source-box .s1{font-size:11px;color:var(--text-2);line-height:1.5}
+.source-box .s2{font-size:10.5px;color:var(--text-3);font-family:var(--mono);line-height:1.5;word-break:break-all}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:12px}
+.step .bar{height:5px;border-radius:3px;background:var(--line);margin-bottom:5px}
+.step .lbl{text-align:center;font-size:10px;color:var(--text-3);line-height:1.2}
+.step.done .bar{background:#1fa463}
+.step.done .lbl{color:var(--green-fg)}
+.step.active .bar{background:var(--accent);animation:pulse 1.3s ease-in-out infinite}
+.step.active .lbl{color:var(--accent);font-weight:600}
+.step.failed .bar{background:#e5484d}
+.step.failed .lbl{color:var(--red-fg);font-weight:600}
+.step.ended .bar{background:#d98a0b}
+.step.ended .lbl{color:var(--amber-fg);font-weight:600}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+
+.ledger{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:10px 10px 9px;margin-bottom:10px}
+.ledger-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.ledger-title{font-size:12px;font-weight:700;letter-spacing:.2px}
+.ledger-sub{margin-left:auto;font-size:10.5px;color:var(--text-3);white-space:nowrap}
+.sort-wrap{display:inline-flex;align-items:center;gap:4px;flex:none}
+.sort-label{font-size:10.5px;color:var(--text-3);white-space:nowrap}
+.ledger-head .seg-btn{padding:2px 8px;line-height:1.5}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;line-height:1;padding:4px 8px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.chip.ok{background:var(--green-bg);color:var(--green-fg)}
+.chip.run{background:var(--blue-bg);color:var(--blue-fg)}
+.chip.wait{background:var(--indigo-bg);color:var(--indigo-fg)}
+.chip.bad{background:var(--red-bg);color:var(--red-fg)}
+.chip.adv{background:var(--gray-bg);color:var(--gray-fg)}
+.chip .spin{width:8px;height:8px}
+.ledger-note{margin-top:8px;font-size:11px;line-height:1.5;color:var(--text-2);display:flex;gap:5px;align-items:flex-start}
+.ledger-note .nd{width:5px;height:5px;border-radius:50%;background:var(--text-3);flex:none;margin-top:5px}
+.ledger-note.ok .nd{background:#1fa463}
+.ledger-note.blue .nd{background:var(--accent)}
+.ledger-note.red .nd{background:#e5484d}
+.ledger-note.red{color:var(--red-fg)}
+.ledger-note.blue{color:var(--blue-fg)}
+
+.card{background:var(--dock-bg);border:1px solid var(--line);border-left:3px solid var(--line);border-radius:10px;padding:9px 10px 9px 9px;margin-bottom:8px}
+.card.review{border-left-color:#c3ccd9}
+.card.fix{border-left-color:var(--accent)}
+.card.fix.green{border-left-color:#1fa463}
+.card.fix.red{border-left-color:#e5484d}
+.card-head{display:flex;align-items:center;gap:6px;min-height:22px}
+button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;text-align:left;cursor:pointer;color:inherit}
+.rbadge{font-size:10.5px;font-weight:700;line-height:1;color:var(--text);background:var(--surface-2);border-radius:5px;padding:4px 6px;white-space:nowrap;flex:none}
+.kind{font-size:12px;font-weight:700;white-space:nowrap}
+.pill{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;line-height:1;padding:4px 8px;border-radius:999px;white-space:nowrap;flex:none}
+.pill.green{background:var(--green-bg);color:var(--green-fg)}
+.pill.red{background:var(--red-bg);color:var(--red-fg)}
+.pill.blue{background:var(--blue-bg);color:var(--blue-fg)}
+.pill.amber{background:var(--amber-bg);color:var(--amber-fg)}
+.pill.gray{background:var(--gray-bg);color:var(--gray-fg)}
+.pill .spin{width:8px;height:8px}
+.chev{width:14px;height:14px;flex:none;color:var(--text-3);transition:transform .15s}
+.card.collapsed .chev{transform:rotate(-90deg)}
+.card-sub{font-size:10.5px;color:var(--text-3);line-height:1.5;margin-top:5px}
+.issues{list-style:none;margin:8px 0 0;padding:0}
+.issue{padding:8px 0 7px;border-top:1px solid var(--line-soft)}
+.issue-title{display:flex;gap:6px;font-size:12px;line-height:1.5;font-weight:500;color:var(--text)}
+.inum{font-family:var(--mono);font-weight:700;color:var(--accent);flex:none}
+.ititle{flex:1;min-width:0}
+.issue.resolved .ititle{color:var(--text-2)}
+.issue.still .ititle,.issue.unresolved .ititle{color:var(--text)}
+.issue-meta{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;margin-top:5px}
+.sev{font-size:10px;font-weight:600;line-height:1;padding:3px 5px;border-radius:4px;border:1px solid var(--gray-bd);background:var(--gray-bg);color:var(--gray-fg);flex:none}
+.sev.high{color:var(--red-fg);border-color:var(--red-bd);background:var(--red-bg)}
+.sev.mid{color:var(--amber-fg);border-color:var(--amber-bd);background:var(--amber-bg)}
+.status{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:700;line-height:1;padding:3px 7px;border-radius:999px;white-space:nowrap}
+.status .si{font-size:10px;line-height:1}
+.status.ok{background:var(--green-bg);color:var(--green-fg)}
+.status.fix{background:var(--blue-bg);color:var(--blue-fg)}
+.status.wait{background:var(--indigo-bg);color:var(--indigo-fg)}
+.status.bad{background:var(--red-bg);color:var(--red-fg)}
+.status.adv{background:var(--gray-bg);color:var(--gray-fg)}
+.status.open{background:var(--amber-bg);color:var(--amber-fg)}
+.status .spin{width:8px;height:8px}
+.inote{font-size:10.5px;color:var(--text-3);line-height:1.5;margin-top:4px}
+.card-foot{margin-top:2px;padding-top:8px;border-top:1px dashed var(--line);font-size:11px;line-height:1.55;font-weight:500}
+.card-foot.ok{color:var(--green-fg)}
+.card-foot.bad{color:var(--red-fg)}
+.card-foot.warn{color:var(--amber-fg)}
+.card-foot.blue{color:var(--blue-fg)}
+
+.fix-summary{font-size:12px;font-weight:600;line-height:1.5;margin-top:7px;color:var(--text)}
+.fix-meta{display:flex;flex-wrap:wrap;gap:5px 6px;margin-top:7px}
+.meta-tag{font-size:10px;line-height:1;font-family:var(--mono);color:var(--text-2);background:var(--surface-2);border-radius:4px;padding:4px 6px;white-space:nowrap}
+.meta-tag.ok{background:var(--green-bg);color:var(--green-fg)}
+.meta-tag.bad{background:var(--red-bg);color:var(--red-fg)}
+.checklist{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:5px}
+.checklist li{display:flex;align-items:center;gap:6px;font-size:11px;line-height:1.4;color:var(--text-3)}
+.checklist li.done{color:var(--text-2)}
+.checklist li.run{color:var(--blue-fg);font-weight:600}
+.checklist .ck{width:12px;height:14px;display:inline-flex;align-items:center;justify-content:center;flex:none;font-size:10px;color:var(--text-3)}
+.checklist li.done .ck{color:#1fa463;font-weight:700}
+.checklist .spin{width:8px;height:8px}
+.fail-note{margin-top:8px;padding:8px 9px;border-radius:8px;background:var(--red-bg);border:1px solid var(--red-bd);font-size:11px;line-height:1.55;color:var(--text-2)}
+.fail-title{font-weight:700;color:var(--red-fg);margin-bottom:2px}
+.fail-next{margin-top:4px;color:var(--text-2)}
+.fail-next::first-letter{font-weight:700}
+
+.spin{display:inline-block;width:10px;height:10px;border:1.5px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin .9s linear infinite;vertical-align:middle;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin,.step.active .bar{animation:none}}
+
+/* ============ logs pane ============ */
+.logs-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.seg{display:inline-flex;background:var(--surface-2);border-radius:7px;padding:2px;gap:2px}
+.seg-btn{appearance:none;border:0;background:none;font-size:11px;font-weight:600;color:var(--text-3);padding:4px 9px;border-radius:5px;cursor:pointer;white-space:nowrap;line-height:1.3}
+.seg-btn.active{background:var(--dock-bg);color:var(--text);box-shadow:0 1px 2px rgba(15,23,42,.12)}
+.log-total{font-size:10.5px;color:var(--text-3);white-space:nowrap}
+.log-group{margin-bottom:11px}
+.log-group:last-child{margin-bottom:2px}
+.lg-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:1px 2px 6px}
+.lg-title{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--text-2);white-space:nowrap}
+.lg-title::before{content:"";width:6px;height:6px;border-radius:2px;background:var(--accent);flex:none}
+.lg-time{font-family:var(--mono);font-size:9.5px;color:var(--text-3);white-space:nowrap}
+.log-list{background:var(--dock-bg);border:1px solid var(--line);border-radius:10px;padding:1px 0}
+.ev{display:flex;align-items:flex-start;gap:8px;padding:8px 10px 8px 9px}
+.ev + .ev{border-top:1px solid var(--line-soft)}
+.ev-ico{flex:none;width:14px;height:18px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;line-height:18px}
+.ev.ok .ev-ico{color:#1fa463}
+.ev.err .ev-ico{color:#e5484d}
+.ev.run .ev-ico{color:var(--accent)}
+.ev.warn .ev-ico{color:#d98a0b}
+.ev.info .ev-ico{color:var(--text-3)}
+.ev-body{flex:1;min-width:0}
+.ev-text{font-size:12px;font-weight:500;line-height:1.5;color:var(--text);word-break:break-word}
+.ev.err .ev-text{color:var(--red-fg);font-weight:600}
+.ev.run .ev-text{color:var(--blue-fg);font-weight:600}
+.ev-detail{font-size:10.5px;line-height:1.55;color:var(--text-3);margin-top:2px;word-break:break-word}
+.ev-next{font-size:10.5px;line-height:1.55;color:var(--text-2);margin-top:3px}
+.ev-time{flex:none;font-family:var(--mono);font-size:9.5px;line-height:18px;color:var(--text-3);margin-left:2px}
+.tech-btn{appearance:none;border:0;background:none;padding:0;margin-top:5px;font-size:10.5px;font-weight:600;color:var(--accent);cursor:pointer;display:inline-flex;align-items:center;gap:2px;line-height:1.4}
+.tech-btn:hover{text-decoration:underline}
+.tech{margin:6px 0 1px;padding:7px 8px;border-radius:6px;background:var(--code-bg);border:1px solid var(--line-soft);font-family:var(--mono);font-size:9.5px;line-height:1.6;color:var(--code-fg);white-space:pre-wrap;word-break:break-word;display:none;max-height:190px;overflow:auto}
+.ev.open .tech{display:block}
+.logs-empty{padding:30px 10px;text-align:center;color:var(--text-3);font-size:12px}
+
+/* ============ side notes ============ */
+.side{width:400px;flex:none;display:flex;flex-direction:column;gap:12px;position:sticky;top:20px}
+.side-card{background:var(--dock-bg);border:1px solid var(--dock-border);border-radius:12px;padding:15px 16px 14px;box-shadow:0 4px 16px rgba(23,34,61,.05)}
+.side-kicker{font-size:10.5px;font-weight:700;letter-spacing:1.2px;color:var(--text-3);margin-bottom:6px}
+.side-card h2{font-size:15px;margin:0 0 6px;font-weight:700}
+.side-desc{font-size:12px;line-height:1.65;color:var(--text-2);margin:0 0 13px}
+.points{margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:8px}
+.points li{font-size:12px;line-height:1.65;color:var(--text-2)}
+.points li::marker{color:var(--accent);font-weight:700}
+.side-card h3{font-size:12px;margin:0 0 8px;font-weight:700;color:var(--text)}
+.legend-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:11px}
+.rules{margin:0 0 12px;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
+.rules li{font-size:11px;line-height:1.6;color:var(--text-2)}
+.rules b{color:var(--text);font-weight:600}
+.icon-legend{display:flex;flex-wrap:wrap;gap:5px 14px;font-size:11px;color:var(--text-2)}
+.icon-legend span{display:inline-flex;align-items:center;gap:5px}
+.ico-ok{color:#1fa463;font-weight:700}
+.ico-err{color:#e5484d;font-weight:700}
+.ico-warn{color:#d98a0b;font-weight:700}
+.ico-run{color:var(--accent)}
+.ico-info{color:var(--text-3);font-weight:700}
+.doc-ref{margin-top:10px;font-size:11px;color:var(--text-3);line-height:1.6}
+@media (max-width:880px){
+  .layout{flex-direction:column;align-items:center}
+  .side{position:static;width:min(400px,100%)}
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="topbar">
+    <h1>代码审查面板 · 审查轮次与日志优化原型</h1>
+    <span class="demo-tag">演示数据 · 非真实 PR</span>
+    <span class="demo-tag" id="confirmedTag">已确认口径 · 2026-12-21</span>
+    <span class="spacer"></span>
+    <button class="theme-btn" id="themeBtn" type="button">深色预览</button>
+  </div>
+  <div class="scenario-bar" id="scenarioBar"><span class="sb-label">场景</span></div>
+  <div class="layout">
+    <div class="dock" id="dock">
+      <div class="dock-head">
+        <div class="tabs" role="tablist">
+          <button class="tab" type="button" role="tab" data-tab="review" id="tabReview"><span class="dot"></span>代码审查</button>
+          <button class="tab" type="button" role="tab" data-tab="logs" id="tabLogs"><span class="dot hollow"></span>审查日志<span class="cnt" id="logCount">0</span></button>
+        </div>
+        <button class="settings-btn" type="button" data-action="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>模型设置</button>
+      </div>
+      <div class="pane" id="pane"></div>
+      <div class="dock-foot" id="dockFoot"></div>
+      <div class="toast" id="toast"></div>
+    </div>
+    <div class="side" id="side"></div>
+  </div>
+</div>
+
+<script>
+/* ================= 数据（演示用 mock，字段命名对应设计文档中的数据结构） ================= */
+const PR_URL = 'https://github.com/sylvanxiao2/strategy/pull/57';
+const T = {
+  A: 'Pending acceptance filter hides newly submitted work',
+  B: 'Recorded evaluations remain marked pending',
+  C: 'Score export includes assignments excluded from project scoring',
+  D: 'Export retries duplicate rows when a request times out'
+};
+
+const ST = {
+  open:      { cls:'open', label:'待修复', ico:'!' },
+  fixing:    { cls:'fix',  label:'修复中', spin:true },
+  pending:   { cls:'wait', label:'待复审', ico:'◷' },
+  resolved:  { cls:'ok',   label:'已解决', ico:'✓' },
+  unresolved:{ cls:'bad',  label:'未解决', ico:'✕' },
+  still:     { cls:'bad',  label:'仍存在', ico:'✕' },
+  advisory:  { cls:'adv',  label:'建议 · 非阻塞', ico:'•' }
+};
+
+function r1ReviewLogs(){
+  return [
+    { level:'ok', time:'22:01:02', text:'开始审查 PR strategy #57', detail:'分支 feature/acceptance-filter → main · 提交 a1b2c3d' },
+    { level:'ok', time:'22:01:06', text:'已读取 PR 信息与代码差异', detail:'6 个文件 · +128 −34 · 差异完整，未截断',
+      tech:'GET /repos/sylvanxiao2/strategy/pulls/57 → 200 OK\nGET /repos/sylvanxiao2/strategy/pulls/57/files?per_page=100 → 200 OK（6 个文件）\nbase=a1b2c3d  head=a1b2c3d  mergeable=true' },
+    { level:'ok', time:'22:01:10', text:'已调用审查模型', detail:'引擎 Codex · 只读沙箱 · 输出结构化审查结果',
+      tech:'codex exec -s read-only --output-schema review.schema.json\nReading prompt from stdin...\n[stderr] 2026-12-20T22:01:11Z  INFO codex_core::session: model=gpt-5-codex sandbox=read-only\n[stderr] 2026-12-20T22:01:47Z  INFO codex_core::session: turn completed tokens_used=20536' },
+    { level:'ok', time:'22:01:48', text:'第 1 轮审查完成：发现 3 个问题', detail:'1 项阻塞（#3 高）· 2 条建议（#2、#1 中）',
+      tech:'{\n  "verdict": "issues",\n  "summary": "发现 1 个阻塞问题与 2 条非阻塞建议",\n  "issues": [\n    { "severity": "high",   "title": "Pending acceptance filter hides newly submitted work" },\n    { "severity": "medium", "title": "Recorded evaluations remain marked pending" },\n    { "severity": "medium", "title": "Score export includes assignments excluded from project scoring" }\n  ]\n}\nusage: input_tokens=18432 output_tokens=2104' }
+  ];
+}
+function fix1LogsPassed(){
+  return [
+    { level:'ok', time:'22:01:50', text:'已准备隔离的修复工作副本', detail:'基于提交 a1b2c3d · 不影响你当前的工作区',
+      tech:'git worktree add --detach ~/.dsh/codex-review/…/worktrees/pr-57 a1b2c3d\nHEAD is now at a1b2c3d feat: acceptance workflow' },
+    { level:'ok', time:'22:01:58', text:'修复模型已修改 1 个文件', detail:'src/acceptance.ts · 针对阻塞问题 #3',
+      tech:'apply_patch src/acceptance.ts\n src/acceptance.ts | 18 +++++++++++-------\n 1 file changed, 11 insertions(+), 7 deletions(-)' },
+    { level:'ok', time:'22:02:10', text:'本地测试通过', detail:'npm test · 12 项全部通过',
+      tech:'> npm test\n\n> node --test\n# tests 12\n# pass 12\n# fail 0\n# duration_ms 8421' },
+    { level:'ok', time:'22:02:14', text:'已提交修复 8c41e2d', detail:'fix: keep newly submitted work visible in acceptance filter',
+      tech:'git commit -m "fix: keep newly submitted work visible in acceptance filter"\n[detached HEAD 8c41e2d] fix: keep newly submitted work visible in acceptance filter\n 1 file changed, 11 insertions(+), 7 deletions(-)' },
+    { level:'ok', time:'22:02:26', text:'已推送修复到 PR 分支', detail:'origin/strategy · PR #57 已更新到 8c41e2d',
+      tech:'git push origin HEAD:refs/heads/strategy\nTo https://github.com/sylvanxiao2/strategy.git\n   a1b2c3d..8c41e2d  HEAD -> strategy' },
+    { level:'ok', time:'22:02:27', text:'已发布审查说明到 PR 评论区', detail:'说明本轮发现的问题与修复提交' }
+  ];
+}
+function r2ReviewLogsPassed(){
+  return [
+    { level:'ok', time:'22:02:30', text:'开始第 2 轮复审', detail:'基于修复后的新提交 8c41e2d · 验证上轮问题是否解决' },
+    { level:'ok', time:'22:03:02', text:'第 2 轮复审完成：未发现阻塞问题', detail:'已解决 2 项（#3、#2）· 仍存在 1 条建议（#1）',
+      tech:'{\n  "verdict": "clean",\n  "summary": "上轮阻塞问题已解决，仅剩 1 条非阻塞建议",\n  "issues": [\n    { "severity": "medium", "title": "Score export includes assignments excluded from project scoring" }\n  ]\n}' },
+    { level:'ok', time:'22:03:03', text:'审查通过', detail:'共 2 轮审查、1 轮修复 · 所有阻塞问题已解决' },
+    { level:'ok', time:'22:03:05', text:'已发布审查说明到 PR 评论区', detail:'最终结论：审查通过，附完整问题清单与解决情况' }
+  ];
+}
+function r2ReviewLogsStillIssues(){
+  return [
+    { level:'ok', time:'22:02:30', text:'开始第 2 轮复审', detail:'基于修复后的新提交 8c41e2d' },
+    { level:'ok', time:'22:03:02', text:'第 2 轮复审完成：发现 2 个阻塞问题', detail:'仍存在：#3（高）· 新发现：#4（高）· 已解决：#2 · 仍存在建议：#1',
+      tech:'{\n  "verdict": "issues",\n  "summary": "上轮阻塞问题 #3 仍存在，并新发现阻塞问题 #4",\n  "issues": [\n    { "severity": "high",   "title": "Pending acceptance filter hides newly submitted work" },\n    { "severity": "high",   "title": "Export retries duplicate rows when a request times out" },\n    { "severity": "medium", "title": "Score export includes assignments excluded from project scoring" }\n  ]\n}' }
+  ];
+}
+function r2ReviewLogsMaxRounds(){
+  return [
+    { level:'ok', time:'22:02:30', text:'开始第 2 轮复审', detail:'基于修复后的新提交 8c41e2d' },
+    { level:'ok', time:'22:03:02', text:'第 2 轮复审完成：仍有 1 个阻塞问题', detail:'仍存在：#3（高）· 已解决：#2 · 仍存在建议：#1',
+      tech:'{\n  "verdict": "issues",\n  "summary": "上轮阻塞问题 #3 仍然存在",\n  "issues": [\n    { "severity": "high",   "title": "Pending acceptance filter hides newly submitted work" },\n    { "severity": "medium", "title": "Score export includes assignments excluded from project scoring" }\n  ]\n}' },
+    { level:'warn', time:'22:03:03', text:'已达到最大修复轮次（2 轮），仍有 1 个阻塞问题', detail:'阻塞问题 #3 尚未解决；可继续修复追加轮次，或人工处理',
+      next:'点击「继续修复」追加 3 轮预算（单任务上限 10 轮），或人工处理仍未解决的问题后重新审查' },
+    { level:'ok', time:'22:03:04', text:'已发布审查说明到 PR 评论区', detail:'结论：仍有未解决的阻塞问题，附完整问题清单与解决情况' }
+  ];
+}
+
+const DATA = {
+  passed: {
+    label:'修复后复审通过',
+    name:'修复后复审通过',
+    desc:'第 1 轮发现 3 个问题，自动修复 #3 并推送后，第 2 轮复审通过。',
+    badge:{ tone:'green', text:'审查通过' },
+    steps:['done','done','done','done'],
+    ledgerSub:'2 轮审查 · 1 轮修复',
+    chips:[ {tone:'ok',label:'已解决 2'}, {tone:'adv',label:'建议 1'} ],
+    note:{ tone:'ok', text:'阻塞问题均已解决，剩 1 条非阻塞建议。' },
+    timeline:[
+      { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+        items:[
+          { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'resolved', note:'第 2 轮复审未再报告' },
+          { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮复审仍报告 · 不阻塞合并' }
+        ] },
+      { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+        meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+      { type:'review', round:2, verdict:{tone:'green',text:'复审通过'}, meta:'提交 8c41e2d · 22:03:02', sub:'0 项阻塞 · 1 条建议',
+        items:[
+          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮仍报告 · 不阻塞合并' }
+        ],
+        foot:{ tone:'ok', text:'✓ 上轮 2 项已解决：#3（阻塞）、#2 未再报告；#1 仍为非阻塞建议。' } }
+    ],
+    buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:''} ],
+    logs:[
+      { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+      { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:27', events:fix1LogsPassed() },
+      { title:'第 2 轮 · 代码审查', time:'22:02:30 – 22:03:05', events:r2ReviewLogsPassed() }
+    ],
+    points:[
+      '「审查记录」按当前状态汇总：2 轮审查 · 1 轮修复，已解决 2、建议 1；一句话结论说明阻塞问题已清零。',
+      '第 1 轮的 3 条问题全部保留。#3、#2 标为「已解决」，并写明依据「第 2 轮复审未再报告」——不是凭终态猜测。',
+      '第 2 轮卡片给出本轮结论「复审通过」，同时列出本轮仍报告的 #1，标为「建议 · 非阻塞」，不再和已解决问题混在一起。',
+      '切到「审查日志」：每一步一行中文结论，时间、补充信息分层；原始命令、JSON、报错收进「技术详情」，默认折叠。'
+    ]
+  },
+  fixing: {
+    label:'修复进行中',
+    name:'修复进行中',
+    desc:'第 1 轮审查完成，自动修复正在修改代码，尚未提交与推送。',
+    badge:{ tone:'blue', text:'修复中' },
+    steps:['done','done','active','todo'],
+    ledgerSub:'1 轮审查 · 1 轮修复',
+    chips:[ {tone:'run',label:'修复中 1'}, {tone:'adv',label:'建议 2'} ],
+    note:{ tone:'blue', text:'第 1 轮修复进行中：正在处理阻塞问题 #3。' },
+    timeline:[
+      { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+        items:[
+          { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'fixing', note:'第 1 轮自动修复进行中…' },
+          { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 未纳入自动修复' },
+          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 未纳入自动修复' }
+        ] },
+      { type:'fix', round:1, state:{tone:'blue',text:'修复中',spin:true}, summary:'正在修复 1 个阻塞问题：#3',
+        checklist:[
+          { s:'done', t:'已准备隔离的修复工作副本' },
+          { s:'run',  t:'模型正在修改代码…' },
+          { s:'todo', t:'运行本地测试' },
+          { s:'todo', t:'提交并推送修复' }
+        ],
+        meta:[ {text:'基于提交 a1b2c3d'} ] }
+    ],
+    buttons:[ {label:'暂停修复',cls:'primary'}, {label:'终止',cls:'danger'} ],
+    logs:[
+      { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+      { title:'第 1 轮 · 自动修复', time:'22:01:50 – 进行中', events:[
+          { level:'ok', time:'22:01:50', text:'已准备隔离的修复工作副本', detail:'基于提交 a1b2c3d · 不影响你当前的工作区',
+            tech:'git worktree add --detach ~/.dsh/codex-review/…/worktrees/pr-57 a1b2c3d\nHEAD is now at a1b2c3d feat: acceptance workflow' },
+          { level:'run', time:'22:01:58', text:'正在修复 1 个阻塞问题：#3', detail:'模型正在修改代码，通常需要 1–3 分钟',
+            tech:'codex exec -s workspace-write --output-schema fix.schema.json\nReading prompt from stdin...\n[stderr] 2026-12-20T22:01:59Z  INFO codex_core::session: model=gpt-5-codex sandbox=workspace-write\napply_patch src/acceptance.ts   ← 进行中' }
+        ] }
+    ],
+    points:[
+      '修复进行中：顶部状态「修复中」，#3 显示「修复中」，两条非阻塞建议保持「建议 · 非阻塞」，不误报为已解决或待修复。',
+      '时间线新增「第 1 轮 · 自动修复」卡片，4 个步骤（准备副本 → 修改代码 → 运行测试 → 提交推送）一眼看出流程停在哪一步。',
+      '日志里正在进行的步骤是转圈图标 + 蓝色文字，并带一行预期耗时；完成后原地变成结果行，不刷屏。',
+      '底部按钮随状态变化：修复中显示「暂停修复 / 终止」。'
+    ]
+  },
+  push_failed: {
+    label:'推送失败（截图场景）',
+    name:'推送失败（对应截图场景）',
+    desc:'修复已在本地提交并通过测试，但推送失败，流程停止，尚未进入复审。',
+    badge:{ tone:'red', text:'推送失败' },
+    steps:['done','done','failed','todo'],
+    ledgerSub:'1 轮审查 · 1 轮修复',
+    chips:[ {tone:'bad',label:'未解决 1'}, {tone:'adv',label:'建议 2'} ],
+    note:{ tone:'red', text:'流程在推送阶段停止：#3 的修复未推送，尚未复审。' },
+    timeline:[
+      { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+        items:[
+          { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'unresolved', note:'修复已提交到本地 8c41e2d，但推送失败，尚未复审' },
+          { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 未纳入自动修复' },
+          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 未纳入自动修复' }
+        ] },
+      { type:'fix', round:1, state:{tone:'red',text:'推送失败'}, summary:'阻塞问题 #3 的修复已提交到本地，但未能推送',
+        meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'未推送',tone:'bad'} ],
+        fail:{
+          title:'推送失败：远端拒绝了这次推送',
+          body:'分支 strategy 受保护（GH006: Protected branch update failed）。修复提交 8c41e2d 已保存在本地工作副本，尚未推送，也还没有经过复审。流程已停止。',
+          next:'下一步：检查分支保护或推送权限后重新审查；本地提交会保留。'
+        } }
+    ],
+    buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:''} ],
+    logs:[
+      { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+      { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:28', events:[
+          { level:'ok', time:'22:01:50', text:'已准备隔离的修复工作副本', detail:'基于提交 a1b2c3d · 不影响你当前的工作区',
+            tech:'git worktree add --detach ~/.dsh/codex-review/…/worktrees/pr-57 a1b2c3d\nHEAD is now at a1b2c3d feat: acceptance workflow' },
+          { level:'ok', time:'22:01:58', text:'修复模型已修改 1 个文件', detail:'src/acceptance.ts · 针对阻塞问题 #3',
+            tech:'apply_patch src/acceptance.ts\n src/acceptance.ts | 18 +++++++++++-------\n 1 file changed, 11 insertions(+), 7 deletions(-)' },
+          { level:'ok', time:'22:02:10', text:'本地测试通过', detail:'npm test · 12 项全部通过',
+            tech:'> npm test\n\n> node --test\n# tests 12\n# pass 12\n# fail 0\n# duration_ms 8421' },
+          { level:'ok', time:'22:02:14', text:'已提交修复 8c41e2d', detail:'fix: keep newly submitted work visible in acceptance filter（仅保存在本地）',
+            tech:'git commit -m "fix: keep newly submitted work visible in acceptance filter"\n[detached HEAD 8c41e2d] fix: keep newly submitted work visible in acceptance filter\n 1 file changed, 11 insertions(+), 7 deletions(-)' },
+          { level:'err', time:'22:02:26', text:'推送失败：远端拒绝了这次推送', detail:'分支 strategy 受保护 · GH006 Protected branch update failed',
+            next:'修复提交 8c41e2d 已保存在本地工作副本，尚未推送，也还没有经过复审。请检查分支保护或推送权限后重新审查；本地提交会保留。',
+            tech:'git push origin HEAD:refs/heads/strategy\nremote: error: GH006: Protected branch update failed for refs/heads/strategy.\nremote: error: Changes must be made through a pull request.\nTo https://github.com/sylvanxiao2/strategy.git\n ! [remote rejected] HEAD -> strategy (protected branch hook declined)\nerror: failed to push some refs to \'https://github.com/sylvanxiao2/strategy.git\'' },
+          { level:'warn', time:'22:02:27', text:'流程已停止，等待人工处理', detail:'阻塞问题 #3 尚未推送，也未进入复审；#2、#1 为非阻塞建议' },
+          { level:'ok', time:'22:02:28', text:'已发布审查说明到 PR 评论区', detail:'写明了已提交的修复与推送失败原因，方便在 PR 中跟进' }
+        ] }
+    ],
+    points:[
+      '对应截图场景：流程在推送阶段停止。#3 不会因为「已提交修复」就显示已解决——复审尚未发生，所以是「未解决」。',
+      '修复卡片写明「提交 8c41e2d · 测试通过 · 未推送」；红色失败框给出原因、下一步，以及本地提交已保留，不再只有徽标上的三个字。',
+      '顶部汇总：未解决 1、建议 2；结论一句话说明流程停在推送阶段，以及「尚未复审」这一事实。',
+      '日志：推送失败是一行红色事件，带原因和下一步；原始 git 报错收在「技术详情」里，可展开查看。'
+    ]
+  },
+  round2: {
+    label:'第 2 轮仍存在',
+    name:'第 2 轮复审仍有问题',
+    desc:'第 2 轮复审发现 #3 仍存在并新增 #4，正在第 2 轮修复中。',
+    badge:{ tone:'blue', text:'修复中 · 第 2 轮' },
+    steps:['done','done','active','todo'],
+    ledgerSub:'2 轮审查 · 2 轮修复',
+    chips:[ {tone:'run',label:'修复中 2'}, {tone:'ok',label:'已解决 1'}, {tone:'adv',label:'建议 1'} ],
+    note:{ tone:'blue', text:'第 2 轮修复进行中：#3 仍存在，#4 新发现。' },
+    timeline:[
+      { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+        items:[
+          { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'fixing', note:'第 2 轮复审再次报告 · 正在第 2 轮修复' },
+          { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮复审仍报告 · 不阻塞合并' }
+        ] },
+      { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+        meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+      { type:'review', round:2, verdict:{tone:'red',text:'发现 2 个阻塞问题'}, meta:'提交 8c41e2d · 22:03:02', sub:'2 项阻塞 · 1 条建议',
+        items:[
+          { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'fixing', note:'第 2 轮仍报告 · 正在修复' },
+          { id:'#4', title:T.D, sev:'高', sevCls:'high', st:'fixing', note:'第 2 轮新发现 · 正在修复' },
+          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮仍报告 · 不阻塞合并' }
+        ],
+        foot:{ tone:'bad', text:'✕ 上轮阻塞问题 #3 仍存在；新增阻塞问题 #4，已进入第 2 轮修复。' } },
+      { type:'fix', round:2, state:{tone:'blue',text:'修复中',spin:true}, summary:'正在修复 2 个阻塞问题：#3、#4',
+        checklist:[
+          { s:'done', t:'已准备隔离的修复工作副本' },
+          { s:'run',  t:'模型正在修改代码…' },
+          { s:'todo', t:'运行本地测试' },
+          { s:'todo', t:'提交并推送修复' }
+        ],
+        meta:[ {text:'基于提交 8c41e2d'} ] }
+    ],
+    buttons:[ {label:'暂停修复',cls:'primary'}, {label:'终止',cls:'danger'} ],
+    logs:[
+      { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+      { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:27', events:fix1LogsPassed() },
+      { title:'第 2 轮 · 代码审查', time:'22:02:30 – 22:03:02', events:r2ReviewLogsStillIssues() },
+      { title:'第 2 轮 · 自动修复', time:'22:03:05 – 进行中', events:[
+          { level:'ok', time:'22:03:05', text:'已准备隔离的修复工作副本', detail:'基于提交 8c41e2d · 第 2 轮修复起点',
+            tech:'git worktree add --detach ~/.dsh/codex-review/…/worktrees/pr-57 8c41e2d\nHEAD is now at 8c41e2d fix: keep newly submitted work visible in acceptance filter' },
+          { level:'run', time:'22:03:12', text:'正在修复 2 个阻塞问题：#3、#4', detail:'模型正在修改代码，通常需要 1–3 分钟',
+            tech:'codex exec -s workspace-write --output-schema fix.schema.json\nReading prompt from stdin...\n[stderr] 2026-12-20T22:03:14Z  INFO codex_core::session: model=gpt-5-codex sandbox=workspace-write\napply_patch src/acceptance.ts\napply_patch src/export.ts   ← 进行中' }
+        ] }
+    ],
+    points:[
+      '同一编号跨轮稳定：#3 在第 2 轮再次被报告，两张轮次卡片里都是同一个 #3，当前状态「修复中」，说明写明「第 2 轮复审再次报告」。',
+      '#4 是第 2 轮新发现的问题，分配新编号并进入修复；#2 因第 2 轮未再报告而标为「已解决」。',
+      '每条问题显示它在整个任务里的当前状态，每张轮次卡片保留当轮结论与报告原文；第 1 轮卡片不会被最新一轮覆盖。',
+      '第 2 轮修复卡片写明正在修复 #3、#4，并展示步骤进度；顶部汇总实时反映修复中 2、已解决 1、建议 1。'
+    ]
+  },
+  max_rounds: {
+    label:'轮次用尽仍存在',
+    name:'轮次用尽，问题仍存在',
+    desc:'第 2 轮复审仍报告 #3，已达到最大修复轮次，流程停在终态；可点击「继续修复」追加轮次，或人工处理。',
+    badge:{ tone:'amber', text:'已达轮次上限' },
+    steps:['done','done','done','ended'],
+    ledgerSub:'2 轮审查 · 1 轮修复',
+    chips:[ {tone:'bad',label:'未解决 1'}, {tone:'ok',label:'已解决 1'}, {tone:'adv',label:'建议 1'} ],
+    note:{ tone:'red', text:'阻塞问题 #3 在第 2 轮复审中仍存在，已达最大修复轮次；可继续修复追加轮次。' },
+    timeline:[
+      { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+        items:[
+          { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'still', note:'第 2 轮复审再次报告 · 已达最大修复轮次' },
+          { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮复审仍报告 · 不阻塞合并' }
+        ] },
+      { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+        meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+      { type:'review', round:2, verdict:{tone:'red',text:'仍有 1 个阻塞问题'}, meta:'提交 8c41e2d · 22:03:02', sub:'1 项阻塞 · 1 条建议',
+        items:[
+          { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'still', note:'第 2 轮复审再次报告 · 未解决' },
+          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮复审仍报告 · 不阻塞合并' }
+        ],
+        foot:{ tone:'bad', text:'✕ 阻塞问题 #3 仍未解决；已达到最大修复轮次，可继续修复追加轮次或人工处理。' } }
+    ],
+    buttons:[ {label:'继续修复（再给 3 轮）',cls:'primary wide',action:'continue'}, {label:'重新审查',cls:''}, {label:'刷新状态',cls:''} ],
+    logs:[
+      { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+      { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:27', events:fix1LogsPassed() },
+      { title:'第 2 轮 · 代码审查', time:'22:02:30 – 22:03:04', events:r2ReviewLogsMaxRounds() }
+    ],
+    points:[
+      '流程在「轮次用尽」的终态停止：#3 的当前状态是「仍存在」（红色），说明写明「第 2 轮复审再次报告 · 已达最大修复轮次」。',
+      '不会把「修复过」等同于「已解决」：#3 有过一次修复提交 8c41e2d，但复审仍报告，所以依旧未解决。',
+      '#2 因第 2 轮未再报告标为「已解决」；#1 仍是非阻塞建议。顶部汇总：未解决 1、已解决 1、建议 1。',
+      '日志用黄色提醒事件说明「已达到最大修复轮次（2 轮），仍有 1 个阻塞问题」并给出下一步：点击「继续修复」追加 3 轮预算，或人工处理。',
+      '底部主按钮变为「继续修复（再给 3 轮）」：点击后在同一个任务上把修复上限从 2 轮提高到 4 轮，保留 #1、#2、#3 编号与之前的轮次记录，进入下一轮修复（见「继续修复后通过」场景）。'
+    ]
+  },
+};
+
+/* ================= 继续修复后：同一任务追加预算 ================= */
+DATA.continued = {
+  label:'继续修复后通过',
+  name:'追加轮次后复审通过',
+  desc:'用户点击「继续修复（再给 3 轮）」，同一任务把修复上限从 2 轮提高到 4 轮；沿用第 2 轮审查结论修复 #3，第 3 轮复审通过。',
+  badge:{ tone:'green', text:'审查通过' },
+  steps:['done','done','done','done'],
+  ledgerSub:'3 轮审查 · 2 轮修复',
+  chips:[ {tone:'ok',label:'已解决 3'} ],
+  note:{ tone:'ok', text:'追加 3 轮预算后，阻塞问题 #3 已修复并通过第 3 轮复审；#1、#2 也已随复审关闭。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'resolved', note:'第 3 轮复审未再报告' },
+        { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'resolved', note:'第 3 轮复审未再报告' }
+      ] },
+    { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+      meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:2, verdict:{tone:'red',text:'仍有 1 个阻塞问题'}, meta:'提交 8c41e2d · 22:03:02', sub:'1 项阻塞 · 1 条建议',
+      items:[
+        { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'resolved', note:'第 3 轮复审未再报告' },
+        { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'resolved', note:'第 3 轮复审未再报告' }
+      ] },
+    { type:'fix', round:2, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+      meta:[ {text:'提交 f2b7c91'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+    { type:'review', round:3, verdict:{tone:'green',text:'复审通过'}, meta:'提交 f2b7c91 · 22:06:02', sub:'0 项阻塞 · 0 条建议', items:[] }
+  ],
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+    { title:'第 1 轮 · 自动修复', time:'22:01:50 – 22:02:27', events:fix1LogsPassed() },
+    { title:'第 2 轮 · 代码审查', time:'22:02:30 – 22:03:04', events:r2ReviewLogsMaxRounds() },
+    { title:'继续修复 · 第 2 轮自动修复', time:'22:04:10 – 22:05:16', events:[
+        { level:'ok', time:'22:04:10', text:'追加 3 轮修复预算：上限 2 → 4 轮', detail:'沿用第 2 轮审查结论，继续处理仍未解决的阻塞问题', next:'核对 PR 提交并进入下一轮修复' },
+        { level:'ok', time:'22:04:11', text:'继续修复：沿用第 2 轮审查结论，进入后续修复', detail:'基于当前提交 8c41e2d · 修复预算上限 4 轮' },
+        { level:'ok', time:'22:04:12', text:'第 2 轮修复开始：处理 1 个阻塞问题（#3）', detail:'基于当前提交 8c41e2d' },
+        { level:'ok', time:'22:04:38', text:'修复模型已修改 1 个文件', detail:'src/acceptance.ts · 针对阻塞问题 #3',
+          tech:'apply_patch src/acceptance.ts\n src/acceptance.ts | 14 +++++++-------\n 1 file changed, 8 insertions(+), 6 deletions(-)' },
+        { level:'ok', time:'22:04:52', text:'本地测试通过', detail:'npm test · 12 项全部通过' },
+        { level:'ok', time:'22:04:56', text:'已提交修复 f2b7c91', detail:'fix: keep newly submitted work visible in acceptance filter' },
+        { level:'ok', time:'22:05:16', text:'已推送修复到 PR 分支', detail:'origin/strategy · PR #57 已更新到 f2b7c91' }
+      ] },
+    { title:'第 3 轮 · 代码审查', time:'22:05:20 – 22:06:04', events:[
+        { level:'ok', time:'22:05:20', text:'开始第 3 轮复审', detail:'基于修复后的新提交 f2b7c91 · 验证上轮问题是否解决' },
+        { level:'ok', time:'22:06:02', text:'第 3 轮复审完成：未发现阻塞问题', detail:'已解决 1 项（#3）· 非阻塞建议 #1 未再报告 · 未报告新问题' },
+        { level:'ok', time:'22:06:03', text:'审查通过', detail:'共 3 轮审查、2 轮修复 · 所有阻塞问题已解决' },
+        { level:'ok', time:'22:06:04', text:'已发布审查说明到 PR 评论区', detail:'最终结论：审查通过，附完整问题清单与解决情况' }
+      ] }
+  ],
+  points:[
+    '同一个任务：没有新建 job，问题编号仍是 #1、#2、#3，也没有重新调用模型审查第 2 轮已提交的代码。',
+    '第 2 轮审查结论被沿用，直接进入第 2 轮自动修复；修复上限从 2 轮提高到 4 轮，本次追加 3 轮（2 → 4 是受单任务 10 轮上限约束后的实际增量）。',
+    '第 1 轮、第 2 轮的审查与修复卡片全部保留；状态按台账当前结论更新：#3、#1 因第 3 轮复审未再报告变为已解决，#2 保持已解决。',
+    '日志里新增「追加 3 轮修复预算：上限 2 → 4 轮」及「沿用第 2 轮审查结论」事件，随后是第 2 轮修复与第 3 轮复审，过程连续可追溯。'
+  ]
+};
+
+/* ================= 状态 ================= */
+const params = new URLSearchParams(location.search);
+const state = {
+  cur: DATA[params.get('sc')] ? params.get('sc') : 'passed',
+  tab: params.get('tab') === 'logs' ? 'logs' : 'review',
+  timelineOrder: params.get('order') === 'asc' ? 'asc' : 'desc',
+  showAll: params.get('all') === '1',
+  openTech: new Set(),
+  collapsed: new Set()
+};
+
+const dockEl = document.getElementById('dock');
+const paneEl = document.getElementById('pane');
+const footEl = document.getElementById('dockFoot');
+const sideEl = document.getElementById('side');
+const barEl = document.getElementById('scenarioBar');
+const toastEl = document.getElementById('toast');
+const themeBtn = document.getElementById('themeBtn');
+
+function esc(s){
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+/* ================= 渲染：代码审查 ================= */
+function issueHtml(it){
+  const s = ST[it.st];
+  const icon = s.spin ? '<span class="spin"></span>' : '<span class="si">' + s.ico + '</span>';
+  return '<li class="issue ' + it.st + '">' +
+    '<div class="issue-title"><span class="inum">' + esc(it.id) + '</span><span class="ititle">' + esc(it.title) + '</span></div>' +
+    '<div class="issue-meta"><span class="sev ' + it.sevCls + '">' + esc(it.sev) + '</span>' +
+    '<span class="status ' + s.cls + '">' + icon + esc(s.label) + '</span></div>' +
+    (it.note ? '<div class="inote">' + esc(it.note) + '</div>' : '') +
+    '</li>';
+}
+function reviewCardHtml(c, idx){
+  const key = 'c' + idx;
+  const collapsed = state.collapsed.has(key);
+  return '<section class="card review' + (collapsed ? ' collapsed' : '') + '">' +
+    '<button class="card-head" type="button" data-card="' + key + '" aria-expanded="' + (!collapsed) + '">' +
+      '<span class="rbadge">第 ' + c.round + ' 轮</span><span class="kind">代码审查</span>' +
+      '<span class="pill ' + c.verdict.tone + '">' + esc(c.verdict.text) + '</span>' +
+      '<svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>' +
+    '</button>' +
+    '<div class="card-sub">' + esc(c.meta) + ' · ' + esc(c.sub) + '</div>' +
+    (collapsed ? '' :
+      '<ul class="issues">' + c.items.map(issueHtml).join('') + '</ul>' +
+      (c.foot ? '<div class="card-foot ' + c.foot.tone + '">' + esc(c.foot.text) + '</div>' : '')) +
+    '</section>';
+}
+function fixCardHtml(c){
+  const st = c.state;
+  return '<section class="card fix ' + st.tone + '">' +
+    '<div class="card-head"><span class="rbadge">第 ' + c.round + ' 轮</span><span class="kind">自动修复</span>' +
+      '<span class="pill ' + st.tone + '">' + (st.spin ? '<span class="spin"></span>' : '') + esc(st.text) + '</span></div>' +
+    '<div class="fix-summary">' + esc(c.summary) + '</div>' +
+    (c.meta ? '<div class="fix-meta">' + c.meta.map(function(m){ return '<span class="meta-tag ' + (m.tone || '') + '">' + esc(m.text) + '</span>'; }).join('') + '</div>' : '') +
+    (c.checklist ? '<ul class="checklist">' + c.checklist.map(function(s){
+        const ck = s.s === 'done' ? '✓' : s.s === 'run' ? '<span class="spin"></span>' : '○';
+        return '<li class="' + s.s + '"><span class="ck">' + ck + '</span>' + esc(s.t) + '</li>';
+      }).join('') + '</ul>' : '') +
+    (c.fail ? '<div class="fail-note"><div class="fail-title">' + esc(c.fail.title) + '</div><div class="fail-body">' + esc(c.fail.body) + '</div><div class="fail-next">' + esc(c.fail.next) + '</div></div>' : '') +
+    '</section>';
+}
+function renderReview(d){
+  let html = '';
+  const ordered = d.timeline.map(function(c, idx){ return { c: c, idx: idx }; });
+  if (state.timelineOrder === 'desc') ordered.reverse();
+  const sortHtml = '<span class="sort-wrap"><span class="sort-label">排序</span><span class="seg" role="group" aria-label="审查记录排序">' +
+    [['desc', '倒序', '最新轮次在前'], ['asc', '正序', '最早轮次在前']].map(function(o){
+      return '<button class="seg-btn' + (state.timelineOrder === o[0] ? ' active' : '') + '" type="button" data-sort="' + o[0] + '" aria-pressed="' + (state.timelineOrder === o[0]) + '" title="' + o[2] + '">' + o[1] + '</button>';
+    }).join('') + '</span></span>';
+  html += '<div class="pr-row"><div class="pr-left">当前 PR:<span class="pr-name">strategy #57</span></div>' +
+          '<span class="badge ' + d.badge.tone + '"><span class="bdot"></span>' + esc(d.badge.text) + '</span></div>';
+  html += '<div class="source-box"><div class="s1">来源：当前页面 PR · 随 PR 切换自动重载</div><div class="s2">' + esc(PR_URL) + '</div></div>';
+  const stepNames = ['等待','检查中','修复中','完成'];
+  html += '<div class="steps">' + stepNames.map(function(n, i){
+    return '<div class="step ' + d.steps[i] + '"><div class="bar"></div><div class="lbl">' + n + '</div></div>';
+  }).join('') + '</div>';
+  html += '<div class="ledger"><div class="ledger-head"><span class="ledger-title">审查记录</span><span class="ledger-sub">' + esc(d.ledgerSub) + '</span>' + sortHtml + '</div>' +
+          '<div class="chips">' + d.chips.map(function(c){
+            return '<span class="chip ' + c.tone + '">' + (c.tone === 'run' ? '<span class="spin"></span>' : '') + esc(c.label) + '</span>';
+          }).join('') + '</div>' +
+          '<div class="ledger-note ' + d.note.tone + '"><span class="nd"></span><span>' + esc(d.note.text) + '</span></div></div>';
+  ordered.forEach(function(entry){
+    html += entry.c.type === 'review' ? reviewCardHtml(entry.c, entry.idx) : fixCardHtml(entry.c);
+  });
+  return html;
+}
+
+/* ================= 渲染：审查日志 ================= */
+function eventHtml(ev, key, forceOpen){
+  const open = forceOpen || state.openTech.has(key);
+  let ico;
+  if (ev.level === 'run') ico = '<span class="spin"></span>';
+  else if (ev.level === 'ok') ico = '✓';
+  else if (ev.level === 'err') ico = '✕';
+  else if (ev.level === 'warn') ico = '!';
+  else ico = '•';
+  return '<div class="ev ' + ev.level + (open ? ' open' : '') + '">' +
+    '<span class="ev-ico">' + ico + '</span>' +
+    '<div class="ev-body">' +
+      '<div class="ev-text">' + esc(ev.text) + '</div>' +
+      (ev.detail ? '<div class="ev-detail">' + esc(ev.detail) + '</div>' : '') +
+      (ev.next ? '<div class="ev-next">' + esc(ev.next) + '</div>' : '') +
+      (ev.tech ? (forceOpen ? '' : '<button class="tech-btn" type="button" data-tech="' + key + '" aria-expanded="' + open + '">' + (open ? '▾ 收起技术详情' : '▸ 技术详情') + '</button>') +
+                  '<pre class="tech">' + esc(ev.tech) + '</pre>' : '') +
+    '</div>' +
+    '<span class="ev-time">' + esc(ev.time) + '</span>' +
+  '</div>';
+}
+function renderLogs(d){
+  const total = d.logs.reduce(function(n, g){ return n + g.events.length; }, 0);
+  let html = '<div class="logs-toolbar">' +
+    '<div class="seg" role="group" aria-label="日志详细程度">' +
+      '<button class="seg-btn' + (!state.showAll ? ' active' : '') + '" type="button" data-all="0">关键事件</button>' +
+      '<button class="seg-btn' + (state.showAll ? ' active' : '') + '" type="button" data-all="1">含技术输出</button>' +
+    '</div><span class="log-total">' + total + ' 条事件</span></div>';
+  if (!total) return html + '<div class="logs-empty">暂无运行日志</div>';
+  d.logs.forEach(function(g, gi){
+    html += '<div class="log-group"><div class="lg-head"><span class="lg-title">' + esc(g.title) + '</span><span class="lg-time">' + esc(g.time) + '</span></div>' +
+      '<div class="log-list">' + g.events.map(function(ev, ei){ return eventHtml(ev, gi + '-' + ei, state.showAll); }).join('') + '</div></div>';
+  });
+  return html;
+}
+
+/* ================= 渲染：整体 ================= */
+function renderSide(d){
+  let html = '<div class="side-card">' +
+    '<div class="side-kicker">当前场景</div>' +
+    '<h2>' + esc(d.name) + '</h2>' +
+    '<p class="side-desc">' + esc(d.desc) + '</p>' +
+    '<div class="side-kicker">设计看点</div>' +
+    '<ol class="points">' + d.points.map(function(p){ return '<li>' + esc(p) + '</li>'; }).join('') + '</ol>' +
+    '</div>';
+  html += '<div class="side-card">' +
+    '<div class="side-kicker">图例</div>' +
+    '<h3>问题状态（每条问题一个当前状态，在所有轮次卡片中一致）</h3>' +
+    '<div class="legend-row">' +
+      Object.keys(ST).map(function(k){ const s = ST[k]; return '<span class="status ' + s.cls + '">' + (s.spin ? '<span class="spin"></span>' : '<span class="si">' + s.ico + '</span>') + s.label + '</span>'; }).join('') +
+    '</div>' +
+    '<h3>状态判定规则</h3>' +
+    '<ul class="rules">' +
+      '<li><b>显示口径</b>：问题条目显示当前状态；轮次卡片保留当轮结论（发现/复审通过/仍存在）与报告原文，说明行记录该问题在该轮是首次发现、再次报告还是未再报告。</li>' +
+      '<li><b>已解决</b>：修复后的复审（基于新提交）未再报告该问题，卡片注明「第 N 轮复审未再报告」。<b>阻塞项与「建议 · 非阻塞」统一适用此规则</b>；已解决不等于系统动手修过，非阻塞建议若再次被报告会回到「建议 · 非阻塞」。</li>' +
+      '<li><b>复审证据</b>：只有修复推送后、基于新 headSha 的复审未再报告才标绿；同一提交重复审查、未推送、推送失败、轮次用尽、取消或中断时一律不标已解决。</li>' +
+      '<li><b>未解决 / 仍存在</b>：复审仍报告；或流程在复审前停止（推送失败、取消、达到轮次上限等）。</li>' +
+      '<li><b>待复审</b>：修复已提交并推送，等待下一轮复审；不会提前显示为已解决。</li>' +
+      '<li><b>建议 · 非阻塞</b>：最近一次审查仍报告，但级别不属于阻塞级别，不自动修复、不影响合并。</li>' +
+      '<li><b>默认密度</b>：全部轮次默认展开，单张卡片可折叠（仅本次前端会话）；修复卡只展示事实摘要与提交/测试/推送标签，不展开模型原文。</li>' +
+      '<li><b>日志入口</b>：默认「关键事件」；可切「含技术输出」展开全部并隐藏单事件按钮，也可单条展开「技术详情」。</li>' +
+      '<li><b>PR 评论区同步（已确认提前至本期）</b>：评论使用与面板相同的问题结果表 + 逐轮记录；推送失败写明原因、本地提交 sha 与尚未复审。</li>' +
+    '</ul>' +
+    '<h3>日志图标</h3>' +
+    '<div class="icon-legend">' +
+      '<span><span class="ico-ok">✓</span>完成</span>' +
+      '<span><span class="ico-err">✕</span>失败</span>' +
+      '<span><span class="ico-run"><span class="spin" style="width:9px;height:9px"></span></span>进行中</span>' +
+      '<span><span class="ico-warn">!</span>提醒</span>' +
+      '<span><span class="ico-info">•</span>普通说明</span>' +
+    '</div>' +
+    '<div class="doc-ref">原始命令、JSON、报错统一收进「技术详情」；默认只看关键事件。<br>配套设计文档：docs/审查轮次与日志优化设计.md</div>' +
+    '</div>';
+  sideEl.innerHTML = html;
+}
+
+function renderBar(){
+  barEl.innerHTML = '<span class="sb-label">场景</span>' + Object.keys(DATA).map(function(k){
+    return '<button class="sc-btn' + (state.cur === k ? ' active' : '') + '" type="button" data-sc="' + k + '">' + esc(DATA[k].label) + '</button>';
+  }).join('');
+}
+
+function render(){
+  const d = DATA[state.cur];
+  const total = d.logs.reduce(function(n, g){ return n + g.events.length; }, 0);
+  document.getElementById('tabReview').classList.toggle('active', state.tab === 'review');
+  document.getElementById('tabLogs').classList.toggle('active', state.tab === 'logs');
+  document.getElementById('tabReview').setAttribute('aria-selected', state.tab === 'review');
+  document.getElementById('tabLogs').setAttribute('aria-selected', state.tab === 'logs');
+  document.getElementById('logCount').textContent = total;
+  if (state.tab === 'review') {
+    paneEl.innerHTML = renderReview(d);
+    footEl.classList.remove('hidden');
+    footEl.innerHTML = d.buttons.map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '">' + esc(b.label) + '</button>'; }).join('');
+  } else {
+    paneEl.innerHTML = renderLogs(d);
+    footEl.classList.add('hidden');
+    footEl.innerHTML = '';
+  }
+  paneEl.scrollTop = 0;
+  renderSide(d);
+  renderBar();
+}
+
+/* ================= 交互 ================= */
+let toastTimer = null;
+function showToast(msg){
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ toastEl.classList.remove('show'); }, 1600);
+}
+
+document.addEventListener('click', function(e){
+  const t = e.target.closest ? e.target.closest('[data-sc],[data-tab],[data-card],[data-tech],[data-all],[data-sort],[data-action],#themeBtn') : null;
+  if (!t) return;
+  if (t.id === 'themeBtn') {
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    document.documentElement.setAttribute('data-theme', dark ? '' : 'dark');
+    themeBtn.textContent = dark ? '深色预览' : '浅色预览';
+    return;
+  }
+  if (t.dataset.sc) { state.cur = t.dataset.sc; state.openTech.clear(); state.collapsed.clear(); render(); return; }
+  if (t.dataset.tab) { state.tab = t.dataset.tab; render(); return; }
+  if (t.dataset.card) {
+    const k = t.dataset.card;
+    if (state.collapsed.has(k)) state.collapsed.delete(k); else state.collapsed.add(k);
+    render(); return;
+  }
+  if (t.dataset.tech) {
+    const k = t.dataset.tech;
+    if (state.openTech.has(k)) state.openTech.delete(k); else state.openTech.add(k);
+    const top = paneEl.scrollTop;
+    render(); paneEl.scrollTop = top; return;
+  }
+  if (t.dataset.all) {
+    state.showAll = t.dataset.all === '1';
+    state.openTech.clear();
+    render(); return;
+  }
+  if (t.dataset.sort) {
+    const next = t.dataset.sort === 'asc' ? 'asc' : 'desc';
+    if (state.timelineOrder === next) return;
+    state.timelineOrder = next;
+    const top = paneEl.scrollTop;
+    render(); paneEl.scrollTop = top; return;
+  }
+  if (t.dataset.action === 'continue') {
+    state.cur = 'continued'; state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+    render(); showToast('同一任务已追加 3 轮修复预算：上限 2 → 4 轮'); return;
+  }
+  if (t.dataset.action === 'demo') { showToast('原型演示：按钮不执行真实操作'); return; }
+  if (t.dataset.action === 'settings') { showToast('原型演示：模型设置沿用现有面板'); return; }
+});
+
+/* 初始化 */
+if (params.get('full') === '1') dockEl.classList.add('full');
+if (params.get('theme') === 'dark') { document.documentElement.setAttribute('data-theme', 'dark'); themeBtn.textContent = '浅色预览'; }
+render();
+</script>
+</body>
+</html>

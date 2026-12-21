@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { redactSensitiveText } from './redact.js';
+import { pruneLogEvents } from './review-ledger.js';
 
 // "testing / committing / pushing" are short-lived phases inside a fix round.
 // They are still an active local task: the UI must keep showing the running
@@ -406,6 +407,25 @@ export class CheckFixService {
       task.codexCwd = path.join(dir, 'codex-workdir');
       task.logs = Array.isArray(task.logs) ? task.logs : [];
       task.commits = Array.isArray(task.commits) ? task.commits : [];
+      if (!Array.isArray(task.logEvents) || task.logEvents.length === 0) {
+        // 旧任务：把可读的历史日志行迁移为结构化事件（只保留文本，不伪造轮次详情）。
+        task.logEvents = task.logs.map((line, index) => ({
+          seq: index + 1,
+          id: `ev_${index + 1}`,
+          at: task.updatedAt || task.startedAt || nowIso(),
+          source: 'checkfix',
+          round: task.round || null,
+          phase: 'lifecycle',
+          level: /失败|终止|无法继续|达到最大|异常|错误|未通过/.test(String(line)) ? 'error' : 'info',
+          text: String(line).replace(/^\d{1,2}:\d{2}:\d{2}\s*/, '').slice(0, 300),
+          detail: '由旧版日志迁移，仅保留摘要',
+          next: null,
+          technical: null,
+          technicalTruncated: false,
+        }));
+        task.logSeq = task.logEvents.length;
+      }
+      if (!Number.isFinite(task.logSeq)) task.logSeq = task.logEvents.reduce((max, event) => Math.max(max, Number(event.seq) || 0), 0);
       if (['analyzing', 'fixing', 'testing', 'committing', 'pushing'].includes(task.phase)) {
         const from = task.phase === 'analyzing' ? 'analyzing' : 'fixing';
         task.phase = 'paused';
@@ -452,12 +472,44 @@ export class CheckFixService {
   }
 
   log(task, line) {
-    this.review.log(task, line);
+    const text = String(line ?? '').trim();
+    this.review.log(task, text);
+    if (!text) return;
+    if (!Array.isArray(task.logEvents)) task.logEvents = [];
+    if (!Number.isFinite(task.logSeq)) task.logSeq = 0;
+    const seq = ++task.logSeq;
+    let level = 'info';
+    if (/失败|终止|无法继续|达到最大|异常|错误|未通过/.test(text)) level = 'error';
+    else if (/通过|完成|已推送|已发布|已合并/.test(text)) level = 'success';
+    else if (/暂停|未推送|尚未|重做|丢弃|警告/.test(text)) level = 'warning';
+    const phase = /推送/.test(text) ? 'push' : /测试|验证/.test(text) ? 'test' : /修复|修改/.test(text) ? 'fix' : /分析|日志/.test(text) ? 'analyze' : 'lifecycle';
+    task.logEvents.push({
+      seq,
+      id: `ev_${seq}`,
+      at: nowIso(),
+      source: 'checkfix',
+      round: task.round || null,
+      phase,
+      level,
+      text: text.slice(0, 300),
+      detail: null,
+      next: null,
+      technical: null,
+      technicalTruncated: false,
+    });
+    task.logEvents = pruneLogEvents(task.logEvents, {
+      maxEvents: this.review.config.maxLogEvents || 300,
+      maxTechnicalChars: this.review.config.maxTechnicalChars || 6000,
+    });
   }
 
   snapshot(task) {
     if (!task) return null;
     const snap = this.review.snapshot(task);
+    snap.logEvents = pruneLogEvents(task.logEvents || [], {
+      maxEvents: this.review.config.maxLogEvents || 300,
+      maxTechnicalChars: this.review.config.maxTechnicalChars || 6000,
+    });
     delete snap.stopRequested;
     snap.running = ACTIVE_PHASES.has(task.phase);
     snap.pausing = snap.running && Boolean(task.pauseRequested);
@@ -663,6 +715,8 @@ export class CheckFixService {
       waitingSince: null,
       pendingPush: null,
       logs: [],
+      logEvents: [],
+      logSeq: 0,
       startedAt: nowIso(),
       updatedAt: nowIso(),
       finishedAt: null,

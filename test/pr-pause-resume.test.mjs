@@ -309,7 +309,12 @@ try {
     assert.equal(paused.jobId, started.jobId);
     assert.equal(paused.round, 1);
     assert.equal(paused.reviewRounds.length, 1, 'completed review is kept');
-    assert.equal(paused.fixRounds.length, 0);
+    // 新时间线保留「第 1 轮修复已开始但被暂停」的记录：它不是完成，也不是推送失败。
+    assert.equal(paused.fixRounds.length, 1);
+    assert.equal(paused.fixRounds[0].status, 'paused');
+    assert.equal(paused.fixRounds[0].pushed, false);
+    assert.equal(paused.fixRounds[0].commitSha, null);
+    assert.equal(paused.issues.find((issue) => issue.no === 1).status, 'fixing');
     assert.equal(paused.commits.length, 0);
     assert.equal(llm.calls.find((call) => call.kind === 'fix' && call.index === 0).aborted, true);
     assert.equal(git(repo.bare, ['rev-parse', 'refs/heads/fix/add']), repo.headSha, 'no partial push');
@@ -327,7 +332,7 @@ try {
     assert.equal(resumed.jobId, started.jobId);
 
     const final = await waitTerminal(reloadedService, url);
-    assert.equal(final.status, 'clean');
+    assert.equal(final.status, 'clean', JSON.stringify({ message: final.message, error: final.error, phase: final.phase, fixRounds: final.fixRounds, logs: final.logs.slice(-12), events: (final.logEvents || []).slice(-12) }, null, 2));
     assert.equal(final.reviewRounds.length, 2);
     assert.equal(final.fixRounds.length, 1);
     assert.equal(final.fixRounds[0].pushed, true);

@@ -128,6 +128,8 @@ PR 审查状态保存在 `~/.dsh/codex-review/pr-<hash>/state.json`；每次运�
 
 ## 回归测试
 
+> **测试门禁（v3.5.1 起强制）**：`npm test` 全绿、`node --check`、原型测试通过都不能替代真实 DSH 渲染冒烟。每次测试（尤其是改动 `client.js`、DSH 升级或发布前）还必须在真实/隔离 DSH 中打开代码审查 PR 详情，确认审查面板实际挂载、控制台无 `Cannot access '...' before initialization` / `slot entry crashed` 等异常，并验证排序、审查日志 Tab、模型设置展开。完整步骤、判定标准与留证要求见 `docs/TEST_CASES.md` 第 17 节 `TC-RENDER-01/02/03` 与 `AGENTS.md`。
+
 在插件目录执行 `npm test` 会依次运行全部自动化测试（当前 17 个测试文件，覆盖发布包契约、本地审查、PR 审查、API、配置、暂停续审、检查失败修复、原型与面板契约）：
 
 - `node test/package.test.mjs`：发布包契约检查，验证公开包名、MIT 许可、bundle patch 名称、默认只读配置，并递归检查 `index.js` 与所有随包发布的运行时模块的相对导入都包含在 `package.json#files` 中，防止发布包漏文件（如 `redact.js`）导致安装后无法加载。

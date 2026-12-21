@@ -205,6 +205,7 @@ function classifyServiceError(error) {
   if (error instanceof ApiError) return error.status;
   if (/已有审查任务在运行/.test(message)) return 409;
   if (/无法暂停|只有已暂停|没有正在运行的 PR 审查/.test(message)) return 409;
+  if (/只有达到最大修复轮次|无法继续追加|未开启自动修复|本次审查为只读|无法沿用当前审查结论|无法继续修复|请稍候再继续修复/.test(message)) return 409;
   if (/没有审查记录|没有该审查历史记录/.test(message)) return 404;
   if (/不是 Git 仓库|无法访问|请在 Git 仓库|仓库路径/.test(message)) return 400;
   if (/无效|不支持|缺少|请提供|无法识别|未找到/.test(message)) return 400;
@@ -225,7 +226,7 @@ export function createPrApiHandler(service, io = {}) {
       assertSameOrigin(req);
       const body = await readJsonBody(req);
       const action = typeof body.action === 'string' ? body.action.trim() : '';
-      if (!['auto', 'start', 'state', 'cancel', 'pause', 'resume', 'history', 'history-detail', 'config', 'auto-start', 'auto-pause', 'auto-resume', 'auto-stop'].includes(action)) {
+      if (!['auto', 'start', 'state', 'cancel', 'pause', 'resume', 'continue', 'history', 'history-detail', 'config', 'auto-start', 'auto-pause', 'auto-resume', 'auto-stop'].includes(action)) {
         throw new ApiError(400, '不支持的 PR 审查操作。');
       }
       if (action === 'config') {
@@ -265,6 +266,7 @@ export function createPrApiHandler(service, io = {}) {
       else if (action === 'state') snapshot = await service.statusPr(url);
       else if (action === 'pause') snapshot = await service.pausePr(url);
       else if (action === 'resume') snapshot = await service.resumePr(url);
+      else if (action === 'continue') snapshot = await service.continuePr(url);
       else snapshot = await service.cancelPr(url);
       sendJson(res, 200, {
         ok: true,

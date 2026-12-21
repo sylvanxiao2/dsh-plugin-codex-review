@@ -72,15 +72,87 @@ test('dock separates code review and logs into two tabs with independent scrolli
   assert.match(panel, /const \[activeTab, setActiveTab\] = useState\('review'\)/);
   assert.match(panel, /'data-codex-review-tab': key/);
   assert.match(panel, /tabButton\('review', '代码审查'\)/);
-  assert.match(panel, /tabButton\('logs', '审查日志', logs\.length\)/);
+  assert.match(panel, /tabButton\('logs', '审查日志', logCount\)/);
   assert.match(panel, /if \(settingsOpen\) pane = settingsPane;\s*else if \(activeTab === 'logs'\) pane = logsPane;/);
   assert.match(panel, /ref: logRef, role: 'log', 'data-codex-review-log': 'true'/);
   assert.match(panel, /flex: '1 1 auto', minHeight: 0, overflowY: 'auto',\s*fontFamily:/);
   assert.doesNotMatch(panel, /maxHeight: 190/);
-  assert.match(panel, /\}, \[logs\.length, prUrl, activeTab\]\);/);
+  assert.match(panel, /\}, \[logCount, prUrl, activeTab\]\);/);
   assert.match(panel, /setActiveTab\('review'\);\s*setSettingsOpen\(false\);/);
   assert.match(panel, /'data-codex-review-scroll': 'true'/);
   assert.match(panel, /marginTop: 14/);
+});
+
+test('dock renders every review/fix round as a readable ledger timeline', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  assert.match(panel, /'data-codex-review-ledger': 'true'/);
+  assert.match(panel, /'data-codex-review-summary': 'true'/);
+  assert.match(panel, /'data-codex-review-card': 'review'/);
+  assert.match(panel, /'data-codex-review-card': 'fix'/);
+  assert.match(panel, /'data-codex-review-chip': chip\.status/);
+  assert.match(panel, /'data-issue-status': statusKey/);
+  assert.match(panel, /'data-fix-outcome': outcome/);
+  assert.match(panel, /'data-codex-review-fix-failure': outcome/);
+  assert.match(panel, /'data-codex-review-fix-steps': 'true'/);
+  assert.match(panel, /setCollapsedRounds\(\(prev\) => \(\{ \.\.\.prev, \[key\]: !prev\[key\] \}\)\)/);
+  assert.match(panel, /dockFindingIsBlocking/);
+  assert.match(panel, /DOCK_ISSUE_STATUS_ORDER/);
+  assert.doesNotMatch(panel, /fix\.summary/, 'fix cards must not dump the raw model summary');
+});
+
+test('dock sorts the ledger timeline descending by default and can switch to ascending', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  assert.match(panel, /const \[timelineOrder, setTimelineOrder\] = useState\('desc'\)/);
+  assert.match(panel, /const timelineChronological = \[\]/);
+  assert.match(panel, /reviewEntries\.filter\(\(item\) => item\.displayRound === n\)\.forEach\(\(item\) => timelineChronological\.push\(\{ kind: 'review'/);
+  assert.match(panel, /fixEntries\.filter\(\(item\) => item\.round === n\)\.forEach\(\(item\) => timelineChronological\.push\(\{ kind: 'fix'/);
+  assert.match(panel, /const timeline = dockOrderTimeline\(timelineChronological, timelineOrder\)/);
+  assert.match(panel, /'data-codex-review-sort-group': 'true'/);
+  assert.match(panel, /\['desc', '倒序'\], \['asc', '正序'\]/);
+  assert.match(panel, /'data-codex-review-sort': order/);
+  assert.match(panel, /'aria-pressed': timelineOrder === order/);
+  assert.match(panel, /setTimelineOrder\(order\)/);
+  assert.match(panel, /title: order === 'desc' \? '最新轮次在前' : '最早轮次在前'/);
+  const helperStart = source.indexOf('function dockOrderTimeline(');
+  const helperEnd = source.indexOf('function CodexReviewDockPanel(', helperStart);
+  assert.ok(helperStart > 0 && helperEnd > helperStart, 'dockOrderTimeline not found');
+  const dockOrderTimeline = new Function(source.slice(helperStart, helperEnd) + '\nreturn dockOrderTimeline;')();
+  const chronological = [
+    { kind: 'review', round: 1 }, { kind: 'fix', round: 1 },
+    { kind: 'review', round: 2 }, { kind: 'fix', round: 2 },
+    { kind: 'review', round: 3 },
+  ];
+  const frozen = JSON.stringify(chronological);
+  const keys = (list) => list.map((item) => `${item.kind}${item.round}`);
+  assert.deepEqual(keys(dockOrderTimeline(chronological, 'desc')), ['review3', 'fix2', 'review2', 'fix1', 'review1']);
+  assert.deepEqual(keys(dockOrderTimeline(chronological, undefined)), ['review3', 'fix2', 'review2', 'fix1', 'review1']);
+  assert.deepEqual(keys(dockOrderTimeline(chronological, 'asc')), ['review1', 'fix1', 'review2', 'fix2', 'review3']);
+  assert.equal(JSON.stringify(chronological), frozen, 'ordering must not mutate the source timeline');
+  assert.deepEqual(dockOrderTimeline(null, 'desc'), []);
+});
+
+test('dock renders structured logs with key/technical modes and per-event details', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  assert.match(panel, /const \[logMode, setLogMode\] = useState\('key'\)/);
+  assert.match(panel, /'data-codex-review-log-mode': mode/);
+  assert.match(panel, /\['key', '关键事件'\], \['technical', '含技术输出'\]/);
+  assert.match(panel, /'data-codex-review-log-group': group\.key/);
+  assert.match(panel, /'data-codex-review-log-event': ev\.id \|\| key/);
+  assert.match(panel, /'data-codex-review-log-technical-toggle': ev\.id \|\| key/);
+  assert.match(panel, /'data-codex-review-log-technical': 'true'/);
+  assert.match(panel, /'data-codex-review-log-jump': 'true'/);
+  assert.match(panel, /'data-codex-review-log-legacy': 'true'/);
+  assert.match(panel, /历史记录（旧格式）/);
+  assert.match(panel, /const logGroups = dockLogGroups\(logEvents\)/);
+  assert.match(panel, /const logCount = logEvents\.length > 0 \? logEvents\.length : logs\.length/);
+  assert.match(panel, /onScroll: onLogScroll/);
+  assert.match(panel, /followRef\.current/);
 });
 
 test('dock keeps review model settings reachable from the auto-review panel', () => {
@@ -121,6 +193,41 @@ test('dock exposes pause, resume and stop controls driven by the real PR snapsho
   assert.match(panel, /data-codex-review-resume-note/);
   assert.match(panel, /setActionBusy\(''\)/);
   assert.match(panel, /if \(resumableStatus\) \{\s*if \(index === 0\) return 'done';\s*if \(index === 3\) return 'idle';/);
+});
+
+test('dock offers same-task continue fixing only when the round budget is exhausted', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  assert.match(panel, /controlReview\('continue'\)/);
+  assert.match(panel, /status === 'max_rounds' && snapshot && snapshot\.autoFix !== false && snapshot\.readOnly !== true/);
+  assert.match(panel, /Math\.min\(3, Math\.max\(0, 10 - maxRounds\)\)/);
+  assert.match(panel, /`继续修复（再给 \$\{continueAdd\} 轮）`/);
+  assert.match(panel, /actionBusy === 'continue' \? '正在继续…'/);
+  assert.match(panel, /'data-codex-review-action': 'continue'/);
+  assert.match(panel, /style: Object\.assign\(actionStyle\('primary', actionDisabled\), \{ flexBasis: '100%' \}\)/);
+  assert.match(panel, /flexWrap: 'wrap'/);
+  // 继续修复只出现在轮次用尽的 else 分支；运行/暂停/中断分支不得出现该按钮。
+  const elseStart = panel.indexOf("} else {\n              // 达到最大修复轮次后");
+  const footerStart = panel.indexOf("return h('div', {\n              style: { flex: 'none', display: 'flex', flexWrap: 'wrap'", elseStart);
+  assert.ok(elseStart > 0 && footerStart > elseStart, 'continue branch not found');
+  assert.equal(panel.slice(0, elseStart).includes("'data-codex-review-action': 'continue'"), false);
+});
+
+test('prototype demonstrates continue fixing in the same task with budget event and preserved rounds', () => {
+  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  assert.match(prototype, /label:'继续修复（再给 3 轮）',cls:'primary wide',action:'continue'/);
+  assert.match(prototype, /if \(t\.dataset\.action === 'continue'\) \{\s*state\.cur = 'continued';/);
+  assert.match(prototype, /DATA\.continued = \{/);
+  assert.match(prototype, /追加 3 轮修复预算：上限 2 → 4 轮/);
+  assert.match(prototype, /沿用第 2 轮审查结论，进入后续修复/);
+  assert.match(prototype, /\.btn\.wide\{flex-basis:100%\}/);
+  assert.match(prototype, /\.dock-foot\{display:flex;flex-wrap:wrap;gap:8px/);
+  const continued = prototype.slice(prototype.indexOf('DATA.continued = {'));
+  assert.match(continued, /type:'fix', round:2/);
+  assert.match(continued, /type:'review', round:3/);
+  assert.match(continued, /ledgerSub:'3 轮审查 · 2 轮修复'/);
+  assert.match(continued, /id:'#3'[\s\S]*?st:'resolved'[\s\S]*?id:'#2'[\s\S]*?st:'resolved'/);
 });
 
 test('dock is a normal card that fills the native rail width', () => {
@@ -177,4 +284,34 @@ test('dock rail fits the viewport height and the panel fills the remaining space
   assert.match(dockSource, /flex: '1 1 0', minHeight: 0,/);
   assert.doesNotMatch(dockSource, /__codexReviewDockDebug/);
   assert.doesNotMatch(source, /__codexReviewDockDebug/);
+});
+
+test('dock panel never reads a top-level const before its declaration (no render-time TDZ crash)', () => {
+  // Real DSH renders CodexReviewDockPanel through React. Reading a `const` declared later in
+  // the same component body throws "Cannot access 'x' before initialization" and the slot
+  // renderer drops the whole review panel. Keep declarations ahead of every read.
+  const lines = source.split(/\r?\n/);
+  const start = lines.findIndex((line) => line.trim().startsWith('function CodexReviewDockPanel(props) {'));
+  // createPrOverlay() closes with a four-space `}`; everything before that is the component body.
+  const end = lines.findIndex((line, index) => index > start && /^    }\s*$/.test(line));
+  assert.ok(start >= 0 && end > start, 'CodexReviewDockPanel body not found');
+  const declarations = [];
+  for (let i = start + 1; i < end; i += 1) {
+    const match = /^        const ([A-Za-z_$][\w$]*) =/.exec(lines[i]);
+    if (match) declarations.push({ name: match[1], line: i + 1 });
+  }
+  assert.ok(declarations.length > 20, 'expected top-level const declarations in dock panel');
+  const violations = [];
+  for (const { name, line } of declarations) {
+    // Ignore property reads such as `result.status` and object keys such as `{ checkFix: ... }`.
+    const pattern = new RegExp('(?<![.\\w$])' + name.replace(/\$/g, '\\$') + '\\b(?!\\s*:)');
+    for (let i = start + 1; i < line - 1; i += 1) {
+      if (lines[i].trim().startsWith('//')) continue;
+      if (pattern.test(lines[i])) {
+        violations.push(`${name} declared at line ${line} but read at line ${i + 1}: ${lines[i].trim().slice(0, 120)}`);
+        break;
+      }
+    }
+  }
+  assert.deepEqual(violations, [], 'const read before declaration:\n' + violations.join('\n'));
 });

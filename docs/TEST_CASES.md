@@ -1,6 +1,6 @@
 # 代码审查插件测试用例集
 
-> 对应需求：[PRD v3.2](./PRD.md) ｜ 被测版本：`dsh-plugin-codex-review` 1.0.0（当前实现：PR 详情页内嵌双 Tab 面板、检查失败自动修复、默认只读）  
+> 对应需求：[PRD v3.5.1](./PRD.md) ｜ 被测版本：`dsh-plugin-codex-review` 1.0.0（当前实现：PR 详情页内嵌双 Tab 面板、检查失败自动修复、默认只读、审查台账与可读日志、轮次用尽后同一任务继续修复、真实 DSH 运行时渲染稳定性修复）  
 > 环境：Windows 11 / Node.js v24.22.1 / Git 2.56.0 / DSH Electron GUI  
 > 用例编号规则：`TC-<模块>-<序号>`；优先级 P0（发布阻断）、P1（核心回归）、P2（增强/边界）。
 
@@ -13,10 +13,13 @@
 | L3 原型交互 | 自包含原型的交互与视觉 | Chrome headless + CDP（Node 内置 WebSocket） | 面板、状态切换、确认合并、Esc/遮罩、窄屏、可访问性 |
 | L4 插件集成 | 同源 Host API、默认隐藏聊天控件、客户端 locale 包装 | mock Cordis ctx、真实本地 HTTP 服务、加载 `client.js` 模块工厂 | 参数映射、模型选择、文案替换、认证与输入边界 |
 | L5 实机验收 | 真实 DSH GUI、真实 Codex CLI、真实 DSH 模型 | GUI 截图/点击、真实引擎运行 | 真实环境可用性、实际模型回退 |
+| L6 真实 DSH 渲染冒烟（v3.5.1 新增，**每次测试必跑**） | 真实 React/DSH 运行时中的 `CodexReviewDockPanel` | 真实/隔离 DSH GUI + 无头浏览器或 DevTools，打开代码审查 PR 详情并捕获 `console.error` | 面板是否实际挂载、无运行时异常（尤其 TDZ / `slot entry crashed`）、基础交互可用 |
 
 **通用前置条件**：每个自动化用例使用独立临时目录、临时 Git 仓库与独立 `stateRoot`；Git 用户配置为 `Codex Review Test <test@example.com>`；不访问真实远端；结束后清理子进程与临时目录（保留失败现场供定位）。真实引擎用例使用专用临时仓库，不触碰业务仓库。
 
 **通过判定**：实际结果与期望完全一致；无未处理异常、超时或残留进程；日志/状态无敏感信息；失败用例须有缺陷记录与回归结果。
+
+> **每次测试必跑门禁（v3.5.1 起强制）**：任何一次测试（无论是否改动了 `client.js`、任何一次 `npm test`、发布前检查、DSH 升级后回归）都必须同时完成 L6 的 `TC-RENDER-01/02/03`。`npm test` 全绿、`node --check` 通过、原型测试通过**都不能替代**真实 DSH 渲染冒烟；若面板未实际出现、控制台出现 `Cannot access '...' before initialization`、`slot entry crashed` 或其他异常，本次测试直接判失败。执行步骤见第 17 节，自动化静态防回归为 `test/dock-panel.test.mjs` 的 TDZ 用例。
 
 ## 2. 引擎选择与 DSH 模型调用（ENG）
 
@@ -181,12 +184,13 @@
 | TC-E2E-03 | P0 | 无 Codex 真实 DSH 模型回退 | 临时将插件 engine 设为 dsh（或测试注入无 Codex 的 auto），在真实 DSH 会话启动审查 | 使用当前会话 provider/model；审查→修复→提交→复审通过；GUI 详情显示 DSH 引擎；恢复默认 auto 并重载 |
 | TC-E2E-04 | P1 | 真实 GUI 确认合并/暂不合并 | 对真实 awaiting_merge 任务在面板二次确认或暂不合并 | 第一次点击只进入确认态；确认后主分支含合并提交；暂不合并后不提供合并按钮；证据记录提交图 |
 | TC-E2E-05 | P1 | 兼容性静态检查 | 在 Linux/macOS 环境或代码审查中核对 `/bin/sh`、`which`、路径分隔符、SIGTERM 分支 | 代码分支完整；本次 Windows 实测通过；其他平台标注“未实机执行” |
+| TC-E2E-06 | P0 | 真实 DSH 代码审查页内嵌面板渲染（v3.5.1 新增） | 在真实/隔离 DSH 打开代码审查页，选择存在审查记录的 PR（如 `strategy #57`）进入 PR 详情；打开 DevTools/捕获 `console.error` 与页面异常；观察内嵌审查面板；再点击「正序/倒序」「审查日志」「模型设置」 | 控制台无 `Cannot access 'blockStyle' before initialization`、无 `slot entry crashed in 'shell.overlay'` 等错误；面板实际挂载并显示 PR、轮次时间线、问题编号/状态与底部按钮；排序切换、日志 Tab、模型设置可正常交互；截图与日志留存。自动化防回归：`test/dock-panel.test.mjs` 的 `dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`（收集 `CodexReviewDockPanel` 顶层 `const`，断言无任何声明前读取） |
 
 ## 10. 需求追踪矩阵
 
 | 需求 | 覆盖用例 |
 | --- | --- |
-| FR-01 入口与面板 | TC-INT-09/10/12、TC-PROTO-01~12、TC-E2E-01 |
+| FR-01 入口与面板 | TC-INT-09/10/12、TC-PROTO-01~12、TC-E2E-01、TC-E2E-06、TC-RENDER-01~03 |
 | FR-02 仓库与路径 | TC-GIT-16/17、TC-PROTO-02、TC-RAPI-02/03、TC-E2E-01 |
 | FR-03 引擎与模型 | TC-ENG-01~16、TC-PROTO-07/13/14、TC-E2E-02/03、TC-CFG-01~05 |
 | FR-04 审查输出与严重级别 | TC-REV-01~16 |
@@ -197,7 +201,7 @@
 | FR-09 工具与命令（默认关闭） | TC-INT-01~14、TC-E2E-02~04 |
 | FR-10 配置与安全 | TC-ENG-04~07、TC-ENG-15~17、TC-PROTO-13、TC-FIX-02~05、TC-GIT-04/06~09、TC-ST-11、TC-CFG-01~05 |
 | FR-11 内置 PR 卡片审查动作与选中 PR 作用域 | TC-MPR-01~05、TC-PR-13~15、TC-PRAPI-04/05、TC-PROTO-15 |
-| 非功能/可访问性/性能 | TC-ST-05/09/11/12、TC-REV-11/13、TC-PROTO-10~12 |
+| 非功能/可访问性/性能 | TC-ST-05/09/11/12、TC-REV-11/13、TC-PROTO-10~12、TC-RENDER-01~03 |
 
 ## 11. 远程 PR 审查服务（PR-REVIEW，v1.2 增补；v1.4 兼容只读与自动修复）
 
@@ -249,7 +253,7 @@
 
 ## 12. PR 审查 Host API（PR-API，v1.3 增补；v1.4 回归）
 
-> 自动化：`codex-review/test/pr-api.test.mjs`（13 个场景，全部通过）。使用真实本地 HTTP 服务、模拟 Forge 与可取消的延迟模拟 DSH 流，不调用真实模型或托管平台；真实 GUI 验收见 [TEST_REPORT.md](./TEST_REPORT.md)。
+> 自动化：`codex-review/test/pr-api.test.mjs`（15 个场景，全部通过；v3.5 新增 `continue` 动作分发与 409 冲突映射）。使用真实本地 HTTP 服务、模拟 Forge 与可取消的延迟模拟 DSH 流，不调用真实模型或托管平台；真实 GUI 验收见 [TEST_REPORT.md](./TEST_REPORT.md)。
 
 | 编号 | 优先级 | 标题 | 步骤 / 输入 | 期望结果 | 自动化映射 |
 | --- | --- | --- | --- | --- | --- |
@@ -266,10 +270,11 @@
 | TC-PRAPI-11 | P0 | Forge 临时失败保持终态 | 令 `fetchChecks` 失败后自动启动并等待；再次 auto | 首次终态 blocked 且有可读错误；后续 auto 返回同一 blocked 任务，不自动无限重试 | `failed auto review stays terminal until explicit retry` |
 | TC-PRAPI-12 | P0 | head 检查异常时保留已完成缓存 | 完成审查后令 head 检查抛错，再发 `auto` | 仍返回已完成 `issues_found` 与原 jobId；不额外调用 LLM，也不把有效缓存误报为失败 | `head-check failure keeps the last completed review` |
 | TC-PRAPI-13 | P0 | 客户端手动/自动入口与同源静态契约 | 静态检查 `client.js` | 使用同源 `/codex-review/pr-api` + `credentials:'same-origin'`；自动审查偏好默认开（`localStorage.getItem('codex-review:prAuto') !== '0'`），识别 PR 后调用 `prApi('auto', detectedUrl, selection)`；手动按钮调用 `prApi('start', target, selection, {autoFix})`；存在「开始审查」「自动审查」「发现问题后自动修复」控件；`aria-modal='false'`；不存在 `pr-backdrop` 与 `runPrCommand`；包含 `computeReviewActive`/`codeReviewNavIsActive` 页面激活回退 | `client auto-start uses same-origin API and non-modal drawer` |
+| TC-PRAPI-14 | P0 | 继续修复动作分发与冲突映射 | POST `action:'continue'` 且 `continuePr` 返回成功；再令 `continuePr` 抛出非 `max_rounds` 的状态冲突 | 成功时原样返回 `{ ok:true, snapshot }` 且只调用 `continuePr(url)` 一次；冲突映射为 HTTP 409、`error.code='conflict'`，不修改任务 | `continue action dispatches to continuePr and maps invalid state to 409` |
 
 ## 13. PR 自动修复与审查说明（PR-AUTOFIX，v1.4 新增）
 
-> 自动化：`codex-review/test/pr-autofix.test.mjs`（9 个场景，全部通过）。使用真实本地 bare Git 远端与真实 clone/commit/push，模拟 Forge `submitReview` 与可取消的 DSH 模型流；不调用真实模型或托管平台，不访问真实远端。
+> 自动化：`codex-review/test/pr-autofix.test.mjs`（9 个场景，全部通过）。v3.4 起审查说明正文改用「问题与处理结果」表 + 「审查与修复记录」逐轮列表，TC-PRAF-01/05/06/07/08 的评论断言同步更新，仍保留署名与幂等更新验证。使用真实本地 bare Git 远端与真实 clone/commit/push，模拟 Forge `submitReview` 与可取消的 DSH 模型流；不调用真实模型或托管平台，不访问真实远端。
 
 | 编号 | 优先级 | 标题 | 步骤 / 输入 | 期望结果 | 自动化映射 |
 | --- | --- | --- | --- | --- | --- |
@@ -309,3 +314,43 @@
 | TC-CFG-04 | P0 | 配置模型覆盖临时选择 | 配置 `reviewModelSelection:{provider:'cfg',model:'cfg-model'}`；请求另带 `modelSelection:{provider:'chat',model:'chat-model'}` 发起审查 | 实际 DSH 审查请求使用 `cfg/cfg-model`；未配置时才使用请求中的 `chat/chat-model` | `configured review model overrides transient selection` |
 | TC-CFG-05 | P0 | 两处面板都有可见设置 | 静态检查 `client.js` | 本地浮层与 PR 抽屉都渲染 `ModelSettings`，包含引擎下拉、Codex 模型输入、DSH provider/model/reasoningEffort 输入、保存按钮与“下次审查生效”提示；两处 `start/auto` 请求都携带保存的 engine/model | `client exposes model settings in both panels` |
 | TC-CFG-06 | P0 | PR 抽屉正确解析会话 ID | 静态检查 `client.js` 的 PR overlay | 从 `uiSession.current` 快照的 `binding.props.sessionId` 读取 SessionId，并以此调用 `loadReviewModelOptions`；不再把 renderer `key` 当作 SessionId | `PR drawer resolves session id from uiSession props` |
+
+## 16. 审查轮次问题追踪与日志可读性（TL，v3.4 新增；v3.5 补充继续修复与排序）
+
+> 设计依据：`docs/审查轮次与日志优化设计.md`；交互原型：`docs/审查轮次与日志原型.html`。自动化：`test/review-ledger.test.mjs`（22 项：纯函数台账、旧快照迁移、日志事件/保留策略/分组）、`test/review-ledger-service.test.mjs`（服务集成与七场景：passed、push_failed、fixing、round2、max_rounds、manual、continue）、`test/dock-panel.test.mjs`（16 项：主面板源码/视图断言、排序、继续修复按钮与原型交互）、`test/pr-api.test.mjs`（15 项：含 continue 分发与 409）。以下为已确认口径：阻塞项与非阻塞建议统一按「修复后复审未再报告」判定已解决；时间线默认全部展开；修复卡不展开模型原文；PR 评论同步随本期交付；日志同时保留分段开关与单事件技术详情；轮次用尽后可在同一任务追加修复预算（每次 +3、单任务上限 10）。
+
+| 编号 | 优先级 | 标题 | 步骤 / 输入 | 期望结果 | 自动化映射 |
+| --- | --- | --- | --- | --- | --- |
+| TC-TL-01 | P0 | 两轮复审通过（passed） | 首轮发现 #1 中、#2 中、#3 高；修复推送 #3 后第 2 轮复审只报告 #1；复审 headSha 为修复提交 | 第 1 轮 3 条全部保留；#3、#2 为 `resolved`，说明含「第 2 轮复审未再报告」；#1 为 `advisory`；第 2 轮卡片结论为复审通过并保留 #1；汇总含「已解决 2」「建议 1」；`logs` 兼容镜像与 `logEvents` 均存在 | `passed: two rounds keep history and resolve unreported issues by re-review` |
+| TC-TL-02 | P0 | 推送失败（push_failed） | 首轮 #3 高阻塞，修复提交已生成但 push 失败；流程停止并发布评论 | #3 为 `unresolved` 且 `reason='push_failed'`，不得为 `resolved` 或 `pending_review`；`fixRounds[0].status='push_failed'`、`pushed=false`、保留 `commitSha`；评论含推送失败原因、本地短 sha 与尚未复审；日志 error 事件含中文原因、detail 原始 git 报错进 technical | `push_failed: unresolved blocking issue is never marked resolved` |
+| TC-TL-03 | P0 | 修复进行中（fixing） | 首轮 #3 阻塞，进入自动修复；在模型返回前读取快照 | #3 为 `fixing`；`fixRounds[0].status='running'`；修复卡步骤含运行中；汇总含「修复中 1」「建议 2」；日志最后一个事件为 running；同一事件完成后原地更新、事件数不增加 | `fixing: issues and fix card show running state and finalize in place` |
+| TC-TL-04 | P0 | 第 2 轮仍存在并新增（round2） | 第 1 轮 #3 高阻塞；修复推送；第 2 轮再次报告 #3（标题轻微改写）并新增 #4 高阻塞；第 2 轮修复开始 | #3 沿用原编号，状态 `fixing`，说明含「第 2 轮复审再次报告」；#4 新编号且 `fixing`；#2 `resolved`；#1 `advisory`；第 1 轮卡片仍在；汇总含「修复中 2」「已解决 1」「建议 1」 | `round2: recurring issue keeps number, new issue gets new number` |
+| TC-TL-05 | P0 | 轮次用尽（max_rounds） | maxRounds=1，首轮修复推送后复审仍报告 #3 阻塞 | #3 为 `still_open` 且 `reason='max_rounds'`；流程结束；评论含「仍存在」或「未解决」；日志 warning 含「已达到最大修复轮次（M 轮），仍有 K 个阻塞问题」，detail 提示可继续修复追加轮次或人工处理 | `max_rounds: exhausted flow keeps still_open issues and reports warning` |
+| TC-TL-06 | P0 | 匹配单测 | 同标题不同行号/级别；轻微改写；同文件不同行号小改；不同文件同标题；无文件标题；空台账 | 同标题沿用编号；轻微改写（Dice≥阈值）沿用编号并保留首次标题、新措辞进 aliases；不同文件同标题→新编号；无文件同标题→沿用；同一轮重复报告只匹配一次并新建第二条；新编号从 1 递增不复用 | `标题与路径归一化`、`相似度阈值：同义改写可匹配，不同问题不匹配`、`匹配规则：同文件+标题/行号阈值，缺文件需更高相似度`、`多轮编号稳定：连续 5 轮改写标题不新增编号` |
+| TC-TL-07 | P0 | 状态机单测 | 覆盖阻塞/非阻塞首次报告、beginFix、推送成功、推送失败、修复失败/取消/中断、复审未再报告、复审再次报告阻塞/变为非阻塞、同 headSha 重复审查、轮次用尽、终态收敛 | 每一行转移符合 FR-13；未推送/取消/中断/轮次用尽不得 `resolved`；同一 `headSha` 重复审查不算复审；`pending_review` 只在推送成功后出现；`resolved` 仅由有复审证据的后续轮次产生 | `review-ledger.test.mjs` 中 `首轮记录…`、`同一提交重复审查…`、`完整通过链路…`、`只有已推送修复后的新提交复审才能标绿`、`推送失败…`、`修复中与暂停…`、`达到最大修复轮次…`、`取消/中断收口…`、`修复未产生改动…`、`已解决的问题在后续复审再次出现…`、`decorateRounds…` |
+| TC-TL-08 | P0 | 日志主文案不混入原始输出 | mock `runCodex` 输出英文 stdout/stderr/JSON 与错误；检查事件 text/detail/next 与 technical | 主文案为中文短句，不含原始英文/JSON 行；原始内容经清洗保留在 `technical`（超长只留尾部）；level 正确；fallback 等事件保留旧关键词；`logs` 兼容镜像仍含既有测试所需关键词 | `日志事件：主文案保持中文可读，原始输出只进 technical 并脱敏`；服务级 `push_failed`（主文案中文、Git 报错仅在 technical）与 `max_rounds` |
+| TC-TL-09 | P0 | 日志排序与保留策略 | 构造 23:59:58 与 00:00:02 的事件；超过 maxLogEvents；technical 超过 maxTechnicalChars；技术总量超 256KB | 排序按 `seq` 而非时间字符串；超限丢最旧事件但保留进行中/终态/每组首尾/全部 error；technical 超 6000 保留尾部并 `technicalTruncated=true`；总量超限清理最旧 technical | `日志保留策略：按 seq 排序，超限保留首尾/进行中/error，技术输出只留尾部`（技术总量上限由实现常量 `MAX_TECHNICAL_TOTAL_BYTES=256KB` 控制，单测覆盖单事件尾部截断与总量清理） |
+| TC-TL-10 | P0 | 旧快照兼容 | 无 `issues/logEvents` 的旧快照：clean、push_failed、max_rounds、无 reviewRounds 的极老快照；分别经迁移与面板视图渲染 | 不抛错；有 reviewRounds 时按轮次/修复重放得到正确状态（push_failed 目标为 unresolved；max_rounds 末轮阻塞为 still_open；clean 未再报告为 resolved）；无 reviewRounds 只显示「当前问题」不编造轮次/已解决；旧 `logs` 回退到「历史记录（旧格式）」分组 | `旧快照迁移：通过链路全部已解决`、`旧快照迁移：推送失败/最大轮次/运行中修复`、`旧快照迁移：issueIds 优先于标题模糊匹配`、`空台账与无问题摘要`；旧日志回退由 `dock-panel.test.mjs` 源码断言 |
+| TC-TL-11 | P0 | 兼容旧消费方 | 运行全量既有测试；检查 `snapshot.findings/blockingFindings/logs/phase/status` 语义 | 旧字段语义与结构不变；`logs` 保留关键事件镜像；既有测试全部通过（评论格式断言按新口径同步） | `npm test` 全量回归 |
+| TC-TL-12 | P0 | PR 评论同步（已提前至本期） | 分别对 passed、push_failed、max_rounds、issues_found 生成 `buildPrReviewComment` | 标题/总结正确；含「问题与处理结果」表（编号、级别、位置、问题、当前状态）与「审查与修复记录」逐轮列表；已解决写明第 N 轮复审未再报告；推送失败写明原因、本地短 sha、尚未复审；保留 marker、`---` 与署名；同 job 重复生成正文稳定（幂等） | 服务级 `passed`（两轮评论表/逐轮记录/无问题轮次）、`push_failed`（未解决+本地 sha+尚未复审）、`max_rounds`（仍存在）、`manual`（非阻塞建议）对评论正文断言；`pr-autofix`、`pr-pause-resume` 评论断言同步为新口径 |
+| TC-TL-13 | P0 | 日志界面与交互 | 面板视图模型对 passed/fixing 日志构建分组；切换关键事件/含技术输出；单条展开；空日志；旧格式；检查修复日志 | 默认只显示关键事件且技术详情折叠；`含技术输出` 展开全部并隐藏单事件按钮；单事件按钮有 `aria-expanded` 正确切换；分组按首事件 seq 排序；事件数=logEvents.length；空态「暂无运行日志」；旧格式回退；`checkFix.logEvents` 或旧 logs 正确并入 | `日志分组：…` 纯函数单测 + `dock-panel.test.mjs` 对主面板源码的分段开关/技术详情/旧格式断言 + 原型无头 Chrome 交互检查 |
+| TC-TL-14 | P1 | 视觉与窄栏 | 真实浏览器/原型 359px 宽度下 6 个场景 × 2 个 Tab；深浅主题 | 无横向溢出；文本可读；键盘可操作折叠、技术详情、分段开关、日志 Tab；时间线默认全部展开且卡片可折叠；`max_rounds` 场景底部「继续修复（再给 N 轮）」宽主按钮与次按钮换行排布 | 原型自动检查 + 本次 6 场景×2 Tab 无头实拍（记录于测试报告与 `docs/prototype-shots/`）；真实 DSH 宿主内已复验面板实际渲染与排序/日志 Tab/模型设置交互（v3.5.1，见测试报告 §10）；未在真实宿主内重跑完整 6 场景×2 Tab 截图矩阵 |
+| TC-TL-15 | P0 | 审查记录排序 | 打开含多轮审查与修复的记录；查看默认顺序；点击「正序」「倒序」；再次点击当前选项；检查问题状态、折叠状态与状态文件 | 汇总卡头部有「排序：倒序 / 正序」分段控件（`aria-pressed` 正确），**默认倒序**：最新轮次在最上，同一轮内修复卡在该轮审查卡之前；切到正序后为第 1 轮审查 → 第 1 轮修复 → 第 2 轮审查……；排序只改展示顺序，不改问题状态/折叠键/轮次数据，不写状态文件，不产生重复卡片 | `test/dock-panel.test.mjs`：`dock sorts the ledger timeline descending by default and can switch to ascending`（默认状态、构建顺序、分段控件与纯函数行为断言）+ 原型交互检查 |
+| TC-TL-16 | P0 | 轮次用尽后同一任务继续修复（continue，v3.5 新增） | `maxRounds=1`、`autoFix=true`，首轮修复推送后复审仍报告 #1 与 #3 阻塞（#2 为非阻塞建议）；流程停在 `max_rounds` 后调用 `continuePr`；再让模型在追加预算内复审通过 | 同一 `jobId`、`maxRounds` 1 → 4、`reviewRounds=3`、`fixRounds=2`；第 2 轮审查不重复调用模型（沿用已保存结论），仅追加 1 次修复与 1 次复审；#1/#3 保留原编号最终 `resolved`，#2 保持编号 `resolved`；历史轮次卡片与 `logEvents` 保留并含「追加 3 轮修复预算：上限 1 → 4 轮」与「沿用第 2 轮审查结论」；PR 评论重新发布且同一 marker 幂等更新；非法状态/只读/自动修复关闭/上限已满/远端 head 已变化均抛冲突且任务不变；追加后的预算仍用尽则再次 `max_rounds`，单任务 10 轮封顶 | `continue: same job extends budget 1 → 4, keeps issue numbers, history and republishes comment`；`pr-api` continue 分发；`dock-panel` 继续修复按钮显示条件与原型交互 |
+
+## 17. 真实 DSH 渲染冒烟门禁（RENDER，v3.5.1 新增；每次测试必跑）
+
+> **为什么单列这一节**：真实 DSH 面板消失事故的根因是 `client.js` 中 `CodexReviewDockPanel` 先读取模块级 `const blockStyle`、后声明，真实 React 渲染时触发 TDZ `ReferenceError`，DSH 捕获后移除了整个 slot。此前 `node --check` 只查语法、模拟单测不执行真实组件、原型测试运行的是独立 HTML 而不是真实 `client.js`，所以全部通过仍然漏掉了线上问题。**经验：UI 改动不能只看静态检查与模拟单测，必须在真实 DSH 运行时让组件真正挂载一次，并检查控制台与面板可见性。** 本节用例为强制门禁，不因改动范围小而跳过。
+
+| 编号 | 优先级 | 频率 | 标题 | 步骤 / 输入 | 期望结果 | 自动化 / 证据映射 |
+| --- | --- | --- | --- | --- | --- | --- |
+| TC-RENDER-01 | P0 | 每次 `npm test` 自动执行 | 顶层常量先声明后使用（静态 TDZ 防回归） | 在 `codex-review/` 执行 `node test/dock-panel.test.mjs` | `dock panel never reads a top-level const before its declaration (no render-time TDZ crash)` 通过：组件体内 71 个顶层 `const` 均不存在声明前的读取；`npm test` 退出码 0 | `test/dock-panel.test.mjs` 最后一项用例；本用例与 `npm test` 绑定，无需手工触发 |
+| TC-RENDER-02 | P0 | 每次测试必跑（完整回归 / 任意 `client.js` 改动 / DSH 升级 / 发布前） | 真实 DSH 中审查面板实际挂载，无运行时异常 | 启动真实或隔离 DSH 并加载当前插件；用真实浏览器（桌面 Chrome/Electron 或经 CDP 的无头 Chrome）打开「代码审查」页 → 选择一个存在审查记录的 PR（如 `strategy #57`）进入 PR 详情；保持 DevTools Console 或 CDP `Runtime.exceptionThrown` / `Runtime.consoleAPICalled` 监听，等待面板渲染 | 1) 面板真实出现在 PR 详情原生右栏，显示当前 PR、状态徽标、轮次时间线/问题编号/汇总或明确的空态；2) 控制台**零** `console.error`/未捕获异常，尤其无 `Cannot access '...' before initialization`、`slot entry crashed in 'shell.overlay'`；3) 面板不是被静默移除、不是仅显示 loading；4) 留存控制台无异常截图与面板截图。任一条不满足即本次测试失败 | 实机/隔离 DSH + 无头 Chrome CDP 复验记录见 `docs/TEST_REPORT.md` §10.3；对应 `TC-E2E-06`。事故前此步骤缺失，事故后为强制门禁 |
+| TC-RENDER-03 | P0 | 每次测试必跑（同 TC-RENDER-02 同一次会话内完成） | 面板基础交互无异常 | 在 TC-RENDER-02 已打开的面板中依次：点击「正序」/「倒序」；点击「审查日志」Tab；切回「代码审查」Tab；点击「模型设置」展开（不要点击保存/重新审查/继续修复等会触发真实模型或写操作的动作） | 排序切换后卡片 DOM 顺序按预期变化（倒序最新在前、正序最早在前）；日志 Tab 正常显示结构化日志或旧格式回退，无异常；模型设置表单正常展开；全程控制台仍无新增 `console.error` / 未捕获异常；面板保持可见 | 同上；本轮实机已执行排序、日志 Tab、模型设置展开，证据见 `docs/TEST_REPORT.md` §10.3 |
+
+**执行与留证要求**：
+
+1. **固定顺序**：先跑 `npm test`（含 TC-RENDER-01），再跑 TC-RENDER-02/03 的真实 DSH 冒烟；两者都通过才能报告“测试通过”。
+2. **环境**：优先使用真实 DSH 桌面窗口；无人值守时可用隔离 DSH 实例 + 无头 Chrome/CDP（不得改动用户真实 profile/PR 数据）。打开页面后先清空/记录起始时间，便于只统计本次渲染产生的错误。
+3. **失败处理**：若真实 DSH 冒烟失败，不得以单测/原型测试通过为由放行；保留控制台原始错误、堆栈、截图，修复后同时补一条能复现该异常的回归测试（静态或运行时），再重跑全部门禁。
+4. **变更范围不豁免**：即使本次只改服务端、文档或样式，也必须在完整测试时跑 TC-RENDER-02/03；这是对“以后每一次测试都测这一块”的落地口径。
