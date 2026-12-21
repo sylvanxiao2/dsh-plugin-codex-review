@@ -125,6 +125,25 @@ test('title similarity alone on a new head leaves issue identity uncertain', () 
   }
 });
 
+test('a clean re-review lists earlier blockers whose resolution remains unconfirmed', () => {
+  const prior = {
+    severity: 'high', title: 'Export leaks private records', file: 'src/export.js', line: 12,
+    description: '`exportRecords` includes data from every customer.',
+  };
+  const first = recordReview(emptyLedger(), 1, 'aaa', [prior]);
+  const pushed = completeFix(beginFix(first.ledger, 1, ['i1']), 1, ['i1'], { commitSha: 'bbb' });
+  const second = recordReview(pushed, 2, 'bbb', [{
+    ...prior, severity: 'medium', description: 'The download can expose another customer’s data.',
+  }]);
+  const ledger = finalizeLedger(second.ledger, { status: 'clean' });
+
+  assert.deepEqual(ledger.issues.map((issue) => issue.status), ['unresolved', 'advisory']);
+  assert.equal(
+    summarizeLedger(ledger, { status: 'clean' }).note,
+    '最近一轮审查未报告阻塞问题，此前的阻塞问题 #1 尚未确认解决，剩 1 条非阻塞建议。',
+  );
+});
+
 test('the same description retains the ID when lines shift across fix pushes', () => {
   let ledger = recordReview(emptyLedger(), 1, 'aaa', [A]).ledger;
   for (const [round, head, finding] of [

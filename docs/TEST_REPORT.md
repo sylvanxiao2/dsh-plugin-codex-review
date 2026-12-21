@@ -362,3 +362,9 @@ npm --prefix codex-review test
 - 服务级回归通过真实 Git 重命名验证复审沿用原编号并保留「仍存在」状态。台账回归验证重命名后存在两个候选时，两条原问题均保留为「待复审」。
 - 隔离 DSH 加载本轮插件并打开 PR 详情。当前环境拒绝连接 GitHub GraphQL，详情显示「无法读取变更请求状态」，原生 PR 渲染门禁未通过。
 - 同一 DSH 页面使用临时右栏和只读快照，验证面板挂载、正序与倒序切换、审查日志与审查代码切换及模型设置展开。CDP 捕获的 console.error 和未捕获异常均为 0。截图和记录保存在 .tmp/round9-dsh/ 下的 native-pr.png、finding.png、logs.png、settings.png 和 cdp-console.json。
+
+### 第 10 轮：摘要列出尚未确认解决的阻塞问题
+
+- `npm test` 退出码 0，面板 TDZ 检查通过。台账回归覆盖修复推送后复审仅报告一条改写的中等级建议，摘要仍列出未确认解决的原阻塞问题编号。无头 Chrome 通过现有临时脚本添加 `--no-sandbox`。
+- 隔离 DSH 加载本轮插件并进入 PR 详情。当前环境拒绝连接 GitHub GraphQL，详情显示「无法读取变更请求状态」，原生 PR 渲染门禁未通过。
+- 同一 DSH 页面使用临时右栏和只读快照，确认面板显示未确认解决的编号，并验证正序与倒序切换、审查日志与审查代码切换及模型设置展开。CDP 捕获的 `console.error` 和未捕获异常均为 0。截图与控制台记录保存在 `.tmp/round10-dsh/` 的 `native-pr.png`、`finding.png`、`logs.png`、`settings.png`、`native-console.json` 和 `cdp-console.json`。

@@ -535,7 +535,13 @@ export function summarizeLedger(ledger, job = {}) {
   const resolved = counts.resolved || 0;
   let note;
   if (['clean', 'awaiting_merge', 'merged', 'merged_local'].includes(status)) {
-    note = `阻塞问题均已解决${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
+    const unconfirmed = issues
+      .filter((issue) => issue.status !== ISSUE_STATUS.RESOLVED && issue.status !== ISSUE_STATUS.ADVISORY)
+      .map((issue) => `#${issue.no}`).join('、');
+    const conclusion = unconfirmed
+      ? `最近一轮审查未报告阻塞问题，此前的阻塞问题 ${unconfirmed} 尚未确认解决`
+      : '阻塞问题均已解决';
+    note = `${conclusion}${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
   } else if (status === 'issues_found') {
     note = `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，未开启自动修复。`;
   } else if (status === 'push_failed') {
