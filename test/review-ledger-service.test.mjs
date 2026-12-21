@@ -385,7 +385,7 @@ try {
     const url = 'https://github.com/acme/demo/pull/204';
     const forge = makeForge(repo);
     const first = { verdict: 'issues', summary: '首轮 3 个问题', findings: [ADV_A, ADV_B, HIGH] };
-    const recurring = { severity: 'high', title: 'add 返回差值而非和值', file: 'src/math.js', line: 2, description: 'add 的返回值仍是差值。', suggestion: '改为返回和。' };
+    const recurring = { ...HIGH, title: 'add 返回差值而非和值' };
     const fresh = { severity: 'high', title: 'sub 返回了错误的结果', file: 'src/math.js', line: 6, description: 'sub(5, 2) 返回 7 而不是 3。', suggestion: '改为返回 a - b。' };
     const second = { verdict: 'issues', summary: '第 2 轮复审：仍存在 #3，并新增 #4', findings: [ADV_A, recurring, fresh] };
     const clean = { verdict: 'clean', summary: '第 2 轮修复通过', findings: [] };

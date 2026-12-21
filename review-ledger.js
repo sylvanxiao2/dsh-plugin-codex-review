@@ -133,6 +133,7 @@ function validLine(value) {
 function findIssueCandidates(issues, finding, usedIds, headSha) {
   const file = normalizeFile(finding?.file);
   const line = validLine(finding?.line);
+  const description = String(finding?.description ?? '').trim();
   const matches = [];
   let bestSimilarity = 0;
   for (const issue of issues || []) {
@@ -150,20 +151,22 @@ function findIssueCandidates(issues, finding, usedIds, headSha) {
     const distance = comparable && sameFile && line !== null && issueLine !== null ? Math.abs(line - issueLine) : Infinity;
     const threshold = sameFile ? (distance <= 5 ? 0.60 : 0.72) : 0.85;
     if (similarity < threshold) continue;
-    matches.push({ issue, similarity, distance, comparable });
+    // Across heads, raw line numbers are unreliable. An unchanged description
+    // in the same file can corroborate the title match.
+    const confirmed = comparable || Boolean(sameFile && description && description === String(issue.description ?? '').trim());
+    matches.push({ issue, similarity, distance, comparable, confirmed });
     bestSimilarity = Math.max(bestSimilarity, similarity);
   }
   const best = matches.filter(({ similarity }) => bestSimilarity - similarity <= 1e-9);
   // A matching old line can point to a different issue after edits shift the file.
-  if (best.some(({ comparable }) => !comparable)) return best.map(({ issue }) => issue);
+  if (best.some(({ comparable }) => !comparable)) return best;
   const closest = Math.min(...best.map(({ distance }) => distance));
-  return best.filter(({ distance }) => distance === closest || (distance === Infinity && closest !== 0))
-    .map(({ issue }) => issue);
+  return best.filter(({ distance }) => distance === closest || (distance === Infinity && closest !== 0));
 }
 
 export function findIssueMatch(issues, finding, usedIds = new Set()) {
   const candidates = findIssueCandidates(issues, finding, usedIds);
-  return candidates.length === 1 ? candidates[0] : null;
+  return candidates.length === 1 ? candidates[0].issue : null;
 }
 
 function normalizeFindingForLedger(raw) {
@@ -201,11 +204,11 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
   for (const raw of Array.isArray(findings) ? findings : []) {
     const finding = normalizeFindingForLedger(raw);
     const candidates = findIssueCandidates(ledger.issues, finding, used, sha);
-    let issue = candidates.length === 1 ? candidates[0] : null;
+    let issue = candidates.length === 1 && candidates[0].confirmed ? candidates[0].issue : null;
     // A repeated ambiguous report still does not confirm which older issue it describes.
     const possibleMatchIds = issue
       ? issue.possibleMatchIds ?? []
-      : [...new Set(candidates.flatMap(({ id, possibleMatchIds }) => [id, ...(possibleMatchIds || [])]))];
+      : [...new Set(candidates.flatMap(({ issue: { id, possibleMatchIds } }) => [id, ...(possibleMatchIds || [])]))];
     for (const id of possibleMatchIds) ambiguousIds.add(id);
     let outcome;
     if (issue) {

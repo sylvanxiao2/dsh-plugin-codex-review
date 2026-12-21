@@ -35,7 +35,7 @@ function test(name, fn) {
 
 const A = { severity: 'high', title: 'Pending acceptance filter hides newly submitted work', file: 'src/filter.js', line: 12, description: 'blocking A', suggestion: 'fix A' };
 const A_ALT = { severity: 'high', title: 'Fix: pending acceptance filter hides newly submitted work!', file: './src\\filter.js', line: 15, description: 'blocking A again', suggestion: 'fix A again' };
-const A_PARAPHRASE = { severity: 'blocker', title: 'Pending acceptance filters are hiding newly submitted work', file: 'src/filter.js', line: 18, description: 'paraphrased A', suggestion: 'fix A' };
+const A_PARAPHRASE = { ...A, severity: 'blocker', title: 'Pending acceptance filters are hiding newly submitted work', line: 18 };
 const B = { severity: 'medium', title: 'Recorded evaluations remain marked pending', file: 'src/eval.js', line: 40, description: 'advisory B', suggestion: 'fix B' };
 const C = { severity: 'medium', title: 'Score export includes assignments excluded from project scoring', file: 'src/score.js', line: 88, description: 'advisory C', suggestion: 'fix C' };
 const D = { severity: 'low', title: 'Rename helper for clarity', file: 'src/util.js', line: 3, description: 'nit D', suggestion: 'rename' };
@@ -103,6 +103,25 @@ test('same-title findings match by line proximity on the same head', () => {
     const second = recordReview(first.ledger, 2, 'aaa', [{ ...A, line }]);
     assert.deepEqual(second.reportedIds, ['i2']);
     assert.deepEqual(second.resolvedIds, []);
+  }
+});
+
+test('title similarity alone on a new head leaves issue identity uncertain', () => {
+  const prior = { severity: 'high', title: 'Export leaks private records', file: 'src/export.js', line: 12 };
+  const first = recordReview(emptyLedger(), 1, 'aaa', [prior]);
+  const pushed = completeFix(beginFix(first.ledger, 1, ['i1']), 1, ['i1'], { commitSha: 'bbb' });
+
+  for (const finding of [
+    { ...prior, title: 'Export leaks private record counts', line: 82 },
+    { ...prior, description: 'A different export now exposes customer data.' },
+  ]) {
+    const second = recordReview(pushed, 2, 'bbb', [finding]);
+    assert.deepEqual(second.reportedIds, ['i2']);
+    assert.deepEqual(second.resolvedIds, []);
+    assert.equal(second.ledger.issues[0].status, ISSUE_STATUS.PENDING_REVIEW);
+    assert.deepEqual(second.ledger.issues[0].occurrences, first.ledger.issues[0].occurrences);
+    assert.deepEqual(second.ledger.issues[1].possibleMatchIds, ['i1']);
+    assert.deepEqual(second.ledger.issues[1].occurrences, [{ round: 2, headSha: 'bbb', outcome: 'new' }]);
   }
 });
 
