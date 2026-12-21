@@ -482,6 +482,67 @@ try {
     }
   }
 
+  for (const outcome of ['accepted', 'rejected', 'unknown']) {
+    const repo = makeRepo(`push-${outcome}`);
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
+    const service = makeService(`push-${outcome}`, { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/308';
+    const push = service.pushPrFix.bind(service);
+    const fetchChecks = forge.fetchChecks;
+    let verificationUnavailable = false;
+    let pushAttempts = 0;
+    forge.fetchChecks = async (ref) => {
+      if (verificationUnavailable) throw new Error('Remote head unavailable');
+      return fetchChecks(ref);
+    };
+    service.pushPrFix = async (job, sha) => {
+      pushAttempts += 1;
+      if (outcome !== 'rejected') {
+        await push(job, sha);
+        forge.state.headSha = sha;
+      }
+      verificationUnavailable = outcome === 'unknown';
+      throw new Error('Push connection lost');
+    };
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      let final = await service.statusPr(url, { waitSeconds: 10 });
+      const { commitSha } = final.fixRounds[0];
+      if (outcome === 'unknown') {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          assert.equal(final.status, 'paused');
+          assert.equal(final.fixRounds[0].pushed, null);
+          assert.equal(final.issues[0].status, 'fixing');
+          assert.equal(llm.reviewCalls(), 1);
+          assert.equal(forge.state.submissions.length, 1);
+          verificationUnavailable = attempt === 0;
+          await service.resumePr(url);
+          final = await service.statusPr(url, { waitSeconds: 10 });
+        }
+      }
+      assert.equal(final.status, 'clean');
+      assert.equal(pushAttempts, 1);
+      assert.equal(llm.fixCalls(), 1);
+      if (outcome === 'rejected') {
+        assert.equal(final.fixRounds[0].status, 'push_failed');
+        assert.equal(final.fixRounds[0].pushed, false);
+        assert.equal(final.pr.headSha, repo.headSha);
+        assert.equal(llm.reviewCalls(), 1);
+      } else {
+        assert.equal(final.fixRounds[0].pushed, true);
+        assert.equal(final.reviewRounds.at(-1).headSha, commitSha);
+        assert.equal(final.issues[0].status, 'resolved');
+        assert.equal(llm.reviewCalls(), 2);
+      }
+      pass(`manual advisory push rejection reconciles the ${outcome} remote result`);
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
   console.log(`All advisory fix tests passed (${passed} scenarios).`);
 } finally {
   await fs.rm(root, { recursive: true, force: true });
