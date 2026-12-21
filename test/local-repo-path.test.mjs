@@ -105,7 +105,7 @@ try {
   };
   const helpers = new Function(
     'window',
-    `${extractFunction(client, 'repoStorageKey')}\n${extractFunction(client, 'readStoredRepo')}\n${extractFunction(client, 'isRepoPathError')}\nreturn { repoStorageKey, readStoredRepo, isRepoPathError };`,
+    `${extractFunction(client, 'repoStorageKey')}\n${extractFunction(client, 'readStoredRepo')}\n${extractFunction(client, 'isRepoPathError')}\n${extractFunction(client, 'defaultRepoInput')}\n${extractFunction(client, 'normalizeRepoOverride')}\nreturn { repoStorageKey, readStoredRepo, isRepoPathError, defaultRepoInput, normalizeRepoOverride };`,
   )(fakeWindow);
   assert.equal(helpers.readStoredRepo('session-a'), 'D:\\work\\repo-a');
   assert.equal(helpers.readStoredRepo('session-b'), '', 'legacy cross-session path must be ignored');
@@ -116,10 +116,18 @@ try {
   assert.equal(helpers.isRepoPathError('网络请求超时'), false);
   pass('client reads repository paths only from the current session scope');
 
+  assert.equal(helpers.defaultRepoInput('', 'D:\\workspace'), 'D:\\workspace');
+  assert.equal(helpers.defaultRepoInput('D:\\work\\repo-a', 'D:\\workspace'), 'D:\\work\\repo-a');
+  assert.equal(helpers.normalizeRepoOverride('  D:\\workspace  ', 'D:\\workspace'), '');
+  assert.equal(helpers.normalizeRepoOverride('', 'D:\\workspace'), '');
+  assert.equal(helpers.normalizeRepoOverride('D:\\work\\repo-a', 'D:\\workspace'), 'D:\\work\\repo-a');
+  pass('panel shows session cwd by default and stores only explicit overrides');
+
   assert.doesNotMatch(client, /localStorage\.getItem\(\s*['"]codex-review:repoPath['"]\s*\)/);
   assert.match(client, /localStorage\.removeItem\(\s*['"]codex-review:repoPath['"]\s*\)/);
-  assert.match(client, /useState\(\(\) => readStoredRepo\(sessionId\)\)/);
-  assert.match(client, /if \(repoPath\) \{[\s\S]*?setRepoInput\(''\);[\s\S]*?setRepoPath\(''\);[\s\S]*?return;/);
+  assert.match(client, /useState\(\(\) => defaultRepoInput\(readStoredRepo\(sessionId\), sessionCwd\)\)/);
+  assert.match(client, /if \(repoPath\) \{[\s\S]*?setRepoInput\(sessionCwd\);[\s\S]*?setRepoPath\(''\);[\s\S]*?return;/);
+  assert.match(client, /placeholder: '默认使用当前会话工作区，可填写其他本地 Git 仓库目录'/);
   assert.match(client, /key:\s*sessionId,\s*sessionId,/);
   pass('client clears legacy and invalid stored overrides before falling back to session cwd');
 

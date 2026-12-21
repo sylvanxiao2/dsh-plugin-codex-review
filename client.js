@@ -116,6 +116,21 @@ window.__ModuleLoader__.load({
       return /不是 Git 仓库|无法访问|仓库路径|本地 Git 仓库|远端链接/.test(String(message || ''));
     }
 
+    // 输入框默认展示当前会话工作区；只有用户改成别的本地仓库时才写入覆盖值。
+    function defaultRepoInput(storedRepo, sessionCwd) {
+      const stored = String(storedRepo || '').trim();
+      const cwd = String(sessionCwd || '').trim();
+      return stored || cwd;
+    }
+
+    function normalizeRepoOverride(typed, sessionCwd) {
+      const value = String(typed || '').trim();
+      const cwd = String(sessionCwd || '').trim();
+      if (!value) return '';
+      if (cwd && value.toLowerCase() === cwd.toLowerCase()) return '';
+      return value;
+    }
+
     const panelStore = {
       open: false,
       sessionId: null,
@@ -619,8 +634,11 @@ window.__ModuleLoader__.load({
         const [historySnapshot, setHistorySnapshot] = useState(null);
         const [historyLoading, setHistoryLoading] = useState(false);
         const [historyError, setHistoryError] = useState('');
-        const [repoInput, setRepoInput] = useState(() => readStoredRepo(sessionId));
-        const [repoSelection, setRepoSelection] = useState(() => ({ path: repoInput }));
+        // 输入框显示当前会话工作区；repoPath 只保留用户显式选择的覆盖值。
+        const [repoInput, setRepoInput] = useState(() => defaultRepoInput(readStoredRepo(sessionId), sessionCwd));
+        const [repoSelection, setRepoSelection] = useState(() => ({
+          path: normalizeRepoOverride(readStoredRepo(sessionId), sessionCwd),
+        }));
         const repoPath = repoSelection.path;
         const repoSelectionRef = useRef(repoSelection);
         const [expanded, setExpanded] = useState(false);
@@ -661,6 +679,11 @@ window.__ModuleLoader__.load({
           return () => { stale = true; };
         }, [sessionId, ctx]);
 
+        // 会话目录可能比面板挂载稍晚解析出来；没有显式覆盖时同步默认显示值。
+        useEffect(() => {
+          if (!repoPath && sessionCwd) setRepoInput(sessionCwd);
+        }, [sessionCwd, repoPath]);
+
         const setRepoPath = useCallback((path) => {
           // Invalidate the previous selection before React renders the new one.
           const selection = { path };
@@ -696,11 +719,11 @@ window.__ModuleLoader__.load({
                   const key = repoStorageKey(sessionId);
                   if (key) window.localStorage.removeItem(key);
                 } catch { /* ignore */ }
-                setRepoInput('');
+                setRepoInput(sessionCwd);
                 setRepoPath('');
                 return;
               }
-              setNotice('当前会话目录不是 Git 仓库或不存在。请在「仓库路径」中填写本地 Git 仓库目录，或切换到 Git 仓库后点击「刷新」。');
+              setNotice('当前会话工作区未找到可审查的本地 Git 仓库。请在「仓库路径」中填写本地 Git 仓库目录，或切换到 Git 仓库后点击「刷新」。');
             }
           } finally {
             if (aliveRef.current && repoSelectionRef.current === repoSelection) setLoaded(true);
@@ -717,7 +740,7 @@ window.__ModuleLoader__.load({
         }, [fetchState]);
 
         const applyRepo = useCallback(() => {
-          const next = repoInput.trim();
+          const next = normalizeRepoOverride(repoInput, sessionCwd);
           const key = repoStorageKey(sessionId);
           try {
             if (key && next) window.localStorage.setItem(key, next);
@@ -726,9 +749,10 @@ window.__ModuleLoader__.load({
             // localStorage may be unavailable in privacy mode; the input still works for this session.
           }
           setError('');
+          setRepoInput(next || sessionCwd);
           if (next === repoPath) fetchState(false);
           else setRepoPath(next);
-        }, [sessionId, repoInput, repoPath, fetchState, setRepoPath]);
+        }, [sessionId, sessionCwd, repoInput, repoPath, fetchState, setRepoPath]);
 
         const saveReviewConfig = useCallback(async (next) => {
           if (configSaving) return;
@@ -913,8 +937,9 @@ window.__ModuleLoader__.load({
           h('input', {
             type: 'text',
             value: repoInput,
-            placeholder: '留空使用当前会话目录，例如 D:\\Projects\\my-app',
+            placeholder: '默认使用当前会话工作区，可填写其他本地 Git 仓库目录',
             spellCheck: false,
+            'aria-label': '仓库路径',
             onChange: (event) => setRepoInput(event.target.value),
             onKeyDown: (event) => {
               if (event.key === 'Enter') {
@@ -931,7 +956,7 @@ window.__ModuleLoader__.load({
           h('button', {
             type: 'button', disabled: busy,
             style: ghostButtonStyle(false),
-            title: '使用填写的仓库路径（留空则使用当前会话目录）',
+            title: '使用填写的仓库路径；清空或填写当前工作区路径可恢复默认',
             onClick: applyRepo,
           }, '切换'),
         );

@@ -1,7 +1,7 @@
 # 代码审查插件测试报告
 
 > 被测版本：`dsh-plugin-codex-review` 1.0.0（含 v1.4 PR 自动修复与审查说明评论、v1.5 真实 DSH 模型选择接线修复、v1.6 PR 审查历史、v1.7 本地审查 API 与默认隐藏聊天控件、v1.8 代码审查页 PR 自动识别/自动开始与手动入口保留、v1.9 PR 面板渲染隔离、v2.0 Codex 拒绝模型自动回退、v2.1 可见审查模型与额度耗尽回退、v2.2 DSH 模型目录读取修复、v2.3 多 PR 列表、v2.4 完整 PR URL 去重、v2.5 审查模型下拉框主题一致、v2.6 列表位置纠偏与选中 PR 作用域、v2.7 撤销并列侧栏并改为内置 PR 卡片动作、v2.8 PR 面板按上下文显示、v2.9 PR 面板只在代码审查页显示，以及 **v3.0 PR 审查面板内嵌右侧栏 tab + 卡片状态徽标，修复切 PR 后浮窗卡旧 PR**）
-> 对应文档：[PRD v3.6.5](./PRD.md) · [测试用例集](./TEST_CASES.md) · [交互原型](./prototype.html) · [内嵌方案设计](./PR审查面板内嵌方案设计.md) · 新增 v3.6.5 会话目录解析修复的自动化与真实 DSH 证据见 §25
+> 对应文档：[PRD v3.6.7](./PRD.md) · [测试用例集](./TEST_CASES.md) · [交互原型](./prototype.html) · [内嵌方案设计](./PR审查面板内嵌方案设计.md) · v3.6.5 会话目录解析修复的自动化与真实 DSH 证据见 §25；v3.6.7 审查面板默认显示当前会话工作区目录的证据见 §30
 > 执行日期：2026-12-17（v1.x–v2.9 回归）／2026-12-18（v3.0 静态回归）／2026-12-19（v3.0.1 打开入口修复静态检查）｜ 环境：Windows 11 / Node.js v24.22.1 / Git 2.56.0 / DSH Electron GUI `http://127.0.0.1:65459`
 
 ## 1. 结论
@@ -692,7 +692,37 @@ npm --prefix codex-review test
 - 在隔离 DSH 的真实 PR 详情中，用临时右栏和只读快照挂载本次修改的插件。验证建议确认弹层的打开和取消、轮次正序与倒序、审查日志、返回审查代码、展开模型设置。未发起修复或保存设置。CDP 记录的未捕获异常、`console.error` 和浏览器错误日志均为 0。
 - 原始 CDP 记录和截图保存在 `%TEMP%/dsh-advisory-pr-bbf9da6/`，包括 `advisory-console.json`、`advisory-dock.png`、`advisory-dialog.png`、`advisory-logs.png` 和 `advisory-settings.png`。
 
-## 26. 重推取消、远端回退与空差异复审（审查第 2 轮）
+## 30. 审查面板默认显示当前会话工作区目录（v3.6.7，2026-12-21）
+
+> 对应需求：[PRD v3.6.7](./PRD.md) FR-02、§10 验收项 33、§11 风险表；对应用例：[TEST_CASES.md](./TEST_CASES.md) 第 25 节 `TC-DEFCWD-01~06`。**结论：已实现；自动化与两次真实隔离 DSH 渲染冒烟均通过；未调用真实模型或未提交审查业务仓库。**
+
+### 30.1 修复内容
+
+- `client.js`：新增 `defaultRepoInput(storedRepo, sessionCwd)` 与 `normalizeRepoOverride(typed, sessionCwd)`，输入框默认展示当前会话工作区；未显式覆盖时传给 `state/start` 的 `repoPath` 仍为空。会话目录晚于挂载解析时通过 effect 同步输入框；失效覆盖清除后 `setRepoInput(sessionCwd)`；「切换」清空或填回当前工作区归一为无覆盖并恢复默认显示。输入框 `aria-label="仓库路径"`，占位文案「默认使用当前会话工作区，可填写其他本地 Git 仓库目录」，「切换」提示说明清空/同值恢复默认。
+- `test/local-repo-path.test.mjs`：新增 5 项断言，覆盖 `defaultRepoInput` 有/无覆盖、`normalizeRepoOverride` 空值/同值/显式路径，以及客户端渲染默认值、清理后恢复默认、新占位文案与会话键。
+- `docs/prototype.html`：交互原型同步默认目录显示、占位文案与可访问名称。
+- 本轮代码提交 `ec5c348`（`fix(codex-review): show current workspace path by default`）已 rebase 到远端审查修复 `b110239` 之上；rebase 后的本地顺序为 `ec5c348 → b110239 → aee6b93 → a1e29e3`，未手工丢弃远端变更。
+
+### 30.2 自动化验证（全部通过）
+
+- 在 `codex-review/` 执行 `npm test *> .tmp/retry-push-dsh/test-final.log`，退出码 0；日志显示全量套件、`dock panel never reads a top-level const before its declaration (no render-time TDZ crash)` 与 `PROTOTYPE_TESTS_PASSED 12` 均通过。
+- `test/local-repo-path.test.mjs` 新增 `panel shows session cwd by default and stores only explicit overrides` 通过；既有按会话隔离、旧全局键只读清理、远端链接拒绝与失效路径回退回归未受影响。
+- rebase 前后均同步源码与隔离插件副本并比对 SHA-256 一致：`client.js` 为 `D00FF9A21AD390B99394001546733E59F80350F2409E95D5C7C743419BAC97B3`，`review-service.js` 为 `0BEC2F5AF638630C8DC8660D84245B27D092F3C4857E610607C32633E25C1BB0`。
+
+### 30.3 真实 DSH 渲染冒烟（强制门禁，已通过）
+
+- **环境**：隔离工作区 `.tmp/retry-push-dsh`（独立 `DSH_HOME` 与 `CODEX_REVIEW_STATE_DIR=state-local`）。用 `run-local-smoke.ps1` 分别运行 `local-smoke.mjs` 与 `smoke.mjs`；最终复跑两项均退出码 0。隔离 DSH Host 与无头 Chrome 在 `finally` 中按 PID 停止，未触碰用户真实 DSH 宿主、真实状态目录或模型。
+- **对话顶部本地审查面板**：`local-smoke.mjs` 输出 `PASS local DSH review panel` 与 `local-smoke.mjs exit=0`。证据 [`v367-local-review-evidence.json`](./prototype-shots/v367-local-review-evidence.json)（`checkedAt: 2026-12-21T15:24:55.290Z`）记录 `repoInputValue` 为会话目录 `C:\Users\a\AppData\Local\Temp\codex-review-local-smoke`，占位文案为新的默认工作区说明；两次 `state` 请求均带该目录、HTTP 200、`ok:true,snapshot:null`，`consoleErrors: []`。截图 [`v367-local-review-panel.png`](./prototype-shots/v367-local-review-panel.png) 确认面板可见、默认目录显示、开始/刷新/设置按钮正常。刷新与轮次按钮交互未报异常。
+- **PR 详情 dock 面板**：`smoke.mjs` 输出 `initial push_failed UI passed`、`retrying UI passed`、`success UI passed`、`DSH_RETRY_PUSH_SMOKE_PASSED`、`smoke.mjs exit=0`。默认倒序 `['2','1']`、正序、审查日志、切回审查代码与模型设置展开均可用；原生 PR 详情因夹具 `example/dock-smoke` 不存在显示 Forge 自身错误，是隔离环境限制，不阻断插件面板验收。CDP 记录 [`v367-dsh-console.json`](./prototype-shots/v367-dsh-console.json) 的 `consoleErrors: []`，`calls` 为 `state → state → retry-push → state → state`，始终在页面内 mock，不触发真实模型、Git 推送或写入。截图见 [`v367-dsh-push-failed.png`](./prototype-shots/v367-dsh-push-failed.png)、[`v367-dsh-retrying.png`](./prototype-shots/v367-dsh-retrying.png)、[`v367-dsh-logs.png`](./prototype-shots/v367-dsh-logs.png)、[`v367-dsh-settings.png`](./prototype-shots/v367-dsh-settings.png)、[`v367-dsh-success.png`](./prototype-shots/v367-dsh-success.png)。
+- 未出现 `Cannot access '...' before initialization`、`slot entry crashed in 'shell.overlay'` 或面板被静默移除，满足 `TC-RENDER-01/02/03` 与 AGENTS.md 强制门禁。
+
+### 30.4 未覆盖与限制
+
+- 未用真实 Codex/DSH 模型对当前会话未提交代码做端到端实际审查；冒烟验证的是面板默认值、请求参数、可见状态与交互，真实模型审查质量不在本修复范围。
+- 隔离环境无法解析夹具指向的 GitHub 仓库，原生 PR 详情显示 Forge 自身错误；插件面板用只读快照验证，不代表真实远端数据。
+- 输入框展示当前会话目录只是显示默认值；后端的本地仓库解析、唯一嵌套仓库自动识别、多子仓库拒绝猜测与远端链接拒绝沿用 v3.6.2/v3.6.5 既有行为。
+
+## 31. 重推取消、远端回退与空差异复审（审查第 2 轮）
 
 - 回归用例覆盖取消预检时保留已跟踪和未跟踪文件、远端回退后复审最新提交且不重复推送，以及手动建议修复清空差异后通过复审并结案。
 - `npm test` 退出码为 0，Dock TDZ 检查通过。无头 Chrome 使用临时启动参数 `--no-sandbox`，两个原型测试完成后通过 CDP 关闭测试浏览器。
