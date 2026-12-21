@@ -778,3 +778,10 @@ npm --prefix codex-review test
 - 完整 `npm test` 退出码为 0，包含 Dock TDZ 检查和两套原型测试。原型浏览器临时使用 `--no-sandbox`，断言通过后经 CDP 关闭。
 - 隔离 DSH 打开「代码审查」与 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载受阻。通过临时侧栏与只读快照挂载真实插件面板，验证 PR、状态与轮次可见，以及正序、倒序、审查日志、切回审查代码和展开模型设置。CDP 捕获的 `console.error` 与未捕获异常均为 0。
 - 证据保存在 `%TEMP%/dsh-review-round5-de7709d3/`，包括面板截图 `push-failed.png`、`logs.png`、`settings.png`，原生详情截图 `native-pr.png` 及控制台截图与记录 `devtools-console.png`、`cdp-console.json`。
+
+### 手动复审评论发布异常（审查第 6 轮）
+
+- 默认 `npm test` 在原型测试的 CDP `Page.enable` 处退出。仅为临时测试浏览器添加 `--no-sandbox` 后，完整重跑退出码为 0，包含 Dock TDZ 检查与两套原型测试。
+- 建议修复集成测试模拟复审完成后 PR 评论发布抛出异常。复审通过和发现阻塞问题两种结果均保留原任务、复审记录、推送结果与问题台账，评论状态显示发布失败。
+- 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载受阻。通过临时侧栏与只读快照验证真实插件面板，确认 PR、状态与两轮记录可见。正序、倒序、审查日志、切回审查代码和展开模型设置均通过。CDP 捕获的 `console.error` 与未捕获异常均为 0。
+- 证据保存在 `%TEMP%/dsh-review-round6-a4204de9/`，包括面板截图 `push-failed.png`、`logs.png`、`settings.png`，原生详情截图 `native-pr.png` 及控制台截图与记录 `devtools-console.png`、`cdp-console.json`。

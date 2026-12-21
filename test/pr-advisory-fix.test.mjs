@@ -301,6 +301,37 @@ try {
     }
   }
 
+  for (const status of ['clean', 'issues_found']) {
+    const finding = { ...advisory, severity: 'high', title: 'New blocking issue' };
+    const reReview = status === 'clean' ? cleanReview : { verdict: 'issues', summary: finding.title, findings: [finding] };
+    const repo = makeRepo(`comment-error-${status}`);
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview, reReview], fixes: [advisoryFix] });
+    const service = makeService(`comment-error-${status}`, { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/301';
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      service.publishPrComment = async (job) => {
+        await service.update(job, { commenting: true });
+        throw new Error('simulated comment publication failure');
+      };
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, status);
+      assert.equal(final.jobId, before.jobId);
+      assert.equal(final.reviewRounds.length, 2);
+      assert.equal(final.fixRounds[0].status, 'pushed');
+      assert.equal(final.issues[0].status, 'resolved');
+      assert.equal(final.blockingFindings.length, reReview.findings.length);
+      assert.equal(final.commentStatus, 'failed');
+      assert.equal(final.commentError, 'simulated comment publication failure');
+      pass(`comment publication failure preserves completed re-review with status ${status}`);
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
   // 2. 手动修复已推送，但复审仍报告该建议 → 保持非阻塞建议，可再次修复，不影响合并。
   {
     const repo = makeRepo('still');

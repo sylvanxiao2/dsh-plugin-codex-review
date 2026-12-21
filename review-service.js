@@ -3985,40 +3985,38 @@ export class ReviewService {
             : `建议 #${issueNo} ${outcomeText}`,
           next: '发布审查说明到 PR 评论区',
         }).finish({});
-        await this.publishPrComment(job, ref);
-        return;
+      } else {
+        // 手动定向修复后的复审不进入自动修复循环：若出现新的阻塞问题，交给用户决定。
+        const ledgerFields = this.finalizeJobLedger(job, 'issues_found', { round: displayRound });
+        await this.update(job, {
+          ...ledgerFields,
+          verdict: review.verdict,
+          summary: review.summary,
+          findings: review.findings,
+          blockingFindings: blocking,
+          reviewRounds: job.reviewRounds,
+          fixRounds: job.fixRounds,
+          status: 'issues_found',
+          phase: 'done',
+          manualAdvisory: null,
+          error: null,
+          message: canContinueFix
+            ? `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题；流程停在待修复，可点击「继续修复」沿用第 ${displayRound} 轮审查结论直接修复。`
+            : `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题；未自动继续修复，请查看问题台账后人工处理或重新审查。`,
+          finishedAt: nowIso(),
+        });
+        this.log(job, canContinueFix
+          ? `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题，流程停在待修复，可点击「继续修复」直接处理`
+          : `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题，未自动继续修复`);
+        this.logEvent(job, {
+          source: 'review', round: displayRound, phase: 'finalize', level: 'warning',
+          text: `第 ${displayRound} 轮复审发现 ${blocking.length} 个阻塞问题`,
+          detail: `手动修复建议 #${issueNo} 已复审；阻塞问题：${blocking.map((item) => `${item.no ? `#${item.no} ` : ''}${item.title}`).join('；')}`,
+          next: canContinueFix
+            ? `可点击「继续修复」沿用第 ${displayRound} 轮审查结论直接处理阻塞问题`
+            : '查看问题台账，人工处理或点击「重新审查」',
+        }).finish({});
       }
-      // 手动定向修复后的复审不进入自动修复循环：若出现新的阻塞问题，交给用户决定。
-      const ledgerFields = this.finalizeJobLedger(job, 'issues_found', { round: displayRound });
-      await this.update(job, {
-        ...ledgerFields,
-        verdict: review.verdict,
-        summary: review.summary,
-        findings: review.findings,
-        blockingFindings: blocking,
-        reviewRounds: job.reviewRounds,
-        fixRounds: job.fixRounds,
-        status: 'issues_found',
-        phase: 'done',
-        manualAdvisory: null,
-        error: null,
-        message: canContinueFix
-          ? `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题；流程停在待修复，可点击「继续修复」沿用第 ${displayRound} 轮审查结论直接修复。`
-          : `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题；未自动继续修复，请查看问题台账后人工处理或重新审查。`,
-        finishedAt: nowIso(),
-      });
-      this.log(job, canContinueFix
-        ? `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题，流程停在待修复，可点击「继续修复」直接处理`
-        : `手动修复建议 #${issueNo} 后复审发现 ${blocking.length} 个阻塞问题，未自动继续修复`);
-      this.logEvent(job, {
-        source: 'review', round: displayRound, phase: 'finalize', level: 'warning',
-        text: `第 ${displayRound} 轮复审发现 ${blocking.length} 个阻塞问题`,
-        detail: `手动修复建议 #${issueNo} 已复审；阻塞问题：${blocking.map((item) => `${item.no ? `#${item.no} ` : ''}${item.title}`).join('；')}`,
-        next: canContinueFix
-          ? `可点击「继续修复」沿用第 ${displayRound} 轮审查结论直接处理阻塞问题`
-          : '查看问题台账，人工处理或点击「重新审查」',
-      }).finish({});
-      await this.publishPrComment(job, ref);
     } catch (error) {
       if (error?.name === 'PauseError' || (job.pauseRequested && (job.cancelRequested || error?.name === 'AbortError'))) {
         await this.markPrPaused(job, job.phase);
@@ -4055,11 +4053,13 @@ export class ReviewService {
         finishedAt: nowIso(),
       });
       this.log(job, `手动修复建议 #${issueNo} 后的复审失败：${reason}`);
-      try {
-        await this.publishPrComment(job, ref);
-      } catch (commentError) {
-        this.logger?.warn?.(`[codex-review] PR comment update failed after manual review failure: ${commentError?.message || commentError}`);
-      }
+    }
+    try {
+      await this.publishPrComment(job, ref);
+    } catch (error) {
+      const message = truncate(error?.message || String(error), 500);
+      this.logger?.warn?.(`[codex-review] PR comment update failed after manual review: ${message}`);
+      await this.update(job, { commentStatus: 'failed', commenting: false, commentError: message });
     }
   }
 
