@@ -233,6 +233,18 @@ test('ambiguous same-title findings keep prior entries unresolved', () => {
   }
 });
 
+test('an ambiguous finding at a renamed path leaves prior entries pending', () => {
+  const first = recordReview(emptyLedger(), 1, 'aaa', [{ ...A, line: 10 }, { ...A, line: 100 }]);
+  const pushed = completeFix(beginFix(first.ledger, 1, ['i1', 'i2']), 1, ['i1', 'i2'], { commitSha: 'bbb' });
+  const file = 'src/renamed.js';
+  const renames = new Map([['aaa', new Map([[A.file, file]])]]);
+  const second = recordReview(pushed, 2, 'bbb', [{ ...A, file }], undefined, renames);
+  assert.deepEqual(second.reportedIds, ['i3']);
+  assert.deepEqual(second.resolvedIds, []);
+  assert.deepEqual(second.ledger.issues[2].possibleMatchIds, ['i1', 'i2']);
+  assert.ok(second.ledger.issues.slice(0, 2).every(({ status }) => status === ISSUE_STATUS.PENDING_REVIEW));
+});
+
 test('首轮记录：阻塞 open、非阻塞 advisory，编号递增且无重复', () => {
   const { ledger, findings } = recordReview(emptyLedger(), 1, 'aaa', [A, B, C]);
   assert.equal(ledger.issues.length, 3);

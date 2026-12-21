@@ -356,3 +356,9 @@ npm --prefix codex-review test
 - `npm test` 重跑退出码 0，面板 TDZ 检查通过。无头 Chrome 使用现有临时预加载脚本添加 `--no-sandbox`。台账单测 34 项通过，覆盖连续两次修复推送后描述改写仍沿用编号、限定代码标识符区分不同位置，以及多个候选共享标识符时保留歧义。
 - 隔离 DSH 加载本轮插件并打开 PR 详情。当前环境拒绝连接 GitHub GraphQL，详情显示「无法读取变更请求状态」，原生 PR 渲染门禁未通过。
 - 同一 DSH 页面使用临时右栏和只读快照验证面板挂载、正序与倒序切换、审查日志与审查代码切换及模型设置展开。CDP 捕获的 `console.error` 和未捕获异常均为 0。`.tmp/round8-dsh/` 保存了 `native-pr.png`、`finding.png`、`logs.png`、`settings.png`、`native-console.json` 和 `cdp-console.json`。
+
+### 第 9 轮：跨文件重命名保留阻塞问题编号
+
+- 服务级回归通过真实 Git 重命名验证复审沿用原编号并保留「仍存在」状态。台账回归验证重命名后存在两个候选时，两条原问题均保留为「待复审」。
+- 隔离 DSH 加载本轮插件并打开 PR 详情。当前环境拒绝连接 GitHub GraphQL，详情显示「无法读取变更请求状态」，原生 PR 渲染门禁未通过。
+- 同一 DSH 页面使用临时右栏和只读快照，验证面板挂载、正序与倒序切换、审查日志与审查代码切换及模型设置展开。CDP 捕获的 console.error 和未捕获异常均为 0。截图和记录保存在 .tmp/round9-dsh/ 下的 native-pr.png、finding.png、logs.png、settings.png 和 cdp-console.json。

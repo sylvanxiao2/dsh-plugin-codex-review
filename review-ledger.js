@@ -142,14 +142,16 @@ function codeIdentity(finding, title = finding.title) {
  * - 跨提交复用编号须有同文件且一致的非空描述，或唯一的标题与代码标识符匹配。
  * - 同一提交内标题相似度相同时，用同文件行号消除歧义。
  */
-function findIssueCandidates(issues, finding, usedIds, headSha, identity = null) {
+function findIssueCandidates(issues, finding, usedIds, headSha, identity = null, renamesByHead = new Map()) {
   const file = normalizeFile(finding?.file);
   const line = validLine(finding?.line);
   const description = String(finding?.description ?? '').trim();
   const matches = [];
   for (const issue of issues || []) {
     if (!issue) continue;
-    const issueFile = normalizeFile(issue.file);
+    const previousHead = issue.occurrences?.at(-1)?.headSha;
+    const previousFile = normalizeFile(issue.file);
+    const issueFile = renamesByHead.get(previousHead)?.get(previousFile) ?? previousFile;
     if (file && issueFile && file !== issueFile) continue;
     let similarity = titleSimilarity(finding?.title, issue.title);
     const aliases = Array.isArray(issue.aliases) ? issue.aliases : [];
@@ -158,13 +160,13 @@ function findIssueCandidates(issues, finding, usedIds, headSha, identity = null)
     }
     const sameFile = Boolean(file && issueFile);
     const issueLine = validLine(issue.line);
-    const comparable = headSha === undefined || Boolean(headSha && headSha === issue.occurrences?.at(-1)?.headSha);
+    const comparable = headSha === undefined || Boolean(headSha && headSha === previousHead);
     const distance = comparable && sameFile && line !== null && issueLine !== null ? Math.abs(line - issueLine) : Infinity;
     const threshold = sameFile ? (distance <= 5 ? 0.60 : 0.72) : 0.85;
     if (similarity < threshold) continue;
     const sameDescription = Boolean(sameFile && description && description === String(issue.description ?? '').trim());
     const sameCode = Boolean(identity && similarity === 1
-      && [issue.title, ...aliases].some((title) => codeIdentity(issue, title) === identity));
+      && [issue.title, ...aliases].some((title) => codeIdentity({ ...issue, file: issueFile }, title) === identity));
     matches.push({ issue, similarity, distance, comparable, sameDescription, sameCode });
   }
   // Keep title-only candidates for ambiguity tracking when identity is uncertain.
@@ -204,7 +206,7 @@ function issueStatusForBlocking(blocking, hasFix) {
  * 记录一轮审查结果，并更新台账。
  * 返回新的台账以及带有 id/status 的发现列表（供 reviewRounds 持久化）。
  */
-export function recordReview(ledgerInput, round, headSha, findings, blockingSet = DEFAULT_BLOCKING_SEVERITIES) {
+export function recordReview(ledgerInput, round, headSha, findings, blockingSet = DEFAULT_BLOCKING_SEVERITIES, renamesByHead = new Map()) {
   const ledger = ledgerInput ? clone(ledgerInput) : emptyLedger();
   ledger.issues = Array.isArray(ledger.issues) ? ledger.issues : [];
   ledger.pushedFixRounds = Array.isArray(ledger.pushedFixRounds) ? ledger.pushedFixRounds : [];
@@ -225,7 +227,7 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
   });
   for (const [index, finding] of incoming.entries()) {
     const identity = identities[index];
-    const candidates = findIssueCandidates(ledger.issues, finding, used, sha, identityCounts.get(identity) === 1 ? identity : null);
+    const candidates = findIssueCandidates(ledger.issues, finding, used, sha, identityCounts.get(identity) === 1 ? identity : null, renamesByHead);
     const [candidate] = candidates;
     let issue = candidates.length === 1 && !used.has(candidate.issue.id)
       && (candidate.comparable || candidate.sameDescription || candidate.sameCode)
@@ -322,7 +324,7 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
       && fixRound < round);
     // 必须是「修复推送之后、基于新 headSha 的复审」；同一提交的重复审查
     // 或没有修复推送的外部提交都不足以把问题标绿。
-    if (headChanged && pushedAfter) {
+    if (headChanged && pushedAfter && renamesByHead.get(previousSha) !== null) {
       issue.status = ISSUE_STATUS.RESOLVED;
       issue.resolvedByRound = round;
       issue.resolvedHeadSha = sha;

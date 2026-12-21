@@ -494,6 +494,34 @@ try {
     }
   }
 
+  {
+    const repo = makeRepo('renamed-blocker');
+    const url = 'https://github.com/acme/demo/pull/209';
+    const file = 'src/renamed math.js';
+    const llm = makeLlm({ reviews: [
+      { verdict: 'issues', summary: 'Initial blocker', findings: [HIGH] },
+      { verdict: 'issues', summary: 'Blocker survives rename', findings: [{ ...HIGH, file }] },
+    ] });
+    const service = makeService('renamed-blocker', { forge: makeForge(repo), llm, config: { maxRounds: 1 } });
+    service.runFix = async (job) => {
+      await fs.rename(path.join(job.workspaceDir, HIGH.file), path.join(job.workspaceDir, file));
+      return 'Renamed file';
+    };
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'max_rounds');
+      assert.equal(final.fixRounds[0].status, 'pushed');
+      assert.deepEqual(final.issues.map(({ no, status, file }) => ({ no, status, file })), [
+        { no: 1, status: 'still_open', file },
+      ]);
+      assert.equal(final.reviewRounds[1].findings[0].no, 1);
+      pass('a real Git rename retains the re-reported blocker number');
+    } finally {
+      service.dispose();
+    }
+  }
+
   // TC-TL-12: manual read-only review (auto-fix disabled) still produces a consistent ledger table and comment.
   {
     const repo = makeRepo('manual');

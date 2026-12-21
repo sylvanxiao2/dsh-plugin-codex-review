@@ -1956,7 +1956,9 @@ export class ReviewService {
             detail: `${engineLabel} 已返回审查结论`,
             next: '整理本轮发现的问题',
           });
-          const recorded = recordReview(this.ledgerOf(job), displayRound, job.pr.headSha, review.findings, this.blockingSet());
+          const ledger = this.ledgerOf(job);
+          const renames = review.findings.length ? await this.reviewRenames(job, ledger) : new Map();
+          const recorded = recordReview(ledger, displayRound, job.pr.headSha, review.findings, this.blockingSet(), renames);
           Object.assign(job, this.ledgerPatch(recorded.ledger));
           review = { ...review, findings: recorded.findings };
           job.reviewRounds.push({
@@ -2378,6 +2380,38 @@ export class ReviewService {
       throw new Error(`Git ${args.slice(0, 3).join(' ')} 失败：${truncate(stripAnsi(result.stderr || result.stdout || '无输出').trim(), 1200)}`);
     }
     return result;
+  }
+
+  async reviewRenames(job, ledger) {
+    const renamesByHead = new Map();
+    const head = job.pr.headSha;
+    if (!job.workspaceDir || !head) return renamesByHead;
+    for (const issue of ledger.issues) {
+      const previousHead = issue.occurrences?.at(-1)?.headSha;
+      if (!previousHead || previousHead === head || renamesByHead.has(previousHead)) continue;
+      try {
+        const { stdout } = await execFileAsync('git', [
+          'diff', '--name-status', '-z', '--find-renames', '--diff-filter=R', previousHead, head, '--',
+        ], {
+          cwd: job.workspaceDir,
+          signal: job.abortController?.signal,
+          timeout: 60 * 1000,
+          maxBuffer: 20 * 1024 * 1024,
+          windowsHide: true,
+        });
+        const paths = stdout.split('\0');
+        const renames = new Map();
+        for (let index = 0; index + 2 < paths.length; index += 3) {
+          renames.set(paths[index + 1], paths[index + 2]);
+        }
+        renamesByHead.set(previousHead, renames);
+      } catch (error) {
+        if (job.cancelRequested || error?.name === 'AbortError') throw abortError();
+        // A failed comparison cannot confirm that a previous finding disappeared.
+        renamesByHead.set(previousHead, null);
+      }
+    }
+    return renamesByHead;
   }
 
   async preparePrWorkspace(job, pr) {
