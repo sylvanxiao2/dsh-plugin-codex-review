@@ -799,3 +799,10 @@ npm --prefix codex-review test
 - 集成测试覆盖推送被拒绝及恢复时发现远端已前进的情况。过期任务结束并提示重新审查，回归测试确认本地提交仍在工作副本中，且可从 Git bundle 中找到。远端后续提交已包含该修复时，任务记录推送成功并复审最新提交。远端状态暂时无法确认时，仍可暂停后重试核对。
 - 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照挂载真实插件面板，确认 PR、推送失败状态及两轮记录可见。正序与倒序、审查日志、切回审查代码和展开模型设置均通过，CDP 捕获的 `console.error`、未捕获异常和浏览器错误日志均为 0。
 - 证据保存在 `%TEMP%/dsh-review-r8-final/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`native-pr.png`、`devtools-console.png` 和 `cdp-console.json`。
+
+### 手动复审轮次核对（审查第 9 轮）
+
+- 已有服务集成测试覆盖第 2 轮手动修复后的复审和后续自动修复。审查历史按零基序号保存，存储值 `2` 对应台账、日志、PR 评论和面板中的第 3 轮。该条审查意见为误报，代码无需修改。
+- 默认 `npm test` 在原型测试的 CDP `Page.enable` 处退出。为隔离测试浏览器临时添加 `--no-sandbox` 后，完整重跑退出码为 0，包含 Dock TDZ 检查和两套原型测试。
+- 隔离 DSH 打开「代码审查」与 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照挂载真实面板，确认历史显示第 1、3 轮，日志显示第 3 轮。正序、倒序、审查日志、切回审查代码及展开模型设置均通过。使用全新的浏览器会话复跑后，CDP 捕获的 `console.error`、未捕获异常和浏览器错误日志均为 0。
+- 证据保存在 `%TEMP%/dsh-review-r9-round-check/`，包括 `manual-round-3.png`、`manual-logs.png`、`manual-settings.png`、`native-pr.png`、`manual-devtools-console.png` 和 `manual-cdp-console.json`。首次复跑受上一会话 DevTools 的 WebSocket 403 干扰，原始记录保存在 `manual-initial-console.json`。
