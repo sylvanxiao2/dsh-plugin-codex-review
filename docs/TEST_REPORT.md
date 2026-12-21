@@ -771,3 +771,10 @@ npm --prefix codex-review test
 - 15 项建议修复场景通过。使用本地裸仓库验证远端已接收提交时的取消和 `AbortError`，两种情况均保留未确认的推送结果，且不发布取消评论。
 - 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时右栏和只读快照挂载真实插件面板，确认 PR、状态和两轮记录可见，完成正序与倒序切换、打开审查日志、切回审查代码和展开模型设置。CDP 捕获的 `console.error` 与未捕获异常均为 0。
 - 证据保存在 `%TEMP%/dsh-manual-push-round4-bbf9da6/`，包括原生详情截图 `native-pr.png`、面板截图 `push-failed.png`、`logs.png`、`settings.png` 及控制台截图与记录 `devtools-console.png`、`cdp-console.json`。
+
+### 手动复审轮次核对（审查第 5 轮）
+
+- `reviewRounds[].round` 存储从 0 开始的审查索引。第 2 轮手动修复后，新提交的复审保存为索引 2，面板和 PR 评论显示为第 3 轮，台账与日志也使用第 3 轮。临时集成断言验证审查轮次为 1、3，且新提交、检查点、台账、复审日志和 PR 评论一致。现有服务集成测试验证继续修复可沿用该检查点。此次未修改实现。
+- 完整 `npm test` 退出码为 0，包含 Dock TDZ 检查和两套原型测试。原型浏览器临时使用 `--no-sandbox`，断言通过后经 CDP 关闭。
+- 隔离 DSH 打开「代码审查」与 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载受阻。通过临时侧栏与只读快照挂载真实插件面板，验证 PR、状态与轮次可见，以及正序、倒序、审查日志、切回审查代码和展开模型设置。CDP 捕获的 `console.error` 与未捕获异常均为 0。
+- 证据保存在 `%TEMP%/dsh-review-round5-de7709d3/`，包括面板截图 `push-failed.png`、`logs.png`、`settings.png`，原生详情截图 `native-pr.png` 及控制台截图与记录 `devtools-console.png`、`cdp-console.json`。
