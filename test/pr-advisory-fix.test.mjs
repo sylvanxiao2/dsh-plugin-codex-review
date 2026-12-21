@@ -452,21 +452,22 @@ try {
       assert.equal(paused.status, 'paused');
       const { commitSha, pushed } = paused.fixRounds[0];
       assert.ok(commitSha);
-      assert.equal(pushed, false);
+      assert.equal(pushed, null);
       if (checkpoint === 'advanced') {
         git(repo.seed, ['commit', '--allow-empty', '-m', 'Advance the PR branch']);
         git(repo.seed, ['push', 'origin', 'fix/math']);
         forge.state.headSha = git(repo.seed, ['rev-parse', 'HEAD']);
       }
       await service.resumePr(url);
-      const final = await waitTerminal(service, url);
-      assert.equal(final.status, 'clean');
+      const final = await service.statusPr(url, { waitSeconds: 10 });
+      assert.equal(final.status, checkpoint === 'advanced' ? 'paused' : 'clean');
       assert.equal(final.fixRounds.length, 1);
       assert.equal(final.fixRounds[0].commitSha, commitSha);
       assert.equal(llm.fixCalls(), 1);
       assert.equal(pushAttempts, checkpoint === 'local' ? 2 : 1);
       if (checkpoint === 'advanced') {
-        assert.match(final.fixRounds[0].error, /PR 已有新的提交/);
+        assert.equal(final.fixRounds[0].pushed, null);
+        assert.ok(final.logEvents.some((event) => event.detail?.includes('PR 已有新的提交')));
         assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), forge.state.headSha);
         assert.equal(llm.reviewCalls(), 1);
       } else {
@@ -482,7 +483,7 @@ try {
     }
   }
 
-  for (const outcome of ['accepted', 'rejected', 'unknown']) {
+  for (const outcome of ['accepted', 'rejected', 'unknown', 'cancelled', 'aborted']) {
     const repo = makeRepo(`push-${outcome}`);
     const forge = makeForge(repo);
     const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
@@ -496,11 +497,19 @@ try {
       if (verificationUnavailable) throw new Error('Remote head unavailable');
       return fetchChecks(ref);
     };
+    const interrupted = outcome === 'cancelled' || outcome === 'aborted';
     service.pushPrFix = async (job, sha) => {
       pushAttempts += 1;
+      assert.equal(job.fixRounds[0].pushed, null);
       if (outcome !== 'rejected') {
         await push(job, sha);
         forge.state.headSha = sha;
+      }
+      if (interrupted) {
+        job.cancelRequested = outcome === 'cancelled';
+        const error = new Error('Interrupted after remote accepted the push');
+        if (outcome === 'aborted') error.name = 'AbortError';
+        throw error;
       }
       verificationUnavailable = outcome === 'unknown';
       throw new Error('Push connection lost');
@@ -511,6 +520,17 @@ try {
       await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
       let final = await service.statusPr(url, { waitSeconds: 10 });
       const { commitSha } = final.fixRounds[0];
+      if (interrupted) {
+        assert.equal(final.status, 'cancelled');
+        assert.equal(final.fixRounds[0].status, 'cancelled');
+        assert.equal(final.fixRounds[0].pushed, null);
+        assert.match(final.message, /推送结果尚未确认/);
+        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), commitSha);
+        assert.equal(llm.reviewCalls(), 1);
+        assert.equal(forge.state.submissions.length, 1);
+        pass(`manual advisory preserves an unknown push result when ${outcome} after acceptance`);
+        continue;
+      }
       if (outcome === 'unknown') {
         for (let attempt = 0; attempt < 2; attempt += 1) {
           assert.equal(final.status, 'paused');

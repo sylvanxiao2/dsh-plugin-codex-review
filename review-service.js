@@ -3660,7 +3660,11 @@ export class ReviewService {
         await this.markPrPaused(job, job.phase);
         return;
       }
-      if (fixRecord?.pushed === null && !job.cancelRequested) {
+      if (job.cancelRequested || error?.name === 'AbortError') {
+        await this.handleManualAdvisoryCancelled(job, ref, { fixRecord, issueId, round });
+        return;
+      }
+      if (fixRecord?.pushed === null) {
         fixRecord.error = '无法确认手动修复是否已推送';
         this.logEvent(job, {
           source: 'fix', round, phase: 'push', level: 'warning',
@@ -3669,10 +3673,6 @@ export class ReviewService {
           next: '点击「继续审查」重新核对 PR 源分支',
         }).finish({});
         await this.markPrPaused(job, 'pushing', '无法确认手动修复是否已推送。点击「继续审查」重新核对 PR 源分支。');
-        return;
-      }
-      if (job.cancelRequested || error?.name === 'AbortError') {
-        await this.handleManualAdvisoryCancelled(job, ref, { fixRecord, issueId, round });
         return;
       }
       const reason = truncate(error?.message || String(error), 600);
@@ -3720,15 +3720,21 @@ export class ReviewService {
     const { commitSha: sha, targetIssueNo: issueNo } = fixRecord;
     if (job.pauseRequested) throw pauseError();
     if (job.cancelRequested) throw abortError();
-    if (!alreadyPushed) await this.update(job, { phase: 'pushing', message: `正在推送手动修复建议 #${issueNo} 到 PR 源分支…` });
+    if (!alreadyPushed) {
+      // Git can lose the acknowledgment after the remote accepts the commit.
+      fixRecord.pushed = null;
+      await this.update(job, {
+        phase: 'pushing',
+        message: `正在推送手动修复建议 #${issueNo} 到 PR 源分支…`,
+        fixRounds: job.fixRounds,
+      });
+    }
     let pushFailed = false;
     try {
       if (!alreadyPushed) await this.pushPrFix(job, sha);
     } catch (error) {
       if (job.pauseRequested) throw pauseError();
       if (job.cancelRequested || error?.name === 'AbortError') throw error;
-      // Git can lose the acknowledgment after the remote accepts the commit.
-      fixRecord.pushed = null;
       fixRecord.technicalError = truncate(error?.message || String(error), 1200);
       await this.update(job, { fixRounds: job.fixRounds });
       pushFailed = !(await this.reconcileManualAdvisoryCommit(job, ref, sha));

@@ -764,3 +764,10 @@ npm --prefix codex-review test
 - 使用本地裸仓库模拟推送应答丢失。回归覆盖远端已接收提交后继续复审、远端仍在基线时记录推送失败，以及远端连续不可读时保留检查点并在读取恢复后复审。已接收的提交只推送一次，修复模型也只调用一次。
 - 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 门禁仍受阻。使用只读快照及临时右栏挂载真实插件面板，确认 PR、状态及两轮记录可见。正序、倒序、审查日志、切回审查代码及展开模型设置均通过，CDP 捕获的 `console.error` 和未捕获异常均为 0。
 - 证据保存在 `%TEMP%/dsh-manual-push-round3-a8748204/`，包含原生详情截图 `native-pr.png`、面板截图 `push-failed.png`、`logs.png`、`settings.png` 和控制台截图与记录 `devtools-console.png`、`cdp-console.json`。
+
+### 手动修复推送中取消（审查第 4 轮）
+
+- 默认 `npm test` 在原型测试的 CDP `Page.enable` 处退出。仅为测试浏览器临时添加 `--no-sandbox` 后，完整重跑退出码为 0，包含 Dock TDZ 检查和两套原型测试。
+- 15 项建议修复场景通过。使用本地裸仓库验证远端已接收提交时的取消和 `AbortError`，两种情况均保留未确认的推送结果，且不发布取消评论。
+- 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时右栏和只读快照挂载真实插件面板，确认 PR、状态和两轮记录可见，完成正序与倒序切换、打开审查日志、切回审查代码和展开模型设置。CDP 捕获的 `console.error` 与未捕获异常均为 0。
+- 证据保存在 `%TEMP%/dsh-manual-push-round4-bbf9da6/`，包括原生详情截图 `native-pr.png`、面板截图 `push-failed.png`、`logs.png`、`settings.png` 及控制台截图与记录 `devtools-console.png`、`cdp-console.json`。
