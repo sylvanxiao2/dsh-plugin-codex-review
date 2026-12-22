@@ -1,0 +1,35 @@
+{
+  "consoleErrors": [],
+  "sorted": [
+    "2",
+    "1"
+  ],
+  "logRowCount": 4,
+  "initialButtons": "重新推送",
+  "retryingButtons": [
+    "⚙ 模型设置",
+    "暂停审查",
+    "终止审查",
+    "刷新状态"
+  ],
+  "successButtons": [
+    "⚙ 模型设置",
+    "重新审查",
+    "刷新状态"
+  ],
+  "calls": [
+    "state",
+    "state",
+    "retry-push",
+    "state",
+    "state"
+  ],
+  "nativeDetail": "隐藏列表\n\n变更请求不存在或没有访问权限\n\nCould not resolve to a Repository with the name 'example/dock-smoke'.\n\n重试\n在 GitHub 中打开",
+  "manualRetryText": "重新推送",
+  "manualButtons": [
+    "⚙ 模型设置",
+    "重新推送",
+    "重新审查",
+    "刷新状态"
+  ]
+}

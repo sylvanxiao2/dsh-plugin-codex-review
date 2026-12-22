@@ -124,6 +124,20 @@ function readIssueNo(body) {
   return value;
 }
 
+function readIssueIds(body) {
+  const raw = body.issueIds;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new ApiError(400, '缺少要修复的建议 ID 列表（issueIds）。');
+  }
+  if (raw.length > 100) throw new ApiError(400, '一次最多修复 100 条建议。');
+  return raw.map((value) => {
+    if (typeof value !== 'string' || !value.trim() || value.trim().length > 160) {
+      throw new ApiError(400, 'issueIds 中的建议 ID 无效。');
+    }
+    return value.trim();
+  });
+}
+
 function readJobId(body) {
   if (typeof body.jobId !== 'string' || !body.jobId.trim()) {
     throw new ApiError(400, '缺少审查历史记录 ID。');
@@ -236,7 +250,7 @@ export function createPrApiHandler(service, io = {}) {
       assertSameOrigin(req);
       const body = await readJsonBody(req);
       const action = typeof body.action === 'string' ? body.action.trim() : '';
-      if (!['auto', 'start', 'state', 'cancel', 'pause', 'resume', 'continue', 'retry-push', 'fix-advisory', 'history', 'history-detail', 'config', 'auto-start', 'auto-pause', 'auto-resume', 'auto-stop'].includes(action)) {
+      if (!['auto', 'start', 'state', 'cancel', 'pause', 'resume', 'continue', 'fix-blocking', 'retry-push', 'fix-advisory', 'fix-all-advisories', 'history', 'history-detail', 'config', 'auto-start', 'auto-pause', 'auto-resume', 'auto-stop'].includes(action)) {
         throw new ApiError(400, '不支持的 PR 审查操作。');
       }
       if (action === 'config') {
@@ -277,6 +291,7 @@ export function createPrApiHandler(service, io = {}) {
       else if (action === 'pause') snapshot = await service.pausePr(url);
       else if (action === 'resume') snapshot = await service.resumePr(url);
       else if (action === 'continue') snapshot = await service.continuePr(url);
+      else if (action === 'fix-blocking') snapshot = await service.fixBlockingPr(url);
       else if (action === 'retry-push') snapshot = await service.retryPushPr(url);
       else if (action === 'fix-advisory') {
         const issueNo = readIssueNo(body);
@@ -284,6 +299,11 @@ export function createPrApiHandler(service, io = {}) {
         const issueId = readOptionalString(body, 'issueId');
         if (!issueId) throw new ApiError(400, '缺少要修复的建议 ID（issueId）。');
         snapshot = await service.fixAdvisoryPr(url, issueNo, { jobId, issueId });
+      }
+      else if (action === 'fix-all-advisories') {
+        const jobId = readJobId(body);
+        const issueIds = readIssueIds(body);
+        snapshot = await service.fixAllAdvisoriesPr(url, { jobId, issueIds });
       }
       else snapshot = await service.cancelPr(url);
       sendJson(res, 200, {

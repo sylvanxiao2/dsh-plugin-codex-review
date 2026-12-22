@@ -40,7 +40,7 @@ test('dock panel follows the prototype structure and uses real snapshot data', (
   const panelEnd = source.indexOf('return {', panelStart);
   assert.ok(panelStart > 0 && panelEnd > panelStart, 'CodexReviewDockPanel not found');
   const panel = source.slice(panelStart, panelEnd);
-  for (const text of ['当前 PR：', '等待', '检查中', '修复中', '完成', '审查问题', '项待修复', '重新审查', '刷新状态', '审查日志']) {
+  for (const text of ['当前 PR：', '等待', '检查中', '修复中', '完成', '审查问题', '项待修复', '重新审查', '刷新状态', '轮次与日志']) {
     assert.ok(panel.includes(text), 'missing prototype text: ' + text);
   }
   assert.match(panel, /snapshot\.findings/);
@@ -72,7 +72,7 @@ test('dock separates code review and logs into two tabs with independent scrolli
   assert.match(panel, /const \[activeTab, setActiveTab\] = useState\('review'\)/);
   assert.match(panel, /'data-codex-review-tab': key/);
   assert.match(panel, /tabButton\('review', '代码审查'\)/);
-  assert.match(panel, /tabButton\('logs', '审查日志', logCount\)/);
+  assert.match(panel, /tabButton\('logs', '轮次与日志', logCount\)/);
   assert.match(panel, /if \(settingsOpen\) pane = settingsPane;\s*else if \(activeTab === 'logs'\) pane = logsPane;/);
   assert.match(panel, /ref: logRef, role: 'log', 'data-codex-review-log': 'true'/);
   assert.match(panel, /flex: '1 1 auto', minHeight: 0, overflowY: 'auto',\s*fontFamily:/);
@@ -81,6 +81,24 @@ test('dock separates code review and logs into two tabs with independent scrolli
   assert.match(panel, /setActiveTab\('review'\);\s*setSettingsOpen\(false\);/);
   assert.match(panel, /'data-codex-review-scroll': 'true'/);
   assert.match(panel, /marginTop: 14/);
+});
+
+test('dock keeps the check-fix card only in the rounds-and-logs pane', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  assert.ok(panelStart > 0 && panelEnd > panelStart, 'CodexReviewDockPanel not found');
+  const panel = source.slice(panelStart, panelEnd);
+  const reviewStart = panel.indexOf('const reviewPane = h(');
+  const logsStart = panel.indexOf("const logsPane = h('div', {");
+  const settingsStart = panel.indexOf('const settingsPane = h(');
+  assert.ok(reviewStart > 0 && logsStart > reviewStart && settingsStart > logsStart, 'pane boundaries not found');
+  const reviewPane = panel.slice(reviewStart, logsStart);
+  const logsPane = panel.slice(logsStart, settingsStart);
+  assert.match(logsPane, /'aria-label': '轮次与日志'/);
+  assert.match(logsPane, /\n\s+checkFixCard,/);
+  assert.match(logsPane, /'data-codex-review-check-fix-actions': 'true'/);
+  assert.doesNotMatch(reviewPane, /\n\s+checkFixCard,/);
+  assert.match(reviewPane, /if \(checkFixActions\) \{\s*\/\/ 检查修复卡片与操作已归入「轮次与日志」分区；代码审查分区不再重复展示。\s*return null;\s*\}/);
 });
 
 test('dock renders every review/fix round as a readable ledger timeline', () => {
@@ -204,32 +222,47 @@ test('dock exposes pause, resume and stop controls driven by the real PR snapsho
   assert.match(panel, /if \(resumableStatus\) \{\s*if \(index === 0\) return 'done';\s*if \(index === 3\) return 'idle';/);
 });
 
-test('dock offers same-task continue fixing for pending blocking work and exhausted budgets', () => {
+test('dock offers one-click fix blocking for any pending blocking work regardless of budget', () => {
   const panelStart = source.indexOf('function CodexReviewDockPanel(');
   const panelEnd = source.indexOf('return {', panelStart);
   const panel = source.slice(panelStart, panelEnd);
-  assert.match(panel, /controlReview\('continue'\)/);
-  assert.match(panel, /const canContinueFix = snapshot && snapshot\.autoFix === true && snapshot\.readOnly !== true\s*&& \(status === 'max_rounds' \|\| status === 'issues_found'\);/);
+  assert.match(panel, /controlReview\('fix-blocking'\)/);
   assert.match(panel, /const pendingBlocking = ledgerIssues\.filter\(\(issue\) => issue && \(issue\.status === 'open' \|\| issue\.status === 'still_open'\)\);/);
-  assert.match(panel, /const autoFixesCompleted = fixRounds\.filter\(\(item\) => item && item\.mode !== 'manual_advisory' && item\.pushed === true\)\.length;/);
-  assert.match(panel, /const continueBudgetExhausted = status === 'max_rounds' \|\| autoFixesCompleted >= maxRounds;/);
-  assert.match(panel, /const continueAdd = canContinueFix && continueBudgetExhausted\s*\? Math\.min\(3, Math\.max\(0, 10 - maxRounds\)\) : 0;/);
-  assert.match(panel, /const continuePending = canContinueFix && status === 'issues_found' && pendingBlocking\.length > 0\s*&& \(!continueBudgetExhausted \|\| maxRounds < 10\);/);
-  assert.match(panel, /if \(continuePending \|\| continueAdd > 0\) \{/);
-  assert.match(panel, /`继续修复（再给 \$\{continueAdd\} 轮）`/);
-  assert.match(panel, /沿用最新一轮审查结论直接修复 \$\{pendingBlocking\.length\} 个待处理阻塞问题，不追加预算、不重新调用审查模型、不新建任务/);
-  assert.match(panel, /actionBusy === 'continue' \? '正在继续…'/);
-  assert.match(panel, /actionBusy === 'continue' \? '正在继续…' : continueAdd > 0 \? `继续修复（再给 \$\{continueAdd\} 轮）` : '继续修复'/);
-  assert.match(panel, /'data-codex-review-action': 'continue'/);
+  assert.match(panel, /const canFixBlocking = Boolean\(snapshot\) && snapshot\.readOnly !== true && !canRetryPush && pendingBlocking\.length > 0;/);
+  assert.match(panel, /if \(canFixBlocking\) \{/);
+  assert.match(panel, /key: 'fix-blocking', type: 'button'/);
+  assert.match(panel, /沿用最新一轮审查结论，一次修复全部 \$\{pendingBlocking\.length\} 个未解决的阻塞问题/);
+  assert.match(panel, /不追加预算、不新建任务、不受轮次上限约束/);
+  assert.match(panel, /actionBusy === 'fix-blocking' \? '正在修复…' : '修复问题'/);
+  assert.match(panel, /'data-codex-review-action': 'fix-blocking'/);
   assert.match(panel, /style: Object\.assign\(actionStyle\('primary', actionDisabled\), \{ flexBasis: '100%' \}\)/);
   assert.match(panel, /flexWrap: 'wrap'/);
-  assert.match(panel, /canRetryPush \|\| continueAdd > 0 \|\| continuePending \? 'secondary' : 'primary'/);
-  assert.match(panel, /自动修复已开启，可点击「继续修复」沿用本轮结论直接处理/);
-  // 继续修复只出现在轮次用尽的 else 分支；运行/暂停/中断分支不得出现该按钮。
+  assert.match(panel, /canRetryPush \|\| canFixBlocking \? 'secondary' : 'primary'/);
+  // 旧版「继续修复 / 追加预算 / 重试修复」按钮逻辑必须彻底移除。
+  assert.doesNotMatch(panel, /controlReview\('continue'\)/);
+  assert.doesNotMatch(panel, /canContinueFix/);
+  assert.doesNotMatch(panel, /retryingFailedFix|continueAdd|continueBudgetExhausted|continuePending/);
+  assert.doesNotMatch(panel, /'data-codex-review-action': 'continue'/);
+  // 「修复问题」只出现在终态 else 分支；运行/暂停/中断分支不得出现该按钮。
   const elseStart = panel.indexOf("} else {\n              // 修复已提交但推送失败");
   const footerStart = panel.indexOf("return h('div', {\n              style: { flex: 'none', display: 'flex', flexWrap: 'wrap'", elseStart);
-  assert.ok(elseStart > 0 && footerStart > elseStart, 'continue branch not found');
-  assert.equal(panel.slice(0, elseStart).includes("'data-codex-review-action': 'continue'"), false);
+  assert.ok(elseStart > 0 && footerStart > elseStart, 'fix blocking branch not found');
+  assert.equal(panel.slice(0, elseStart).includes("'data-codex-review-action': 'fix-blocking'"), false);
+});
+
+test('canFixBlocking expression is executable with real null/empty values', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  const expr = "const pendingBlocking = ledgerIssues.filter((issue) => issue && (issue.status === 'open' || issue.status === 'still_open')); const canFixBlocking = Boolean(snapshot) && snapshot.readOnly !== true && !canRetryPush && pendingBlocking.length > 0; return { pendingBlocking, canFixBlocking };";
+  const evaluate = new Function('snapshot', 'ledgerIssues', 'canRetryPush', expr);
+  const open = { no: 34, status: 'still_open', severity: 'high' };
+  assert.equal(evaluate({ readOnly: false }, [open], false).canFixBlocking, true, 'unresolved blocking issue must enable fix');
+  assert.equal(evaluate(null, [open], false).canFixBlocking, false, 'missing snapshot must not throw or enable fix');
+  assert.equal(evaluate({ readOnly: true }, [open], false).canFixBlocking, false, 'read-only snapshot must not offer fix');
+  assert.equal(evaluate({ readOnly: false }, [open], true).canFixBlocking, false, 'retry-push takes precedence over fix blocking');
+  assert.equal(evaluate({ readOnly: false }, [{ no: 1, status: 'resolved' }], false).canFixBlocking, false, 'resolved issues must not enable fix');
+  assert.equal(evaluate({ readOnly: false }, [], false).canFixBlocking, false, 'empty ledger must not enable fix');
 });
 
 test('dock offers retry push for push_failed snapshots with a preserved local fix commit', () => {
@@ -237,7 +270,8 @@ test('dock offers retry push for push_failed snapshots with a preserved local fi
   const panelEnd = source.indexOf('return {', panelStart);
   const panel = source.slice(panelStart, panelEnd);
   assert.match(panel, /controlReview\('retry-push'\)/);
-  assert.match(panel, /status === 'push_failed' && snapshot && snapshot\.autoFix === true && snapshot\.readOnly !== true/);
+  assert.match(panel, /status === 'push_failed' \|\| \(status === 'clean' && manualAdvisoryPushCheckpoint\)/);
+  assert.match(panel, /const manualAdvisoryPushCheckpoint = Boolean\(lastFix && lastFix\.mode === 'manual_advisory'/);
   assert.match(panel, /lastFix\.status === 'push_failed' && lastFix\.pushed === false && Boolean\(lastFix\.commitSha\)/);
   assert.match(panel, /'data-codex-review-action': 'retry-push'/);
   assert.match(panel, /actionBusy === 'retry-push' \? '正在重新推送…' : '重新推送'/);
@@ -253,13 +287,52 @@ test('dock offers retry push for push_failed snapshots with a preserved local fi
   assert.equal(panel.slice(0, elseStart).includes("'data-codex-review-action': 'retry-push'"), false);
 });
 
-test('prototype demonstrates continue fixing in the same task with budget event and preserved rounds', () => {
+test('dock offers retry push for manual advisory push failure while the review stays clean', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  const exprStart = panel.indexOf('const lastFix = fixRounds.length ? fixRounds[fixRounds.length - 1] : null;', panel.indexOf("} else {\n              // 修复已提交但推送失败"));
+  const exprEnd = panel.indexOf('if (canRetryPush) {', exprStart);
+  assert.ok(exprStart > 0 && exprEnd > exprStart, 'canRetryPush expression not found');
+  const evaluate = new Function('status', 'snapshot', 'fixRounds', `${panel.slice(exprStart, exprEnd)}\nreturn canRetryPush;`);
+  const fix = { mode: 'manual_advisory', status: 'push_failed', pushed: false, commitSha: 'c7e13ce0e81d84170bf73849cb6fba8abb837655', targetIssueNo: 1 };
+  const base = { autoFix: true, readOnly: false };
+  assert.equal(evaluate('clean', base, [fix]), true, 'manual advisory push_failed on a clean review must offer retry push');
+  assert.equal(evaluate('clean', { autoFix: false, readOnly: false }, [fix]), true, 'manual advisory retry does not require autoFix');
+  assert.ok(!evaluate('clean', base, []), 'clean review without a checkpoint must not offer retry push');
+  assert.ok(!evaluate('clean', { autoFix: true, readOnly: true }, [fix]), 'read-only review must not offer retry push');
+  assert.ok(!evaluate('clean', base, [{ ...fix, commitSha: null }]), 'missing local commit must not offer retry push');
+  assert.equal(evaluate('push_failed', base, [{ ...fix, mode: undefined }]), true, 'automatic fix push_failed keeps its retry button');
+  assert.ok(!evaluate('clean', base, [{ ...fix, status: 'fix_failed' }]), 'failed manual fix without commit must not offer retry push');
+});
+
+test('dock explains why the failed fix card stopped and points to one-click fix blocking', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  // 失败轮次统一由「修复问题」按钮兜底，不再有单独的「重试修复」按钮。
+  assert.match(panel, /const canFixBlocking = Boolean\(snapshot\) && snapshot\.readOnly !== true && !canRetryPush && pendingBlocking\.length > 0;/);
+  assert.doesNotMatch(panel, /retryingFailedFix|canContinueFix|continueAdd/);
+  // 失败卡片按原因区分超时、报错和“确实没有改动”，不再一律说未产生改动。
+  assert.match(panel, /const failedTimedOut = failedRaw\.includes\('超时'\);/);
+  assert.match(panel, /const failedNoChange = !failedRaw \|\| \/未产生任何文件改动\|没有产生可用的文件改动\|未产生可提交的改动\/\.test\(failedRaw\);/);
+  assert.match(panel, /const failedThisFix = failedOutcome && !manualFix && status === 'blocked' && lastFixRound\s*&& Number\(fix\.round\) === Number\(lastFixRound\.round\) && lastFixRound\.pushed !== true;/);
+  assert.match(panel, /'本轮修复超时，尚未提交或推送'/);
+  assert.match(panel, /'本轮修复失败，尚未提交或推送'/);
+  assert.ok(panel.includes("'本轮修复未产生可提交的改动'"));
+  assert.match(panel, /'本轮修复超时终止，尚未提交或推送；阻塞问题仍未解决。'/);
+  assert.match(panel, /'本轮修复失败，尚未提交或推送；阻塞问题仍未解决，流程已停止。'/);
+  assert.match(panel, /可点击「修复问题」重新执行本轮修复（沿用当前审查结论，不重新审查、不追加预算）/);
+  assert.match(panel, /if \(fix\.engine === 'dsh' && !manualFix\) tags\.push\(dockTag\('DSH 模型修复', 'blue'\)\);/);
+});
+
+test('prototype demonstrates one-click fix blocking in the same task with preserved rounds', () => {
   const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
-  assert.match(prototype, /label:'继续修复（再给 3 轮）',cls:'primary wide',action:'continue'/);
-  assert.match(prototype, /if \(t\.dataset\.action === 'continue'\) \{\s*state\.cur = 'continued';/);
+  assert.match(prototype, /label:'修复问题',cls:'primary wide',action:'fix-blocking'/);
+  assert.match(prototype, /if \(t\.dataset\.action === 'fix-blocking'\) \{\s*state\.cur = 'continued';/);
   assert.match(prototype, /DATA\.continued = \{/);
-  assert.match(prototype, /追加 3 轮修复预算：上限 2 → 4 轮/);
-  assert.match(prototype, /沿用第 2 轮审查结论，进入后续修复/);
+  assert.match(prototype, /一键修复：沿用第 2 轮审查结论，一次修复全部未解决阻塞问题/);
+  assert.match(prototype, /不受轮次上限约束/);
   assert.match(prototype, /\.btn\.wide\{flex-basis:100%\}/);
   assert.match(prototype, /\.dock-foot\{display:flex;flex-wrap:wrap;gap:8px/);
   const continued = prototype.slice(prototype.indexOf('DATA.continued = {'));
@@ -267,9 +340,10 @@ test('prototype demonstrates continue fixing in the same task with budget event 
   assert.match(continued, /type:'review', round:3/);
   assert.match(continued, /ledgerSub:'3 轮审查 · 2 轮修复'/);
   assert.match(continued, /id:'#3'[\s\S]*?st:'resolved'[\s\S]*?id:'#2'[\s\S]*?st:'resolved'/);
+  assert.doesNotMatch(continued, /text:'追加 3 轮修复预算/);
 });
 
-test('prototype offers same-task continue fixing for pending blocking work after a manual advisory re-review', () => {
+test('prototype offers same-task one-click fix blocking after a manual advisory re-review', () => {
   const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
   assert.match(prototype, /DATA\.advisory_blocking = \{/);
   assert.match(prototype, /DATA\.advisory_continued = \{/);
@@ -278,15 +352,15 @@ test('prototype offers same-task continue fixing for pending blocking work after
   assert.ok(blockingStart > 0 && continuedStart > blockingStart, 'new advisory blocking prototype scenarios not found');
   const blocking = prototype.slice(blockingStart, continuedStart);
   assert.match(blocking, /badge:\{ tone:'red', text:'待修复 1' \}/);
-  assert.match(blocking, /label:'继续修复',cls:'primary wide',action:'continue'/);
+  assert.match(blocking, /label:'修复问题',cls:'primary wide',action:'fix-blocking'/);
   assert.match(blocking, /id:'#4', title:T\.D, sev:'高', sevCls:'high', st:'open'/);
-  assert.match(blocking, /自动修复已开启且预算未用尽/);
+  assert.match(blocking, /不受轮次上限约束/);
   assert.match(blocking, /无需重新审查/);
   assert.match(blocking, /未自动继续修复/);
-  assert.match(prototype, /const continueFromAdvisory = state\.cur === 'advisory_blocking';/);
-  assert.match(prototype, /if \(t\.dataset\.action === 'continue'\) \{\s*state\.cur = 'continued';\s*if \(continueFromAdvisory\) \{\s*state\.cur = 'advisory_continued';/);
-  assert.match(prototype, /同一任务继续自动修复：沿用第 3 轮审查结论，不追加预算/);
-  assert.match(prototype, /<li><b>继续修复<\/b>：达到轮次上限时追加 3 轮预算/);
+  assert.match(prototype, /const fixBlockingFromAdvisory = state\.cur === 'advisory_blocking';/);
+  assert.match(prototype, /if \(t\.dataset\.action === 'fix-blocking'\) \{\s*state\.cur = 'continued';\s*if \(fixBlockingFromAdvisory\) \{\s*state\.cur = 'advisory_continued';/);
+  assert.match(prototype, /同一任务一键修复：沿用第 3 轮审查结论，一次修复全部未解决阻塞问题，复审后停下/);
+  assert.match(prototype, /<li><b>修复问题（v3\.7\.0 需求变更）<\/b>：只要存在未解决的阻塞问题/);
   const continuedEnd = prototype.indexOf('DATA.retry_pushing = {');
   assert.ok(continuedEnd > continuedStart, 'end of new advisory continued prototype scenario not found');
   const continued = prototype.slice(continuedStart, continuedEnd);
@@ -296,7 +370,7 @@ test('prototype offers same-task continue fixing for pending blocking work after
   assert.match(continued, /id:'#4', title:T\.D, sev:'高', sevCls:'high', st:'resolved'/);
   assert.match(prototype, /不追加修复预算 · 不重新调用审查模型/);
   assert.match(continued, /不出现「追加 3 轮修复预算」事件/);
-  assert.match(prototype, /第 3 轮修复开始：处理 1 个阻塞问题（#4）/);
+  assert.match(prototype, /修复问题：沿用第 3 轮审查结论，一次修复全部未解决阻塞问题/);
   assert.doesNotMatch(continued, /text:'追加 3 轮修复预算/, 'advisory continue path must not append budget');
 });
 
@@ -361,6 +435,34 @@ test('prototype demonstrates manual advisory fix with confirmation, targeted fix
   assert.match(prototype, /建议 #1 仍存在，保持非阻塞建议/);
   assert.match(prototype, /不会自动继续修复；复审仍报告，因此不标为已解决/);
   assert.match(still, /ledgerSub:'3 轮审查 · 2 轮修复'/);
+});
+
+test('prototype demonstrates manual advisory push failure retry push and single targeted review (v3.6.11)', () => {
+  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const start = prototype.indexOf('DATA.manual_push_failed = {');
+  const reviewing = prototype.indexOf('DATA.manual_retry_reviewing = {');
+  const passed = prototype.indexOf('DATA.manual_retry_passed = {');
+  const stateMarker = prototype.indexOf('/* ================= 状态 ================= */');
+  assert.ok(start > 0 && reviewing > start && passed > reviewing && stateMarker > passed, 'v3.6.11 prototype scenarios not found in order');
+  const failed = prototype.slice(start, reviewing);
+  const retrying = prototype.slice(reviewing, passed);
+  const done = prototype.slice(passed, stateMarker);
+  assert.match(failed, /badge:\{ tone:'green', text:'审查通过' \}/);
+  assert.match(failed, /type:'fix', round:2, manual:true, state:\{tone:'red',text:'推送失败'\}/);
+  assert.match(failed, /手动修复提交 3d9a6f2 已保存在本地工作副本，尚未推送、尚未复审/);
+  assert.match(failed, /buttons:\[ \{label:'重新推送',cls:'primary',action:'retry-push'\}/);
+  assert.match(failed, /events:advisoryFixPushFailedLogs\(\)/);
+  assert.match(retrying, /type:'review', round:3, verdict:\{tone:'blue',text:'定向复审中',spin:true\}/);
+  assert.match(retrying, /仅复审建议 #1/);
+  assert.match(retrying, /events:advisoryRetryPushLogs\(\)/);
+  assert.match(done, /type:'review', round:3, verdict:\{tone:'green',text:'定向复审通过'\}/);
+  assert.match(done, /不进入自动修复循环/);
+  assert.match(done, /events:advisoryRetryReviewLogs\(\)/);
+  assert.match(prototype, /const manualRetry = state\.cur === 'manual_push_failed';/);
+  assert.match(prototype, /state\.cur = manualRetry \? 'manual_retry_reviewing' : 'retry_pushing';/);
+  assert.match(prototype, /state\.cur = 'manual_retry_passed'/);
+  assert.match(prototype, /<li><b>重新推送（v3\.6\.11 需求调整）<\/b>/);
+  assert.match(prototype, /手动定向修复推送失败/);
 });
 
 test('dock is a normal card that fills the native rail width', () => {
@@ -447,4 +549,60 @@ test('dock panel never reads a top-level const before its declaration (no render
     }
   }
   assert.deepEqual(violations, [], 'const read before declaration:\n' + violations.join('\n'));
+});
+
+test('dock panel never dereferences pendingFix before its null guard (no shell.overlay slot crash)', () => {
+  // Real DSH renders CodexReviewDockPanel on initial PR load with pendingFix === null.
+  // Reading `pendingFix.no` / `.nos` / `.title` before the `pendingFix ? ... : null`
+  // modal guard throws "Cannot read properties of null (reading 'no')" and DSH
+  // removes the whole `shell.overlay` slot entry, hiding the review panel.
+  const panelStart = source.indexOf('function CodexReviewDockPanel(props) {');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  const exprStart = panel.indexOf('const fixAll = Boolean(pendingFix');
+  const exprEnd = panel.indexOf('const fixDialog = pendingFix ?');
+  assert.ok(exprStart > 0 && exprEnd > exprStart, 'fix dialog pre-guard expressions not found');
+  const evaluate = new Function('pendingFix', `${panel.slice(exprStart, exprEnd)}\nreturn { fixDialogTitle, fixDialogBody };`);
+  assert.deepEqual(evaluate(null), { fixDialogTitle: '', fixDialogBody: '' });
+  assert.equal(evaluate({ no: 3, title: '建议三' }).fixDialogTitle, '修复建议 #3');
+  assert.ok(evaluate({ no: 3, title: '建议三' }).fixDialogBody.includes('建议三'));
+  assert.equal(evaluate({ kind: 'all', nos: [1, 2], titles: ['A', 'B'] }).fixDialogTitle, '修复全部非阻塞建议（2 条）');
+  assert.ok(evaluate({ kind: 'all', nos: [1, 2], titles: ['A', 'B'] }).fixDialogBody.includes('A；B'));
+});
+
+test('dock panel offers one-click fix for all fixable advisories in the latest round', () => {
+  assert.match(source, /prApi\('fix-all-advisories', prUrl, undefined, \{ jobId, issueIds \}\)/);
+  assert.match(source, /const fixableAdvisories = status === 'clean'/);
+  assert.match(source, /fixableAdvisories\.length >= 2/);
+  assert.match(source, /'data-codex-review-action': 'fix-all-advisories'/);
+  assert.match(source, /'data-codex-review-action': fixAll \? 'fix-all-advisories-confirm' : 'fix-advisory-confirm'/);
+  assert.match(source, /onClick: \(\) => \(fixAll \? controlFixAllAdvisories\(pendingFix\) : controlFixAdvisory\(pendingFix\)\)/);
+  assert.match(source, /fixAll \? '开始批量修复' :/);
+  const elseStart = source.indexOf("} else {\n              // 修复已提交但推送失败");
+  assert.ok(elseStart > 0, 'terminal action branch not found');
+  const buttonPos = source.indexOf("'data-codex-review-action': 'fix-all-advisories'", elseStart);
+  const restartPos = source.indexOf("'data-codex-review-action': 'restart'", elseStart);
+  assert.ok(buttonPos > elseStart && restartPos > buttonPos, 'batch fix button must appear beside re-review in the terminal branch');
+});
+
+test('prototype demonstrates one-click fix for all advisories with a single fix and re-review', () => {
+  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const start = prototype.indexOf('DATA.advisory_batch = {');
+  const fixing = prototype.indexOf('DATA.advisory_batch_fixing = {');
+  const stateStart = prototype.indexOf('/* ================= 状态 ================= */');
+  assert.ok(start > 0 && fixing > start && stateStart > fixing, 'batch fix prototype scenarios not found in order');
+  const initial = prototype.slice(start, fixing);
+  assert.match(initial, /fixableAdvisories:2/);
+  assert.match(initial, /label:'✎ 修复全部建议（2 条）',cls:'primary wide',action:'fix-all'/);
+  assert.match(initial, /第 2 轮复审仍有 2 条非阻塞建议（#1、#2）/);
+  const inProgress = prototype.slice(fixing, stateStart);
+  assert.match(inProgress, /state:\{tone:'blue',text:'修复中',spin:true\}/);
+  assert.match(inProgress, /一次手动修复全部非阻塞建议 #1、#2/);
+  assert.match(inProgress, /只做一轮定向复审/);
+  assert.match(prototype, /const batchBtn = d\.fixableAdvisories >= 2/);
+  assert.match(prototype, /function openFixAllModal\(d\)\{/);
+  assert.match(prototype, /'修复全部非阻塞建议（' \+ items\.length \+ ' 条）'/);
+  assert.match(prototype, /if \(t\.dataset\.action === 'fix-all'\) \{\s*openFixAllModal\(d\);/);
+  assert.match(prototype, /if \(pending\.kind === 'all'\) \{\s*closeFixModal\(\);\s*state\.cur = 'advisory_batch_fixing'/);
+  assert.match(prototype, /<li><b>一键修复全部建议<\/b>/);
 });

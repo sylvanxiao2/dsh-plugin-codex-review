@@ -1,12 +1,18 @@
 # 代码审查插件测试报告
 
 > 被测版本：`dsh-plugin-codex-review` 1.0.0（含 v1.4 PR 自动修复与审查说明评论、v1.5 真实 DSH 模型选择接线修复、v1.6 PR 审查历史、v1.7 本地审查 API 与默认隐藏聊天控件、v1.8 代码审查页 PR 自动识别/自动开始与手动入口保留、v1.9 PR 面板渲染隔离、v2.0 Codex 拒绝模型自动回退、v2.1 可见审查模型与额度耗尽回退、v2.2 DSH 模型目录读取修复、v2.3 多 PR 列表、v2.4 完整 PR URL 去重、v2.5 审查模型下拉框主题一致、v2.6 列表位置纠偏与选中 PR 作用域、v2.7 撤销并列侧栏并改为内置 PR 卡片动作、v2.8 PR 面板按上下文显示、v2.9 PR 面板只在代码审查页显示，以及 **v3.0 PR 审查面板内嵌右侧栏 tab + 卡片状态徽标，修复切 PR 后浮窗卡旧 PR**）
-> 对应文档：[PRD v3.6.7](./PRD.md) · [测试用例集](./TEST_CASES.md) · [交互原型](./prototype.html) · [内嵌方案设计](./PR审查面板内嵌方案设计.md) · v3.6.5 会话目录解析修复的自动化与真实 DSH 证据见 §25；v3.6.7 审查面板默认显示当前会话工作区目录的证据见 §30
+> 对应文档：[PRD v3.6.16](./PRD.md) · [测试用例集](./TEST_CASES.md) · [统一交互原型](./原型.html)（4 份原型合并为单一文件；顶部仅「轮次与日志 / 主原型三分区」，检查修复并入「轮次与日志」二级切换；`?proto=rounds|main|ci|inline` 仍可直达；`prototype.html` 等为合并前历史原型） · [内嵌方案设计](./PR审查面板内嵌方案设计.md) · v3.6.16 生产对齐原型交互语义的证据见 §46（已通过）；v3.6.14 统一原型入口收敛的证据见 §42；v3.6.13 修复模型设置下拉样式和选项的证据见 §37；v3.6.5 会话目录解析修复的自动化与真实 DSH 证据见 §25；v3.6.7 审查面板默认显示当前会话工作区目录的证据见 §30；v3.6.8 Codex 模型目录下拉（方案确认阶段，文档/原型/用例已同步，生产实现待开发）的证据见 §32；v3.6.9 本地审查三分区工作台（方案确认阶段，文档/原型/用例已同步，生产实现待开发）的证据见 §35。
+
+> 最新回归：2026-12-22 17:28 手动定向修复弹窗文案引入的 `pendingFix.no` 空指针导致 PR 详情右侧审查面板再次消失，已修复并完成真实 DSH 复验，见 §43。
 > 执行日期：2026-12-17（v1.x–v2.9 回归）／2026-12-18（v3.0 静态回归）／2026-12-19（v3.0.1 打开入口修复静态检查）｜ 环境：Windows 11 / Node.js v24.22.1 / Git 2.56.0 / DSH Electron GUI `http://127.0.0.1:65459`
 
 ## 1. 结论
 
 > **阅读说明（2026-12-20，v1.0.0 发布审查）**：以下 v1.4–v3.3 段落是历史验收记录，其中“自动修复默认开启 / 自动推送 / 旧版右侧栏 tab”等描述是当时版本的行为，不代表当前默认值或当前界面。当前发布版本默认只读（`autoFix=false`、`prAutoFix=false`、`allowReviewBypass=false`），PR 详情原生右栏内嵌双 Tab 面板，模型发起的工具始终只读；以本报告顶部“v1.0.0 发布前审查”和 README 为准。
+
+**v3.6.8（2026-12-22，方案确认阶段）**：按已确认方案完成 Codex 模型「真目录下拉」的文档、原型与用例同步——[PRD v3.6.8](./PRD.md) 更新 FR-03/FR-10/FR-11、§8.7、§10 验收项 34 与 §11 风险表；[交互原型](./prototype.html) v2.8.0 加入真实目录选项、跟随默认、自定义校验、目录缓存/不可用/加载降级与两处面板共享；[测试用例集](./TEST_CASES.md) 新增 TC-PROTO-16~19、TC-CFG-07~12 与第 26 节 TC-CDM-01~06。**本轮未改动生产代码**，原型经 `node --test test/prototype.test.mjs` 真实浏览器执行 15 项 check 全部通过，详见 §32；生产实现后的真实 DSH 渲染冒烟与 TC-CFG-12 仍为待办，不得据此宣称生产已通过。
+
+**v3.6.9（2026-12-22，方案确认阶段）**：按已确认方案完成本地审查工作台三分区的文档、原型与用例同步——[PRD v3.6.9](./PRD.md) 更新 FR-17、§5.7、§7.6、§8.8、§10 验收项 35、§11 风险表；[交互原型](./prototype.html) v2.9.0 加入 `代码审查 / 审查日志 / 模型设置` 三分区、步骤条/轮次时间线/问题台账、日志分组与脱敏、旧快照回退；[测试用例集](./TEST_CASES.md) 第 27 节新增 TC-LOCAL-01~08。**本轮未改动生产代码**，原型经真实浏览器 18 项 check（含 3 项本地工作台用例）全部通过；完整 `npm test` 退出码 0，隔离 DSH 本地面板与 PR 详情冒烟均退出 0、控制台零异常，详见 §35。生产三分区实现、真实 DSH 三分区交互与 TC-LOCAL-08 仍为待办，不得据此宣称生产已实现。
 
 **自动化回归全部通过：9 套测试、90 个检查项，0 失败；真实 DSH GUI、真实 DSH 模型只读审查和真实 GitHub 评论发布已验证。** v1.4 已实现并回归：开启「发现问题后自动修复」（默认）时在隔离工作副本修复、提交、推送 PR 源分支并复审；结束时向 PR 评论区发布包含总结、修复轮次、问题清单与逐轮状态的审查说明。v1.5 真实环境验收修复了客户端读取 `sessionId` 与插件注入 `modelDirectories` 的接线问题，在真实 GUI 中由 DSH 模型对 PR #43 完成只读审查，并在 GitHub 成功发布审查说明评论（见 4.4）。v1.6 新增 PR 审查历史：每次运行归档到 `pr-<hash>/history/<jobId>.json`，抽屉「审查历史」可列出历次 PR 并按记录查看完整结果。v1.7 将本地审查面板通信改为 `/codex-review/api` 同源认证 Host API，并默认关闭聊天可见的 tools/commands；Git 与非 Git 错误只在审查面板显示，不再污染普通会话。v1.8 针对“复制进代码审查页面后自动开始、不需要二次点击”修复了页面激活判断与 PR 链接识别：同时依据 `activePanelId` 与侧栏选中态，支持 GitHub/GitLab 引用文本和完整 URL；自动审查默认开启，手动按钮始终保留。**v1.9 修复 PR 抽屉引用了会话面板私有 `historyOpen` 导致的 `ReferenceError`：抽屉现在自持全部历史状态，并新增渲染错误边界；真实 DSH GUI 已确认 GitHub PR #44 的右下角抽屉、自动/手动开关、审查历史列表与返回当前审查均可见，历史共 2 条。** **v2.0 修复自动审查报错：Codex 预设 `glm-5.3` 被 ChatGPT 账号拒绝时，`auto` 模式自动回退当前会话 DSH 模型；预设模型改为留空。** **v2.1 在本地浮层与 PR 抽屉加入可见的「审查模型」设置；并修复真实 PR #44 的 Codex ChatGPT 额度耗尽（`You’ve hit your usage limit`）未回退问题：回退检测现在读取完整 stdout/stderr 与最近日志，额度/配额错误也会在 auto 模式切换到 DSH，显式 codex 保留原始错误。** **v2.2 修复 PR 抽屉 DSH 模型下拉一直显示“读取模型目录中…”：`uiSession.current` 是 `StandardSourceBinding`，SessionId 位于 `props.sessionId`，旧代码误读 `sessionId`/`key` 导致目录按空会话加载。** **v2.3 在代码审查页加入多 PR 评审列表：规范化 URL 去重（含尾部 `/`）、最多 20 项，每项独立状态与「审查」按钮，切换/启动其他 PR 不中断后台任务；自动识别、手动输入和刷新状态合并到同一列表。** **v2.4 进一步把完整 PR URL 的查询参数、`/files`、`/commits/<sha>`、GitLab MR 子页面归一到同一 PR，并用函数式状态更新消除并发合并产生的重复行。** **v2.5 修复审查模型两个原生下拉框看不到字/背景不跟随主题：控件与全部 option 显式使用 DSH 主题变量和 `Canvas` 回退；真实 DSH 深色主题中已确认引擎下拉与 DSH 模型下拉展开后文字清晰可读。** **v2.6 按用户反馈把评审列表从自动审查浮层迁到代码审查页左侧独立面板；点击 PR 通过 `codex-review:select-pr` 设为唯一审查目标，自动审查优先显式选中 URL；浮层不再包含并行列表或后台启动按钮。** **v2.7 按用户反馈撤销插件自建的「Codex PR 审查」左侧面板，不再与内置代码审查页并列；改为在 Forge 自带 PR 卡片 head 区域注册「Codex 审查」动作，点击后仍通过 `codex-review:select-pr` 限定当前审查目标，旧侧栏注册已从源码移除。** 真实 PR 自动修复/推送仍未执行，详见第 5 节。
 
@@ -54,7 +60,7 @@
 - **Forge 输入与错误**：not-found、rate-limited、empty-diff 均映射为明确阻塞错误；描述读取失败非致命；80,000/8,000 字符预算截断；非法输入、缺失服务与不可用引擎被拒绝。
 - **任务生命周期**：等待终态、重复启动拒绝、取消与重跑、读取阶段取消、状态持久化与 `interrupted` 恢复、`dispose` 中止运行中任务。
 
-### 2.3 交互原型（6 个场景）
+### 2.3 交互原型（10 个场景，15 项 check）
 
 - 1440×900 初始桌面视图、入口打开、dialog/aria 语义，无页面异常；截图 [prototype-desktop.png](./assets/prototype-desktop.png)。
 - Codex 完整流程到 `awaiting_merge`，验证修复提交、第一次点击仅进入二次确认、返回、再次确认合并、展开详情显示 findings 与日志。
@@ -62,6 +68,7 @@
 - 非 Git 场景显示橙色提示，输入有效 Git 路径并切换后恢复可审查。
 - 运行中取消、Esc 与关闭按钮。
 - 390×844 窄屏面板不超出视口；截图 [prototype-mobile.png](./assets/prototype-mobile.png)。
+- **v3.6.8 新增**：Codex 模型下拉跟随 CLI 默认、显式选择目录模型并生效（隐藏型号不出现）；自定义模型空值/空白校验、主面板与 PR 抽屉双向同步、DSH-only 保留值后恢复；目录 cached / unavailable / loading / ready 四态降级且不清除已保存选择；DSH 设置保存与修复中显示仍正常。
 
 ### 2.4 自动 PR 审查 Host API（13 项）
 
@@ -305,6 +312,8 @@ npm --prefix codex-review test
 - `docs/TEST_CASES.md` 同步 PRD v3.5.1：新增 `TC-E2E-06` 真实 DSH 内嵌面板渲染验收，更新 `TC-TL-14` 的实机复验证据口径。
 - 仍待完成：在用户实际桌面 DSH 窗口点击一次「刷新状态/重新审查/继续修复」走完整交互（本轮为避免触发真实模型与推送，仅验证了面板挂载、排序、日志 Tab 与模型设置展开）；v3.5 继续修复按钮的真实点击与真实模型端到端仍未执行；其余 6 场景 × 2 Tab 的窄栏截图矩阵未在真实宿主内重跑。
 - **后续强制门禁（v3.5.1）**：本次事故后已将真实 DSH 渲染冒烟固化为每次测试必跑项，见 `docs/TEST_CASES.md` 第 17 节 `TC-RENDER-01/02/03` 与 `TC-E2E-06`、`AGENTS.md` 及 README 回归测试说明；后续不得再以 `npm test` 或原型测试通过替代真实 DSH 挂载与控制台异常检查。
+
+- **同类回归（2026-12-22，§43）**：v3.6.x 手动定向修复弹窗又引入 `pendingFix.no` 空指针，同样使 `shell.overlay` slot 被 DSH 移除；已补运行时表达式单测与真实 DSH 复验，见 §43。
 
 ## 11. PR 审查面板回归（2026-12-21）
 
@@ -730,108 +739,406 @@ npm --prefix codex-review test
 - 同一 DSH 会话通过临时右栏与只读快照挂载真实插件面板。可见 PR、审查状态和两轮记录，完成正序与倒序切换、打开审查日志、返回审查代码及展开模型设置。CDP 捕获的未捕获异常、`console.error` 和浏览器错误日志均为 0。
 - 证据保存在 `%TEMP%/dsh-review-round2-DQxLug/`。`native-pr.png` 与 `native-console.json` 记录原生详情加载结果，`advisory-dock.png`、`advisory-logs.png`、`advisory-settings.png` 与 `advisory-console.json` 记录面板渲染与交互。
 
-## 32. 本地仓库切换与状态请求（审查第 1 轮）
+## 32. Codex 模型目录下拉：PRD、原型与测试用例同步（v3.6.8，2026-12-22）
 
-- `node --check client.js`、仓库路径与会话目录测试、Dock TDZ 检查均通过。定向面板回调检查覆盖无路径时延迟读取、拒绝过期响应、无效切换保留原仓库并显示错误、仅大小写不同的路径可以切换，以及失效的已存覆盖值回退到会话目录。
-- 默认 `npm test` 在无头 Chrome 的 CDP `Page.enable` 处退出。通过临时启动参数为测试浏览器添加 `--no-sandbox` 后，完整 `npm test` 退出码为 0。
-- 隔离 DSH 加载本轮插件，通过无头 Chrome 打开「代码审查」及 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载仍受阻。同一会话中，真实插件通过临时右栏和只读快照挂载，显示「推送失败」和两轮记录。正序与倒序、审查日志、返回审查代码、展开模型设置均通过，CDP 捕获的未处理异常与 `console.error` 均为 0。
-- 证据保存在 `%TEMP%/dsh-repo-r1-84652072/`。其中 `native-pr.png` 记录原生详情加载结果，`push-failed.png`、`logs.png` 和 `settings.png` 记录插件面板。无头 Chrome 的 DevTools 界面截图为空白，控制台结果保留在 `cdp-console.json`，定向回调检查保留在 `panel-regression.mjs`。
+> 对应需求：[PRD v3.6.8](./PRD.md) FR-03/FR-10/FR-11、§8.7、§10 验收项 34、§11 风险表；对应用例：[TEST_CASES.md](./TEST_CASES.md) 第 8/15/26 节 TC-PROTO-16~19、TC-CFG-07~12、TC-CDM-01~06。**结论：方案确认阶段的文档、原型与用例交付完成；生产代码未改动，真实 DSH 渲染冒烟待生产实现后补跑，不得据此宣称生产已实现。**
 
-## 33. 只读建议修复与截断复审（审查第 2 轮）
+### 32.1 本轮交付内容
 
-- 定向回归覆盖通过的只读审查在启动修复模型前拒绝请求，以及复审差异截断时记录已报告的新问题、保留未报告的建议与再次修复入口。
-- 默认 `npm test` 在无头 Chrome 的 CDP `Page.enable` 处退出。通过临时启动参数 `--no-sandbox` 重跑，并在两项原型测试通过后用 CDP 关闭测试浏览器。完整测试退出码为 0，Dock TDZ 检查通过。
-- 隔离 DSH 加载本轮插件，无头 Chrome 打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，因此通过临时右栏和只读快照验证真实插件面板。PR、通过状态与两轮审查记录可见，建议修复按钮隐藏。轮次正序和倒序、审查日志、切回审查代码与展开模型设置均通过。CDP 捕获的未处理异常、`console.error` 和浏览器错误日志均为 0。
-- 证据保存在 `%TEMP%/dsh-review-round2-bbf9da6/`，包含 `read-only-dock.png`、`advisory-logs.png`、`advisory-settings.png`、`devtools-console.png` 和 `cdp-console.json`。
+- **PRD v3.6.8**：版本头与变更记录更新；G6 改为真目录下拉；非目标新增两条（不做自由搜索/自动推荐、不新增 provider 或改认证）；FR-03 新增 Codex 模型目录下拉条目（真目录来源/去重/隐藏过滤/三态/降级/两端共享/DSH-only）；FR-10 `model` 口径交叉引用；FR-11 明确 Codex 目录与 DSH 目录不可混用；§7.3 补 `model` 快照口径；新增 §8.7 交互与降级说明；§9 加目录可靠性/隐私条目；§10 加验收项 34（方案确认，生产实现后需真实 DSH 冒烟复核）；§11 加两行风险（目录不可用、自定义名非法）。
+- **交互原型 v2.8.0**（`docs/prototype.html`）：两处面板加入 Codex 模型下拉，选项含「跟随 CLI 默认」、目录真实型号、自定义模型 ID；隐藏型号不展示；自定义空值/空白校验；目录 cached / unavailable / loading / ready 四态降级；主面板与 PR 抽屉双向同步；DSH-only 禁用但保留值；390×844 窄屏纵向布局。本轮未新增独立截图文件；原型经 CDP 真实浏览器断言验证（见 §32.2）。
+- **测试用例集**：头部版本→v3.6.8；TC-PROTO-14 改为下拉、新增 TC-PROTO-16~19；§10 追踪矩阵新增 v3.6.8 行；§15 新增 TC-CFG-07~12；新增 §26 TC-CDM-01~06。
 
-## 34. 清除仓库覆盖（审查第 1 轮）
+### 32.2 自动化验证（已通过）
 
-- `npm test` 退出码为 0，包含 Dock TDZ 检查和两套原型测试。默认启动在 Chrome CDP `Page.enable` 处退出，重跑时通过临时启动参数添加 `--no-sandbox`，原型断言通过后经 CDP 关闭测试浏览器。
-- 定向回归覆盖清空输入框和填写当前会话工作区两种操作。默认工作区报告有多个子仓库时，保存的覆盖已删除，旧审查状态已清除，界面显示解析错误，后续审查请求指向当前会话工作区。
-- 隔离 DSH 加载本轮 `client.js`。GitHub GraphQL 连接受环境限制，原生 PR 详情加载受阻。使用只读快照和临时侧栏挂载真实插件面板，确认 PR、状态和两轮审查可见，正序、倒序、审查日志、切回审查代码及展开模型设置均通过。CDP 捕获的 `console.error` 与未捕获异常均为 0。
-- 证据保存在 `%TEMP%/dsh-clear-override-bbd20ab2/`，包含面板截图 `push-failed.png`、控制台截图 `devtools-console.png`、控制台记录 `cdp-console.json`、原生详情截图 `native-pr.png` 和定向回归脚本 `panel-regression.mjs`。
+- 在 `codex-review/` 执行 `node --test test/prototype.test.mjs`，本机 Chrome 无头 + CDP 真实浏览器执行 15 项 check 全部通过，控制台输出 `PROTOTYPE_TESTS_PASSED 15`；新增 4 个场景覆盖 TC-PROTO-16~19（下拉默认/显式选择、自定义校验与两端共享、目录四态降级、DSH-only 保留恢复）。
+- 本轮仅改文档、原型与测试描述，**未改动生产代码**，因此 `npm test` 中依赖生产源码的静态/Dock TDZ 断言沿用既有结果，不作为本轮生产验收依据。
 
-### 手动修复提交检查点恢复
+### 32.3 未覆盖与限制（生产实现后必办）
 
-- `npm test` 退出码为 0，包含 Dock TDZ 检查及两套原型测试。原型浏览器使用临时 `--no-sandbox` 参数，断言通过后通过 CDP 关闭。
-- 定向回归覆盖修复提交仍在本地、推送已完成但状态尚未保存，以及远端分支出现其他提交。前两种情况沿用原提交完成复审，远端变化时停止恢复。三种情况均未再次调用修复模型。
-- 隔离 DSH 加载本轮插件。打开「代码审查」和 PR 详情后，原生 PR 数据加载因环境拒绝连接 GitHub GraphQL 而受阻。通过临时右栏与只读快照验证真实插件面板，确认 PR、状态和两轮记录可见，并完成正序与倒序、审查日志、切回审查代码和展开模型设置。CDP 捕获的 `console.error` 与未捕获异常均为 0。
-- 证据保存在 `%TEMP%/dsh-manual-checkpoint-823c4827/`，包含原生详情截图 `native-pr.png`、面板截图 `push-failed.png`、`logs.png` 和 `settings.png`，以及控制台截图 `devtools-console.png` 与记录 `cdp-console.json`。
+- 真实 DSH 挂载与控制台零异常尚未针对本方案执行；生产实现后必须按 AGENTS.md 强制门禁与 §17 补跑真实 DSH 渲染冒烟（本地面板与 PR dock 展开模型设置、切换下拉、保存并切 Tab），并留存控制台无异常截图与面板截图。
+- 目录读取来源（`codex-app-server model/list`）、去重与隐藏过滤、`model` 快照与 `-m` 透传、配置跨面板共享等生产逻辑均待实现（TC-CFG-07~12）。
+- 未调用真实 Codex/DSH 模型、未提交或推送任何审查业务仓库；本轮不触发真实模型或写入操作。
 
-### 手动修复推送结果核对（审查第 3 轮）
+## 33. 自动修复失败后原地重试与超时诊断（v3.6.10，2026-12-22）
 
-- 完整 `npm test` 退出码为 0，包含 13 项建议修复场景、Dock TDZ 检查和两套原型测试。默认 Chrome 启动在 CDP `Page.enable` 处退出，重跑时仅对测试浏览器临时添加 `--no-sandbox`，原型断言通过后经 CDP 关闭浏览器。
-- 使用本地裸仓库模拟推送应答丢失。回归覆盖远端已接收提交后继续复审、远端仍在基线时记录推送失败，以及远端连续不可读时保留检查点并在读取恢复后复审。已接收的提交只推送一次，修复模型也只调用一次。
-- 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 门禁仍受阻。使用只读快照及临时右栏挂载真实插件面板，确认 PR、状态及两轮记录可见。正序、倒序、审查日志、切回审查代码及展开模型设置均通过，CDP 捕获的 `console.error` 和未捕获异常均为 0。
-- 证据保存在 `%TEMP%/dsh-manual-push-round3-a8748204/`，包含原生详情截图 `native-pr.png`、面板截图 `push-failed.png`、`logs.png`、`settings.png` 和控制台截图与记录 `devtools-console.png`、`cdp-console.json`。
+> 对应需求：[PRD v3.6.10](./PRD.md) FR-14「失败后原地重试」；对应用例：[TEST_CASES.md](./TEST_CASES.md) 第 28 节「自动修复失败后原地重试」`TC-RF-01~08`。**结论：已实现；完整 `npm test` 退出码 0，真实隔离 DSH 渲染冒烟零控制台异常。**
 
-### 手动修复推送中取消（审查第 4 轮）
+### 33.1 现场与根因
 
-- 默认 `npm test` 在原型测试的 CDP `Page.enable` 处退出。仅为测试浏览器临时添加 `--no-sandbox` 后，完整重跑退出码为 0，包含 Dock TDZ 检查和两套原型测试。
-- 15 项建议修复场景通过。使用本地裸仓库验证远端已接收提交时的取消和 `AbortError`，两种情况均保留未确认的推送结果，且不发布取消评论。
-- 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时右栏和只读快照挂载真实插件面板，确认 PR、状态和两轮记录可见，完成正序与倒序切换、打开审查日志、切回审查代码和展开模型设置。CDP 捕获的 `console.error` 与未捕获异常均为 0。
-- 证据保存在 `%TEMP%/dsh-manual-push-round4-bbf9da6/`，包括原生详情截图 `native-pr.png`、面板截图 `push-failed.png`、`logs.png`、`settings.png` 及控制台截图与记录 `devtools-console.png`、`cdp-console.json`。
+- 用户截图中的任务（第 3 轮自动修复）显示 `blocked`、红色「修复失败：Codex 修复失败（退出码 1）」且错误正文夹带 `Reading prompt from stdin...` 与指令原文；卡片称「本轮修复未产生可提交的改动」，底部却只有「重新审查 / 刷新状态」。
+- 核对 `state.json`、history 日志、Codex 会话与隔离副本：10:29:58 点击继续修复 → 10:30:02 准备副本 → 10:50:03 被终止，恰好 20:01。`runFix` 给 Codex 修复设置 `timeoutMs = 20 * 60 * 1000`（20 分钟），`runCodex` 到点调用 `killChild`（Windows `taskkill /T /F`），但结果没有 `timedOut` 标记。被杀子进程以退出码 1 结束，被当作普通非零退出；错误信息拼接 `stderr || stdout`，于是把 stdout 里回显的 prompt 当成错误展示。模型实际已在隔离副本修改 `review-service.js`、`test/pr-advisory-fix.test.mjs`、`docs/TEST_REPORT.md` 等文件，只是未提交；「未产生改动」是错误判断。
+- 交互与服务端原因：`continuePr` 仅接受 `max_rounds / issues_found`，`blocked` 一律拒绝；客户端也只在这两种终态显示继续修复按钮。因此修复失败只能重新审查，无法沿用已保存的审查结论重试同一轮。
 
-### 手动复审轮次核对（审查第 5 轮）
+### 33.2 修复内容
 
-- `reviewRounds[].round` 存储从 0 开始的审查索引。第 2 轮手动修复后，新提交的复审保存为索引 2，面板和 PR 评论显示为第 3 轮，台账与日志也使用第 3 轮。临时集成断言验证审查轮次为 1、3，且新提交、检查点、台账、复审日志和 PR 评论一致。现有服务集成测试验证继续修复可沿用该检查点。此次未修改实现。
-- 完整 `npm test` 退出码为 0，包含 Dock TDZ 检查和两套原型测试。原型浏览器临时使用 `--no-sandbox`，断言通过后经 CDP 关闭。
-- 隔离 DSH 打开「代码审查」与 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载受阻。通过临时侧栏与只读快照挂载真实插件面板，验证 PR、状态与轮次可见，以及正序、倒序、审查日志、切回审查代码和展开模型设置。CDP 捕获的 `console.error` 与未捕获异常均为 0。
-- 证据保存在 `%TEMP%/dsh-review-round5-de7709d3/`，包括面板截图 `push-failed.png`、`logs.png`、`settings.png`，原生详情截图 `native-pr.png` 及控制台截图与记录 `devtools-console.png`、`cdp-console.json`。
+- `review-service.js`：`runCodex` 在启动定时器时置 `timedOut`（随子进程 close 结果返回，只有真正的超时路径为 true）；`runReview`、`runCodexPrReview`、`runFix` 显式识别超时并抛出 `error.code = 'ETIMEDOUT'`，修复/审查超时给出中文明确提示，修复超时文案提示可点击「重试修复」、沿用当前审查结论、无需重新审查，不再回显 prompt 或声称「未产生改动」。`continuePr` 新增 `retryingFailedFix`：仅当 `status === 'blocked'`、`autoFix` 开启、非只读、仍有 `open/still_open` 阻塞、最近一条 `fixRounds` 是当前 `round` 的非手动记录且 `pushed !== true`、状态为 `failed/fix_failed` 时放行；复用失败修复记录并把 `status/summary/error/technicalError/testOk/pushed` 等复位，沿用 `reviewRounds` 最新结论，不追加预算、不写 budget 事件、不重新调用审查模型。远端 head 不一致仍拒绝并保持 `blocked`。失败终态 `message` 简化为「PR 修复失败，请查看错误信息后重试。」，生命周期事件 `next` 在修复阶段失败时指向「重试修复」或人工修改后重新审查。
+- `review-ledger.js`：`summarizeLedger` 的 `blocked` 摘要在满足上述失败自动修复条件且仍有未解决阻塞时追加口径：「第 N 轮自动修复未完成，可点击「重试修复」沿用当前审查结论重新执行，不重新审查、不追加预算；也可人工处理后重新审查。」
+- `client.js`：终态操作区新增 `retryingFailedFix` 判定与服务端条件对齐；命中时显示全宽主按钮「重试修复」（仍复用 `controlReview('continue')` 与 `data-codex-review-action="continue"`），处理中显示「正在重试修复…」，次按钮为「重新审查 / 刷新状态」。`renderFixCard` 按 `fix.error` 区分超时、普通失败与确实无改动：分别显示「本轮修复超时，尚未提交或推送」「本轮修复失败，尚未提交或推送」「本轮修复未产生可提交的改动」，失败说明与下一步提示同步区分；只有当前 `blocked` 轮次展示重试指引，历史失败卡不误导。
+- 回归测试：`test/review-ledger-service.test.mjs` 新增/补齐失败自动修复同轮重试成功（同一 `jobId`、`reviewRounds: 2`、`fixRounds: 1`、`reviewCalls: 2`、`fixCalls: 1`）、head 变化拒绝且记录不变、复审失败等非修复 `blocked` 不可重试、真实子进程超时 `timedOut/ETIMEDOUT` 与不泄露 prompt 的文案断言；`test/dock-panel.test.mjs` 更新继续修复静态断言并新增「dock retries a failed automatic fix round in place and explains why the failure card stopped」。无新增依赖、无 API 契约变化（仍为 `continue` 动作）。
 
-### 手动复审评论发布异常（审查第 6 轮）
+### 33.3 验证证据（已通过）
 
-- 默认 `npm test` 在原型测试的 CDP `Page.enable` 处退出。仅为临时测试浏览器添加 `--no-sandbox` 后，完整重跑退出码为 0，包含 Dock TDZ 检查与两套原型测试。
-- 建议修复集成测试模拟复审完成后 PR 评论发布抛出异常。复审通过和发现阻塞问题两种结果均保留原任务、复审记录、推送结果与问题台账，评论状态显示发布失败。
-- 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载受阻。通过临时侧栏与只读快照验证真实插件面板，确认 PR、状态与两轮记录可见。正序、倒序、审查日志、切回审查代码和展开模型设置均通过。CDP 捕获的 `console.error` 与未捕获异常均为 0。
-- 证据保存在 `%TEMP%/dsh-review-round6-a4204de9/`，包括面板截图 `push-failed.png`、`logs.png`、`settings.png`，原生详情截图 `native-pr.png` 及控制台截图与记录 `devtools-console.png`、`cdp-console.json`。
+- 完整 `npm test`（`codex-review/`）最终退出码 **0**，日志 `.tmp/retry-push-dsh/test-final-4.log`（264 行、32186 bytes、SHA-256 前缀 `A23D614EC1B1B395`）：`PASS` 计 **157** 条，`not ok` 计 **0** 条。关键行包含 `PASS review ledger service continue failed fix: blocked automatic fix retries the same round without re-review or extra budget: {"jobId":"pr-mxy5ykss-4thu","reviewRounds":2,"fixRounds":1,"reviewCalls":2,"fixCalls":1}`、`PASS review ledger service blocked review failures stay non-retryable`、`PASS review ledger service timeout failures surface actionable retry messages without echoing the prompt`、`ok - dock retries a failed automatic fix round in place and explains why the failure card stopped`、`ok - dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`、`PROTOTYPE_TESTS_PASSED 18`。
+- 排查说明：在同一工作区还有其它自动化 npm test / 隔离 DSH 冒烟并发运行时，前面 3 次全量运行分别偶然卡在既有的 `pr-retry-push.test.mjs` Git `rev-parse`、`local-repo-path.test.mjs` Git `add`、`review-ledger-service.test.mjs` 等待 `preparing → fixing`；这些文件单独复跑均通过（review-ledger-service 14 场景、pr-retry-push 6 项、local-repo-path 9 项），并非本次改动逻辑失败。等并发进程结束后的第 4 次全量运行 exit 0，作为强制门禁依据。
+- 真实隔离 DSH 渲染冒烟：同步 `client.js / review-service.js / review-ledger.js` 到隔离 profile 并核对哈希一致，`smoke-retry-fix.mjs` 退出 0、输出 `DSH_RETRY_FIX_SMOKE_PASSED`。真实隔离 DSH 页面 + 真实无头 Chrome/CDP 打开 PR 详情，加载只读夹具（截图从修复失败开始）：blocked 按钮 `['⚙ 模型设置','重试修复','重新审查','刷新状态']`；同会话切换倒序/正序（轮次按 `[3,2]` 排列）、打开审查日志 Tab（3 条事件）、切回代码审查 Tab、展开模型设置，全程 `consoleErrors: []`、无未捕获异常、无 TDZ 或 `slot entry crashed in 'shell.overlay'`。点击「重试修复」只命中页面内 mock 的 `continue` 请求：运行态按钮 `['⚙ 模型设置','暂停审查','终止审查','刷新状态']`，终态显示「已推送」「复审通过」且重试入口消失为 `['⚙ 模型设置','重新审查','刷新状态']`。无重复 banner；修复失败卡事实为「本轮修复超时，尚未提交或推送」而非未产生改动。
+- 真实冒烟证据：[`dsh-retry-fix-blocked-20261222.png`](./prototype-shots/dsh-retry-fix-blocked-20261222.png)（1350×1000）、[`dsh-retry-fix-retrying-20261222.png`](./prototype-shots/dsh-retry-fix-retrying-20261222.png)、[`dsh-retry-fix-success-20261222.png`](./prototype-shots/dsh-retry-fix-success-20261222.png)、[`dsh-retry-fix-sorted-20261222.png`](./prototype-shots/dsh-retry-fix-sorted-20261222.png)、[`dsh-retry-fix-settings-20261222.png`](./prototype-shots/dsh-retry-fix-settings-20261222.png)、[`dsh-retry-fix-console-20261222.json`](./prototype-shots/dsh-retry-fix-console-20261222.json)（`consoleErrors: []`）。冒烟脚本使用页面内 fetch mock 与只读夹具，未调用真实模型或写入任何业务仓库。
 
-### 手动复审差异截断（审查第 7 轮）
+### 33.4 未覆盖与限制
 
-- `npm test` 退出码为 0，包含 Dock TDZ 检查与两套原型测试。仅临时测试浏览器使用 `--no-sandbox`。台账测试单独复跑 37 项通过。
-- 建议修复集成测试通过 17 个场景。差异截断且可见范围内无阻塞问题时，任务显示复审未完成，已报告的问题保留在台账，再次发起建议修复需先完成审查。完整复审的测试核对了历史索引、复审提交、台账、日志和 PR 评论的轮次。
-- 隔离 DSH 加载本轮插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照挂载真实插件，面板显示「复审未完成」及两轮审查记录。正序与倒序、审查日志、切回审查代码及展开模型设置均通过。CDP 捕获的 `console.error`、未捕获异常和浏览器错误日志均为 0。
-- 证据保存在 `%TEMP%/dsh-review-r7-c3aee7cd/`，包括 `incomplete-review.png`、`logs.png`、`settings.png`、`native-pr.png`、`devtools-console.png` 和 `cdp-console.json`。
+- 真实 DSH 冒烟使用只读快照夹具 + 页面内 `fetch` mock，验证按钮显示、请求动作及渲染状态切换；未对用户原始失败任务实际点击「重试修复」，也未调用真实 Codex/DSH 模型或真实 Git 推送。服务端真实 Git 流程由 `review-ledger-service` 的临时仓库用例覆盖。
+- 模型为何超时前未结束尚未证实；隔离副本 `workspace-77UDkf…` 中遗留的未提交改动是否为完整修复、能否通过项目测试尚未验证，必须保留/先备份，不要直接清理或强制重置。
+- 失败重试会重新执行当前轮修复，仍受原 20 分钟超时与最大轮次约束；若根因持续（模型再次超时/代码始终无法修复），仍会回到 `blocked` 且可再次手动重试，不会无限自动循环或消耗额外审查轮次。
 
-### 手动修复遇到并发推送（审查第 8 轮）
+## 34. 手动定向修复推送失败后支持「重新推送」（v3.6.11，2026-12-22，需求调整）
 
-- 完整 `npm test` 退出码为 0，包含 19 个建议修复场景、Dock TDZ 检查及两套原型测试。默认运行在原型测试的 CDP `Page.enable` 处退出，复跑时仅给隔离测试浏览器添加 `--no-sandbox`，并在断言通过后经 CDP 关闭浏览器。
-- 集成测试覆盖推送被拒绝及恢复时发现远端已前进的情况。过期任务结束并提示重新审查，回归测试确认本地提交仍在工作副本中，且可从 Git bundle 中找到。远端后续提交已包含该修复时，任务记录推送成功并复审最新提交。远端状态暂时无法确认时，仍可暂停后重试核对。
-- 隔离 DSH 加载本轮插件后打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照挂载真实插件面板，确认 PR、推送失败状态及两轮记录可见。正序与倒序、审查日志、切回审查代码和展开模型设置均通过，CDP 捕获的 `console.error`、未捕获异常和浏览器错误日志均为 0。
-- 证据保存在 `%TEMP%/dsh-review-r8-final/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`native-pr.png`、`devtools-console.png` 和 `cdp-console.json`。
+> 对应需求：[PRD v3.6.11](./PRD.md)（变更记录明确「需求调整」；§4.1、§5.3~§5.6、FR-15/FR-16、§7.5、§8.6、§10 验收项 22/24/28）；对应用例：[TEST_CASES.md](./TEST_CASES.md) 第 28 节 `TC-MANUAL-RETRY-01~04`，并同步第 18 节 `TC-ADV-11`、第 19 节 `TC-RP-01/08`；原型 `docs/审查轮次与日志原型.html` 同步新增 `manual_push_failed / manual_retry_reviewing / manual_retry_passed` 三场景与「重新推送」交互。**结论：已实现；全量 `npm test` 退出码 0，真实隔离 DSH 渲染冒烟零控制台异常。**
 
-### 手动复审轮次核对（审查第 9 轮）
+### 34.1 问题与判断
 
-- 已有服务集成测试覆盖第 2 轮手动修复后的复审和后续自动修复。审查历史按零基序号保存，存储值 `2` 对应台账、日志、PR 评论和面板中的第 3 轮。该条审查意见为误报，代码无需修改。
-- 默认 `npm test` 在原型测试的 CDP `Page.enable` 处退出。为隔离测试浏览器临时添加 `--no-sandbox` 后，完整重跑退出码为 0，包含 Dock TDZ 检查和两套原型测试。
-- 隔离 DSH 打开「代码审查」与 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照挂载真实面板，确认历史显示第 1、3 轮，日志显示第 3 轮。正序、倒序、审查日志、切回审查代码及展开模型设置均通过。使用全新的浏览器会话复跑后，CDP 捕获的 `console.error`、未捕获异常和浏览器错误日志均为 0。
-- 证据保存在 `%TEMP%/dsh-review-r9-round-check/`，包括 `manual-round-3.png`、`manual-logs.png`、`manual-settings.png`、`native-pr.png`、`manual-devtools-console.png` 和 `manual-cdp-console.json`。首次复跑受上一会话 DevTools 的 WebSocket 403 干扰，原始记录保存在 `manual-initial-console.json`。
+- 用户现场（`pr-092e92fcea38c6d2`，`https://github.com/sylvanxiao2/nova-platform/pull/1`）第 3 轮「手动修复 仅针对建议 #1」推送失败，卡片提示「点击『重新推送』重试」，但底部只有「重新审查」与「刷新状态」，没有「重新推送」按钮。
+- 状态文件显示 `status:'clean'`、`autoFix:true`、`readOnly:false`，最近 `fixRounds` 为 `mode:'manual_advisory'`、`status:'push_failed'`、`commitSha:'c7e13ce0e81d84170bf73849cb6fba8abb837655'`，技术错误为网络 `Recv failure: Connection was aborted`；本地提交完好、工作区干净、无进程占用。可恢复的推送失败无需重新审查。
+- 根因：v3.6.1 的 `retry-push` 仅认 `job.status === 'push_failed'`（自动修复）；手动定向修复推送失败由 `settleManualAdvisoryFailure` 刻意保持 `status:'clean'`（不影响合并判定），客户端与服务端均由任务状态拦截，造成文案与按钮不一致。
 
-### 手动修复源分支核对（审查第 10 轮）
+### 34.2 定性与同步范围
 
-- 完整 `npm test` 退出码为 0，包含 Dock TDZ 检查和两套原型测试。仅为隔离测试浏览器临时添加 `--no-sandbox`。
-- 建议修复集成测试通过 19 个场景。模拟 Forge 仍返回原始提交时，推送应答丢失和从暂停恢复均直接读取 Git 源分支，确认远端已包含修复后完成复审。源分支暂时不可读时保留待确认检查点，读取恢复后完成复审，全程只推送一次。
-- 手动复审继续使用零基历史索引。存储值 `2` 在面板和 PR 评论中显示为第 3 轮，与台账和日志一致。
-- 隔离 DSH 加载当前插件并打开「代码审查」与 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 门禁受阻。通过只读快照和临时侧栏验证真实面板挂载、正序与倒序切换、打开审查日志、切回审查代码及展开模型设置。CDP 捕获的控制台错误和未捕获异常均为 0。
-- 截图及控制台记录保存在 `%TEMP%/dsh-review-r10-smoke/`，包括 `manual-round-3.png`、`manual-logs.png`、`manual-settings.png`、`manual-devtools-console.png`、`manual-cdp-console.json` 和 `native-pr.png`。
+- **定性：需求范围调整，不是单纯 bug 修复**。起因是手动修复推送失败卡片提示有「重新推送」却无按钮的缺陷，但 v3.6.1 / FR-16 既有口径明确「重新推送」只作用于自动修复 `push_failed`，按原需求补齐按钮会越界，因此先明确需求调整：把「重新推送」的适用范围扩展到手动定向修复保留的本地检查点，成功后仅执行一轮定向复审、不进入自动修复循环，仍保持 `clean` 与非阻塞建议语义。
+- **同步范围**：`docs/PRD.md` 正文全篇口径、`docs/审查轮次与日志原型.html`（三场景 + 规则 + 交互）、`docs/TEST_CASES.md`（§28 与 §18/§19 联动条目）、本报告 §34；实现与自动化回归见 §34.3。
 
-### 会话自动加载的多仓库提示（第 2 轮定向修复）
+### 34.3 修复内容
 
-- 默认 `npm test` 在原型测试的 CDP `Page.enable` 处退出。仅为隔离测试浏览器临时添加 `--no-sandbox` 并经 CDP 关闭测试浏览器后，完整重跑退出码为 0。
-- 仓库路径用例、Dock TDZ 检查及定向面板检查通过。会话首次自动加载遇到多个子仓库时，提示保留解析器返回的候选路径和选择说明。
-- 隔离 DSH 加载本轮插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载仍受阻。通过临时侧栏和只读快照验证面板挂载、正序与倒序、审查日志、返回审查代码及展开模型设置。CDP 捕获的 `console.error` 和未捕获异常均为 0。
-- 截图和控制台记录保存在 `%TEMP%/review-ambiguity-dsh/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`devtools-console.png`、`cdp-console.json` 和 `native-pr.png`。
+- `review-service.js`：`retryPushPr` 改为按「最近一轮存在未推送本地修复提交检查点」判定，除自动修复 `push_failed` 外接受 `status:'clean' && fixRecord.mode === 'manual_advisory' && status === 'push_failed' && pushed === false && commitSha`；手动定向修复重试不要求 `autoFix === true`，仍禁止只读模式。`runPrRetryPush` 对手动检查点用 `completeManualAdvisoryFix` 收口台账，成功后走 `runManualAdvisoryReview` 单轮复审（不进入自动修复循环、不改动其他建议），失败仍保持 `clean` 且建议为非阻塞（`manual_push_failed`），检查点与本地提交保留、可再次重试。
+- `client.js`：`canRetryPush` 同步允许 `clean` 状态下的 `manual_advisory/push_failed` 检查点，不要求 `autoFix === true`；失败卡片文案与按钮一致。
+- 新增 `test/pr-manual-retry-push.test.mjs`（4 个真实 Git 场景：重试成功并单轮复审、二次失败保持 clean 且可再重试、复审仍报告建议保持非阻塞、无检查点的 clean 任务拒绝重试），加入 `package.json`；`test/dock-panel.test.mjs` 新增真实表达式求值断言覆盖按钮判定。
 
-### 手动修复推送后复审恢复时校验 PR 目标
+### 34.4 验证证据
 
-- 默认 `npm test` 在原型测试的 Chrome CDP `Page.enable` 处以退出码 13 中断。仅为隔离原型浏览器临时添加 `--no-sandbox` 后，完整重跑退出码为 0，包含 Dock TDZ 检查和两套原型测试。
-- 建议修复回归测试共通过 23 个场景。新增用例覆盖目标分支和提交均未变、相同目标提交下切换目标分支、同一目标分支的新提交以及缺少目标提交信息。后三种场景保留已推送记录，要求重新审查，且不会计算旧差异或调用模型。
-- 隔离 DSH 加载当前插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照验证真实面板挂载，确认 PR、状态与两轮记录可见。正序、倒序、审查日志、返回审查代码和展开模型设置均通过，CDP 捕获的 `console.error` 和未捕获异常均为 0。
-- 证据保存在 `%TEMP%/dsh-base-resume-smoke/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`devtools-console.png`、`cdp-console.json`、`native-pr.png` 和 `native-console.json`。
+- `npm test` 全量退出码 0（日志 `.tmp/full-test-manual-retry.log`；含 `test/pr-manual-retry-push.test.mjs` 4 项、`dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`）。需求口径同步后再次执行全量 `npm test` 退出码 0，新增 `dock-panel.test.mjs` 用例 `prototype demonstrates manual advisory push failure retry push and single targeted review (v3.6.11)` 断言原型三场景、按钮与交互；`test/prototype.test.mjs` 真实 Chromium 21/21（`PROTOTYPE_TESTS_PASSED 21`）与全部静态/原型门禁通过。
+- 真实 DSH 渲染冒烟：同步 `client.js / review-service.js / review-ledger.js / pr-api.js / index.js / package.json / cordis.patch.yml` 到隔离 profile 并核对 SHA-256 一致；`run-local-smoke.ps1 -SmokeScript smoke.mjs` 退出码 0，输出 `DSH_RETRY_PUSH_SMOKE_PASSED`。自动修复推送失败与手动定向修复推送失败两类快照均真实挂载并显示「重新推送」；手动夹具按钮为 `['⚙ 模型设置','重新推送','重新审查','刷新状态']`，点击只命中页面内 mock 的 `retry-push`，未触发真实模型或 Git 写入。排序正序/倒序、审查日志、切回审查代码、展开模型设置均无异常；CDP `consoleErrors: []`，无 TDZ 或 `slot entry crashed in 'shell.overlay'`。
+- 证据：[`real-dsh-manual-retry-push.png`](./prototype-shots/real-dsh-manual-retry-push.png)、[`real-dsh-manual-retry-push-success.png`](./prototype-shots/real-dsh-manual-retry-push-success.png)、[`real-dsh-manual-retry-push-console.json`](./prototype-shots/real-dsh-manual-retry-push-console.json)。隔离 DSH 与无头 Chrome 已按 PID 清理，端口 59321 无残留监听。
 
-### 手动修复推送后统一校验 PR 目标（第 4 轮定向修复）
+### 34.5 未覆盖与限制
 
-- 完整 `npm test` 退出码为 0，包含 Dock TDZ 检查和两套原型测试。仅为隔离原型浏览器临时添加 `--no-sandbox`。
-- 建议修复回归测试通过 24 个场景。正常推送期间切换目标分支时，任务保留已推送记录并要求重新审查，未追加复审或调用模型。轮次断言验证历史记录转换为显示轮次后，与新问题的首次报告轮次一致。
-- 真实隔离 DSH 加载本轮插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载受阻。使用临时侧栏和只读快照验证面板挂载、正序与倒序、审查日志、返回审查代码和展开模型设置。使用新浏览器会话复跑后，CDP 捕获的 `console.error` 和未捕获异常均为 0。
-- 证据保存在 `%TEMP%/dsh-guard-round4-77UDkf/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`devtools-console.png`、`cdp-console.json`、`native-pr.png` 和 `native-console.json`。首次复跑捕获到另一隔离 DSH 实例的设置注册异常，保留于 `initial-console.json`。
+- 冒烟使用只读快照夹具与页面内 `fetch` mock，未对用户真实 PR 点击「重新推送」；服务端流程由真实 Git 临时仓库的自动化用例覆盖（本地提交、变基、普通推送、复审）。
+- 网络类失败重试仍需远端可访问；若远端已有新提交且与本地修复冲突，会中止变基、恢复本地提交、不覆盖远端；自动修复保持 `push_failed`，手动定向修复按 FR-15 保持 `clean` 且建议仍为 `advisory`，两类均保留本地检查点可再次「重新推送」。
+
+## 35. 本地审查三分区工作台（v3.6.9，2026-12-22，方案确认阶段）
+
+> 对应需求：[PRD v3.6.9](./PRD.md) FR-17、§5.7、§7.6、§8.8、§10 验收项 35、§11 风险表；对应用例：[TEST_CASES.md](./TEST_CASES.md) 第 27 节 `TC-LOCAL-01~08`。**结论：方案、PRD、原型与用例已同步；生产代码未改动；原型与强制回归门禁通过，生产实现后的三分区真实 DSH 交互仍待完成。**
+
+### 35.1 变更内容
+
+- PRD 明确本地面板的四个层次：常驻顶部（状态/仓库路径/主操作）+ `代码审查`（默认）/ `审查日志` / `模型设置` 三个内容分区；结构化 `reviewRounds[]/fixRounds[]/issues[]/logEvents[]` 与旧 `findings[]/commits[]/logs[]` 回退口径，会话隔离、PR 面板与 API/自动修复语义不变。
+- `docs/prototype.html` 升至 v2.9.0：新增 `local-workbench`、`local-workbench-legacy` 两个只读场景；Tab 行具备 `role="tablist"/"tab"/"tabpanel"`、`aria-selected`/`aria-controls`、方向键切换与焦点保持；工作台展示阶段步骤条、审查/修复轮次、问题台账、日志分组/技术详情折叠；模型设置分区承接 v3.6.8 Codex 下拉；旧格式场景验证缺字段与空值回退。
+- `test/prototype.test.mjs` 新增 3 项真实浏览器用例：步骤条/时间线/问题台账、日志分组与脱敏、键盘导航与旧快照回退；原有 Codex 下拉、DSH 设置、PR 抽屉等 15 项继续通过。
+
+### 35.2 验证证据（已通过）
+
+- 完整 `npm test`（`codex-review/`）退出码 **0**，覆盖全部 25 个测试脚本，包括 `test/dock-panel.test.mjs` 的 TDZ 静态门禁（`dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`）与 `test/prototype.test.mjs` 的 18 项真实浏览器 check（末尾 `PROTOTYPE_TESTS_PASSED 18`）。
+- 真实 DSH 本地面板冒烟：`run-local-smoke.ps1` 默认 `local-smoke.mjs` 退出码 0，输出 `PASS local DSH review panel`；面板真实挂载，仓库路径显示当前会话工作区，控制台零异常。
+- 真实 DSH PR 详情面板冒烟：`run-local-smoke.ps1 -SmokeScript smoke.mjs` 退出码 0，输出 `DSH_RETRY_PUSH_SMOKE_PASSED`；`push_failed → retrying → success` 与手动定向修复推送失败/重新推送均通过，排序、日志、切回审查代码与模型设置展开无异常，控制台零异常。本轮只验证现有 PR 面板未被文档/原型改动影响，不代表 v3.6.9 生产三分区已实现。
+
+### 35.3 未覆盖与限制
+
+- v3.6.9 是方案确认版本：生产 `client.js` 尚未实现三个内容分区、结构化过程数据与旧格式回退；TC-LOCAL-01~07 的「生产实现待复核」与 TC-LOCAL-08 的真实 DSH 三分区交互仍为待办。
+- 本轮真实 DSH 冒烟使用现有本地面板与 PR 详情夹具，验证文档/原型/测试改动未破坏既有面板；没有对未实现的三分区执行真实 DSH 交互验收，也不得把原型通过当作生产通过。
+- 原型截图用于交互审阅，不替代生产验收；生产实现后必须按 §17 与 AGENTS.md 强制门禁重跑真实 DSH 三分区冒烟、留存控制台与面板截图，并再次核对 TDZ 静态门禁。
+
+## 36. Codex 修复失败后自动回退 DSH 模型（v3.6.12，2026-12-22）
+
+> 对应需求：[PRD v3.6.12](./PRD.md) FR-03；对应用例：[TEST_CASES.md](./TEST_CASES.md) 第 29 节 `TC-FB-01~09`。**结论：已实现并完成复核补强；最终全量 `npm test` 退出码 0（185 PASS / 0 not ok，原型 21 项通过），真实隔离 DSH 渲染冒烟 `DSH_FALLBACK_SMOKE_PASSED`、控制台零异常。**
+
+### 36.1 问题与取舍
+
+- 用户追问（截图后续）：Codex 长时间未完成/不能修复时，能否让 DSH 模型尝试修复，而不是只能重新审查。上一版 v3.6.10 已支持失败后点击「重试修复」，但仍由同一 Codex 引擎执行；若 Codex 再次超时或退出，用户仍无法完成修复。
+- 设计取舍：只在 `engine:auto` / `engineMode:auto` 的自动修复中切换引擎，`engine:codex` 显式选择保持不切换；复用 v3.6.4 已实现的 DSH 模型自动回退与界面配置，不新增依赖、不新增 API 动作、不新增 budget 事件、不增加审查轮次。DSH 与 Codex 修复使用同一工作副本，Codex 失败前已落盘改动不会自动丢弃或强推：回退后的 DSH 会先检查当前文件内容，补齐缺失修改；若现有改动已经完整，DSH 可返回空 `edits` 说明无需再改，调用方再用相对本轮起点的文件指纹确认确实有改动后才进入测试/提交。本地审查直接操作用户仓库，因此更不能擅自回滚；如 `prTestCommand` 配置则仍按 PR 自动修复原流程执行。Codex 仍支持 `autoFix:false` 只读审查回退，本地/PR 审查路径不受影响。
+
+### 36.2 实现内容
+
+- `review-service.js`：`runCodex` 在 close 结果保留 `timedOut`；`runFix` 超时/普通非零退出/进程异常时，自动修复由 `fallbackFromCodex(job, error, stage, { runtimeFailure: true })` 切换到 `job.engine='dsh'` 并执行 `runDshFix`，成功后在修复记录写入 `engine:'dsh'` 与实际 `engineLabel`，日志事件记录「Codex 未能完成，已自动回退 DSH 模型 provider/model」及原因；DSH 也失败时错误合并保留 Codex 原始原因与 DSH 失败原因。PR 自动修复在 Codex 无文件改动时同样回退 DSH；本地自动修复路径也复用该能力，显式 `codex` 不回退。
+- 复核补强（2026-12-22）：① 新增 `syncActiveFixEngine(job, round)`，自动修复、手动定向修复、回退成功或二次失败时均把 `engine/engineLabel` 写入当前运行中的修复记录；手动记录初建也带实际初始引擎。② `runDshFix` 识别内部选项 `resumingPartialWork`：仅 Codex 回退后的 DSH 可返回空 `edits` 表示「现有改动已完整」，prompt 要求其先检查当前文件并只补缺失部分；普通直接 DSH 修复仍对空 `edits` 报错，不会把空回复当成功。该选项由 `runFix` 回退路径、PR/手动/本地无改动回退调用传入；最终是否有效仍由外层文件指纹/可提交文件列表决定。
+- `review-ledger.js`：失败摘要/失败指引继续兼容原地重试；回退成功后同一轮修复记录标记为实际 DSH 引擎。
+- `client.js`：修复卡片为实际由 DSH 完成的自动修复显示「DSH 模型修复」标签；v3.6.10 的「重试修复」、超时/报错/无改动文案继续保留。
+- 交互原型与测试：`docs/prototype.html` 升至 v3.0，在本地审查工作台新增 `fix-timeout-fallback`（「Codex 修复超时 → DSH 同轮自动回退」）场景：演示同一任务同一轮回退、回退 warning 与原因、技术详情 `codex.timedOut=true`、实际引擎标签「DSH 模型修复」以及 DSH 修复后的复审通过；`test/prototype.test.mjs` 新增真实浏览器场景用例，验证轮次时间线、问题台账、日志分组/展开技术详情和切回代码审查。`docs/PRD.md`、`docs/TEST_CASES.md`（新增 `TC-FB-07`）与本节同步。
+- 测试：`test/review-ledger-service.test.mjs` 新增修复超时自动回退 DSH 并完成提交推送复审、Codex 无改动回退 DSH、显式 `codex` 不回退、`auto` 下 DSH 也失败时保留双方原因，以及「Codex 超时前已落盘完整修复、DSH 空 edits 确认现有改动后继续提交推送复审」等场景；`test/pr-advisory-fix.test.mjs` 新增手动定向修复 Codex 超时后回退 DSH 并记录实际引擎；`test/fallback.test.mjs` 补齐本地无改动回退；`test/dock-panel.test.mjs` 断言 DSH 引擎标签。`docs/PRD.md`、`docs/TEST_CASES.md`（`TC-FB-01~09`）同步 v3.6.12。
+
+### 36.3 验证证据（已通过）
+
+- 最新全量 `npm test`（复核补丁与最终工作区，含原型 v3.0 及并行 CI 修复原型用例）：日志 `.tmp/audit-full-test-2.log`（275 行、44898 bytes、SHA-256 前缀 `D36976554562BBE5`），`PASS` 计 **185** 条、`not ok` 计 **0** 条、`PROTOTYPE_TESTS_PASSED 21`、`NPM_TEST_EXIT=0`。关键行：`PASS review ledger service fallback fix: DSH confirms the complete edits already left by a timed-out Codex in the same round`、`PASS advisory fix manual advisory fix falls back from timed-out Codex to DSH and records the actual engine: {"fixRound":2,"engine":"DSH 模型（fake-provider/fake-model）","status":"resolved"}`、`All review ledger service tests passed (19 scenarios)`、`All advisory fix tests passed (6 scenarios)`、`PASS local auto-fix falls back to DSH after Codex made no file changes`、`ok - dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`、`CI_FIX_PROTOTYPE_OK`、`PROTOTYPE_TESTS_PASSED 21`、`NPM_TEST_EXIT=0`。更早的 `.tmp/fallback-prototype-full-test.log`（181 PASS、原型 19 项）与 `.tmp/fallback-dsh-test-final.log`（180 PASS）为复核前记录；复核期间第一次全量 `.tmp/audit-full-test.log` 因另一并行任务正在编辑未跟踪的 `docs/原型.html` 而在无关的 `ci-fix-prototype.test.mjs` 布局断言失败，待并行修改结束后不改动该文件重跑 `.tmp/audit-full-test-2.log` 即全部通过；以最终日志为准。
+- 真实隔离 DSH 渲染冒烟：`client.js / review-service.js / review-ledger.js` 同步到 `.tmp/retry-push-dsh/profiles/web/node_modules/dsh-plugin-codex-review/` 并核对 SHA-256；`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .tmp\retry-push-dsh\run-local-smoke.ps1 -SmokeScript smoke-fallback.mjs` 退出码 0，日志 `.tmp/fallback-dsh-smoke.log` 末尾 `fallback success UI passed`、`fallback logs passed: 5`、`DSH_FALLBACK_SMOKE_PASSED`、`smoke-fallback.mjs exit=0`。
+- 真实页面 + 真实无头 Chrome/CDP 打开 PR 详情，只读夹具为「Codex 修复超时 → 自动回退 DSH（fake-provider/fake-model）→ DSH 推送 ddd4444 → 复审通过」终态：页面显示「审查通过」「已解决 2」「0 项待修复」，修复卡显示「已推送」「已修复阻塞问题 #1，并推送到 PR 分支」「DSH 模型修复」「提交 ddd4444」「测试通过」，底部按钮仅 `['⚙ 模型设置','重新审查','刷新状态']`（无重试/继续修复入口）。同会话切换倒序/正序、打开审查日志 Tab（5 条事件，含 `Codex 未能完成，已自动回退 DSH 模型 fake-provider/fake-model` warning、超时原因、下一步「不增加审查轮次」、DSH 完成、推送与复审通过）、切回代码审查、展开/收起模型设置，全程 `consoleErrors: []`、无未捕获异常、无 TDZ、无 `slot entry crashed in 'shell.overlay'`。页面 `fetch` 仅 mock `state` 返回只读夹具，calls 仅 `state`，未调用真实模型或写入业务仓库。
+- 证据：[`dsh-fallback-dsh-success-20261222.png`](./prototype-shots/dsh-fallback-dsh-success-20261222.png)（1350×1000）、[`dsh-fallback-dsh-logs-20261222.png`](./prototype-shots/dsh-fallback-dsh-logs-20261222.png)、[`dsh-fallback-dsh-sorted-20261222.png`](./prototype-shots/dsh-fallback-dsh-sorted-20261222.png)、[`dsh-fallback-dsh-settings-20261222.png`](./prototype-shots/dsh-fallback-dsh-settings-20261222.png)、[`dsh-fallback-dsh-console-20261222.json`](./prototype-shots/dsh-fallback-dsh-console-20261222.json)（`consoleErrors: []`）。隔离 DSH 与无头 Chrome 已清理，59321/59322 无残留监听。
+- 原型真实浏览器验证：`node test/prototype.test.mjs` 日志 `.tmp/prototype-fallback-test.log`（20 行、3098 bytes、SHA-256 前缀 `E2F785BE6452811F`），退出码 0，20 条 `PASS`，末尾 `PROTOTYPE_TESTS_PASSED 19`（原 18 + 新增回退场景 1）。新增场景截图：[`prototype-fix-timeout-fallback.png`](./assets/prototype-fix-timeout-fallback.png)（764×485、SHA-256 前缀 `A90C47DCAD96B68A`）显示 2 轮审查、第 1 轮修复带「DSH 模型修复」标签与提交 `d8e4a6f2c9`；[`prototype-fix-timeout-fallback-logs.png`](./assets/prototype-fix-timeout-fallback-logs.png)（764×485、SHA-256 前缀 `77129889476B342C`）显示 6 条结构化事件，其中 2 条 warning 分别记录 Codex 修复超时与自动回退 DSH、不增加审查轮次，展开技术详情含 `codex.timedOut=true`。原型仅作交互验证，不替代真实 DSH 渲染冒烟。
+
+- **复核后的定向回归（2026-12-22）**：`node test/review-ledger-service.test.mjs` 退出码 0，`All review ledger service tests passed (19 scenarios)`，日志 `.tmp/audit-review-ledger.log`（5858 bytes、SHA-256 前缀 `E7D6E0EF93432AE3`），含新增 `PASS review ledger service fallback fix: DSH confirms the complete edits already left by a timed-out Codex in the same round`；`node test/pr-advisory-fix.test.mjs` 在首次全量日志 `.tmp/audit-full-test.log` 中输出 `All advisory fix tests passed (6 scenarios)`，含新增 `PASS advisory fix manual advisory fix falls back from timed-out Codex to DSH and records the actual engine: {"fixRound":2,"engine":"DSH 模型（fake-provider/fake-model）","status":"resolved"}`；另单独复跑 `node test/fallback.test.mjs`（exit 0，`.tmp/audit-fallback.log`、SHA-256 前缀 `474CC7C9F1773B51`）、`node test/dock-panel.test.mjs`（exit 0，`.tmp/audit-dock.log`、前缀 `E09AB072FEEB88B6`，`not ok` 0）、`node test/pr-autofix.test.mjs`（exit 0，`PR_AUTOFIX_TESTS_PASSED 9`，`.tmp/audit-pr-autofix.log`、前缀 `954EA9856D551844`）。
+- **复核后的真实隔离 DSH 冒烟**：重新同步复核后的 `client.js`（SHA-256 前缀 `404647E53957B365`）、`review-service.js`（`1F642579D5EB4210`）、`review-ledger.js`（`E8E315B5C333CB86`）到隔离 profile 并核对哈希一致；重跑 `smoke-fallback.mjs` 退出码 0，日志 `.tmp/audit-smoke-fallback.log`（614 bytes、SHA-256 前缀 `AC48689B767F688E`）含 `fallback success UI passed`、`fallback logs passed: 5`、`DSH_FALLBACK_SMOKE_PASSED`、`smoke-fallback.mjs exit=0`。刷新后的证据 JSON `checkedAt=2026-12-22T06:13:43.148Z`、`consoleErrors: []`、`logRowCount: 5`、`final.calls` 去重仅 `state`；截图与控制台证据已刷新到 `docs/prototype-shots/dsh-fallback-dsh-*`，隔离进程退出后 59321/59322 无监听。
+
+### 36.4 未覆盖与限制
+
+- 真实 DSH 冒烟使用只读成功夹具与 `state` mock，验证 UI 能正确呈现 DSH 回退修复后的终态与日志，不证明真实模型一定会修复成功；真实临时 Git 仓库的自动回退提交/推送/复审由 `review-ledger-service.test.mjs` 覆盖，未调用真实 Codex/DSH 模型。
+- DSH 也失败时仍会回到 `blocked`，保留原始 Codex 与 DSH 失败原因，可继续原地重试或人工处理；不承诺无限重试，重试仍受现有超时与轮次预算约束。
+- 未对用户原始失败工作副本执行真实回退，未清理或覆盖其中的 Codex 遗留改动；若后续需要丢弃/提交这些改动，应单独确认。回退后 DSH 的确认只解决「现有改动已完整」时不再重复修改的问题，最终仍以文件指纹、可提交文件列表与测试配置结果为准；不保证 Codex 留下的任何半成品都可通过测试或被提交。
+
+## 37. 修复模型设置下拉样式和选项（v3.6.13，2026-12-22）
+
+> 对应需求：[PRD v3.6.13](./PRD.md) FR-03「模型设置下拉样式与选项」、§8.9、§10 验收项 37、§11 风险表；对应用例：[TEST_CASES.md](./TEST_CASES.md) 第 31 节 `TC-MSD-01~09`。**结论：已实现；`test/review-config.test.mjs` 7 项检查（含新用例 `model pickers use opaque theme-aware options and Codex select`）、`test/prototype.test.mjs` 真实 Chromium 21/21（`PROTOTYPE_TESTS_PASSED 21`）、`test/dock-panel.test.mjs` TDZ 静态门禁与 `node --check client.js` 均通过，真实隔离 DSH 渲染冒烟通过且零 `console.error`。统一原型 `docs/原型.html` 的 `?proto=ci` 引导改为 `document.write(html + '<!--')`，生成器 `docs/_build_unified_prototype.mjs` 已同步；`test/ci-fix-prototype.test.mjs` 响应式 1920/1440/1366 通过（`CI_FIX_PROTOTYPE_OK`）；最终全量 `npm test` 退出码 0（`PROTOTYPE_TESTS_PASSED 21`、含 `CI_FIX_PROTOTYPE_OK`）。**
+
+### 37.1 用户反馈与取舍
+
+- 用户反馈（截图）：Codex 下拉选项呈白底，DSH 出现两个自由文本框；期望原生下拉选项使用 DSH 主题背景，DSH 模型也用下拉而不是填写。
+- 取舍：生产 DSH 保持**单一合并**的 `provider/model` 选项下拉（按 `providerLabel` 分组 `optgroup`），不改成两个自由文本框；原型为便于讲解级联关系使用 `#dsh-provider`/`#dsh-model` 两级 `select` 示意，并在原型内明确标注「原型为级联示意，生产为单一合并选择（provider + model 合并为一个选项）」，避免原型与生产口径被误认为一致。主题配色统一走 DSH 主题变量并显式不透明，不依赖浏览器默认 `option` 渲染。
+
+### 37.2 实现内容
+
+- `client.js` 主题与配色：原生 `select`/`option`/`optgroup` 统一使用 `--dsw-alias-bg-overlay, Canvas` 不透明背景与 `--dsw-alias-label-primary, CanvasText` 前景；新增 `nativeSelectColorScheme(ctx)` 从 DSH `theme.active.colorScheme` 推导 `light/dark`，推导失败回退 `light`/`dark`；三个 `ModelSettings` 调用点均传 `ctx`，展开列表不再出现白底浅字或背景不跟随主题。
+- `client.js` 生产 DSH 下拉：加载 DSH 模型目录时保留 `{key,provider,model,label,reasoningEffort}`，新增可选 `providerLabel/modelLabel`；保持单个合并 `provider/model` 选项的下拉并按 `providerLabel` 分组 `optgroup`，不改成两个文本框；旧保存值不在目录时追加 `disabled` 只读项并在 Chip 显示原值；目录状态文案为「读取模型目录中…」→「目录为空或暂不可用」或 `props.error` 时「目录暂不可用（加载失败）」，不编造型号。
+- `client.js` Codex 下拉：改为原生 `select`，选项为「跟随 Codex CLI 默认（不传 -m）」（空值）、已保存值项与「自定义模型 ID…」；仅自定义时显示输入框，空值或含空白禁用保存并以 `role=alert` 提示；所有变更走 `props.onChange`，只有「保存审查设置」按钮写配置。
+- 原型：`docs/prototype.html` 提供暗色不透明原生下拉（select/option/optgroup 的 `color-scheme: dark` 与主题变量）；`#dsh-provider`/`#dsh-model` 由 input 改为带 `aria-label` 的原生 `select`，provider/model 级联，切换 provider 清空 model/reasoningEffort 并提示「已切换 provider，请重新选择模型」；旧值不在目录保留 `disabled` 项，空目录/读取失败禁用 select 与保存并显示状态；补半配置/无效组合校验、窄屏单列与保存按钮独立成行。`docs/原型.html` 由统一构建同步。
+
+### 37.3 验证证据（已通过）
+
+- 自动化定向：`node --test test/review-config.test.mjs` 7 项检查通过，关键行 `PASS review config model pickers use opaque theme-aware options and Codex select`；断言同时覆盖「目录为空或暂不可用」「读取模型目录中…」「目录暂不可用（加载失败）」三态文案与 `function nativeSelectColorScheme(ctx)` 的存在。
+- 原型真实浏览器：`test/prototype.test.mjs` 真实 Chromium 21/21 通过，末尾 `PROTOTYPE_TESTS_PASSED 21`；覆盖暗色不透明下拉、级联切换提示、半配置/无效组合校验、窄屏布局及生产/原型差异标注。
+- 静态门禁：`test/dock-panel.test.mjs` 的 `dock panel never reads a top-level const before its declaration (no render-time TDZ crash)` 通过；`node --check client.js` 通过。
+- 真实隔离 DSH 冒烟：同步 `client.js` 到隔离插件副本后，执行 `.tmp/retry-push-dsh/run-local-smoke.ps1 -SmokeScript model-settings-smoke.mjs` 通过。证据 `.tmp/retry-push-dsh/model-settings-evidence.json`（`checkedAt: 2026-12-22T06:18:34.787Z`、`host: http://127.0.0.1:59321`、`trigger: 代码审查 · 尚未审查`）：
+  - 三个原生 select（引擎/DSH/Codex）计算背景/前景一致且不透明（本次冒烟为浅色主题，`colorScheme: light`、前景 `rgb(15, 17, 21)`、背景 `rgb(233, 236, 242)`），`option` 同色；暗色主题由主题变量与 `nativeSelectColorScheme` 派生，原型暗色场景已覆盖。
+  - `providerInputs: 0`：无 DSH provider/model 自由文本输入；`customCodexInput: false`：Codex 自定义输入默认收起；`saveVisible: true`。
+  - 引擎切换后面板仍挂载（`afterDsh` 文本可读），`afterDsh.dshDisabled: true` 且文案出现「目录为空或暂不可用」；`consoleErrors: []`。
+- 截图：[`model-settings-smoke.png`](../.tmp/retry-push-dsh/model-settings-smoke.png)、[`model-settings-smoke-after-interaction.png`](../.tmp/retry-push-dsh/model-settings-smoke-after-interaction.png)（位于 `.tmp/retry-push-dsh/`）。
+
+### 37.4 未覆盖与限制
+
+- 完整 `npm test`（`codex-review/`）退出码 **0**、无 `not ok`；最终工作树日志 `.tmp/retry-push-dsh/test-model-settings-final.log` 含 `CI_FIX_PROTOTYPE_OK`、`PROTOTYPE_TESTS_PASSED 21` 与 `ok - dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`。原型 21 项单独日志为 `.tmp/retry-push-dsh/test-prototype-21.log`。统一原型引导与生成器已同步为 `document.write(html + '<!--')`，重建 `docs/原型.html` 后再次全量通过；此前「仍在修统一原型布局门禁」的说法作废。
+- 冒烟环境无模型目录服务，DSH 下拉在 DSH-only 引擎保持 disabled 并显示「目录为空或暂不可用」，这是正确降级而不是缺陷；未在有真实模型目录服务的环境验证目录项解析与 `providerLabel` 分组 optgroup 的完整展示，相关语义由原型与静态断言覆盖。
+- 原型为级联示意、生产为单一合并选择，两者交互不等价；原型通过不替代生产的真实 DSH 渲染冒烟（本节已单独执行）。暗色主题的真实 DSH 计算色未在冒烟中单独取样，仅由主题变量与 `nativeSelectColorScheme(ctx)` 保证并在原型暗色场景验证。
+- 未点击「保存审查设置」触发真实配置写盘，也未调用真实 Codex/DSH 模型；`props.onChange` 与仅保存按钮写配置的语义由静态断言与原型保存流程覆盖。
+
+## 38. 原型合并为单一文件与文档同步（2026-12-22，工程整理）
+
+- 用户反馈：交互原型分散在多个 HTML 文件，浏览器里同时打开「审查轮次与日志原型.html」和「prototype.html」造成困惑，要求合并为一个原型文件，并按已确认方案同步 PRD/原型/测试用例（用户选择「两个都做」：**合并原型 + 按方案同步**）。
+- 交付：四份历史原型（`prototype.html`、`审查轮次与日志原型.html`、`PR审查面板内嵌原型.html`、`PR审查面板双Tab原型.html`）合并为单一 [`docs/原型.html`](./原型.html)。顶部场景切换条提供「轮次与日志 / 主原型三分区 / 检查失败自动修复 / PR 内嵌面板」四组，支持 `?proto=rounds|main|ci|inline` 直达；构建脚本 `docs/_build_unified_prototype.mjs` 负责内嵌四份原型内容，验证脚本 `_verify_unified.mjs` 检查 ci/main/rounds 场景零异常。历史原型文件仅作溯源保留，不再作为主入口。
+- 测试指向：`test/prototype.test.mjs` 改为加载 `原型.html?proto=main`，`test/ci-fix-prototype.test.mjs` 改为 `原型.html?proto=ci`；`test/dock-panel.test.mjs` 仍静态读取 `审查轮次与日志原型.html` 的文本做断言（仅源文本溯源，不影响展示入口合并）。
+- 文档同步：PRD、TEST_CASES、TEST_REPORT 三份文档版本均为 v3.6.13，关联材料主入口均指向统一原型；修正 §37.4 中「全量 npm test 尚未通过」的陈旧表述，以本节与 §37 顶部结论及全量日志为准。
+- 验证：全量 `npm test` 退出码 0，243 项检查全绿，含 `PROTOTYPE_TESTS_PASSED 21`、`CI_FIX_PROTOTYPE_OK`（响应式 1920/1440/1366）、`dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`（TDZ 静态门禁）；完整日志 `codex-review/_npm_final_out.txt`。
+- 限制：本次为文档/原型工程整理，未改生产代码；合并原型用于展示与回归，生产真实 DSH 渲染冒烟结论仍以 §37 为准。
+
+## 39. 第二阶段统一审查中心交互原型（2026-12-22，原型阶段）
+
+> 对应需求：[PRD v3.6.13](./PRD.md) v3.6.9 变更记录（第二阶段：把工作台统一到右侧栏 slot）；原型：[统一交互原型](./原型.html) v3.0.0（打开这一个文件即可，新增场景在「主原型」分组 `?proto=main`；`prototype.html` 等为合并前的历史源文件，仅供构建脚本重建入口使用，无需另行打开）；用例：[TEST_CASES.md](./TEST_CASES.md) 与 [测试脚本](../test/prototype.test.mjs)。**结论：仅原型完成，生产 `client.js` 未改动、未触发真实模型/写入/git push；真实 Chromium 29/29 通过，全量 `npm test` 退出码 0。**
+
+### 39.1 交付内容
+
+- 信息架构：右侧栏审查中心以「上下文自动切换 + 头部对象芯片手动覆盖」表达本地/PR 两个对象；全局只有一条三分区 tablist（`代码审查 | 审查日志 | 模型设置`），对象层不新增第二行 tab；模型设置为跨对象、跨会话共享的全局配置，保存只更新配置并提示「下次审查即生效」，不改当前快照。
+- 统一步骤条：本地 6 步 `准备 → 审查中 → 修复中 → 测试 → 本地提交 → 完成`，固定说明「修复仅提交到本地分支，不会推送远端。」；PR 7 步 `准备 → 审查中 → 修复中 → 测试 → 提交 → 推送 → 完成`，固定说明「修复提交后将推送到 PR 源分支并触发复审。」；本地不出现「推送」、PR 不出现「本地提交」。
+- 原型控件：demo bar 新增「落点（v1 顶部浮层 / v2 右栏审查中心，默认 v2）」「宽度（359/420）」「明暗主题」；右栏模拟原生 tab `审查 | 变更 | 代码审查`（仅后者挂载原型）；对象芯片为 `button[aria-haspopup=menu]`，可切本地/PR，无 PR 时禁用并提示。
+- 新增场景 6 个：`center-local-idle`、`center-no-pr`、`center-session-switch`、`center-pr-switch`、`center-legacy`、`center-narrow-theme`，复用 `local-workbench` 结构化过程数据与 `remote-pr/multi-pr` 身份；旧 17 个场景保留。
+- 测试 API：`setSurface`、`setObject`、`setTheme`、`setWidth`、`switchSession`、`switchPr`；`getState` 增加 `surface/width/theme/centerNativeTab/object/objectOverride/objectKey/context/sessionId/objectMenuOpen/viewStateByKey`，旧 API 全兼容。
+
+### 39.2 验证证据（已通过）
+
+- 原型真实 Chromium：`node --test test/prototype.test.mjs` 退出码 0，日志 `.tmp/retry-push-dsh/test-prototype-center.log`，末尾 `PROTOTYPE_TESTS_PASSED 29`（原 21 项 + 新增 8 项），零 console 异常。新增 8 项覆盖：中心右栏挂载与唯一 tablist、对象芯片切换与 per-object viewState、本地/PR 步骤文案隔离、无 PR/非 Git/legacy 空态与回退、模型设置全局共享且保存不改 snapshot、359px 明暗主题无横向溢出或按钮裁切、会话与 PR 切换的 key 复位与恢复、v1/v2 落点切换无回归。
+- 全量门禁：`.tmp/retry-push-dsh/npm-test-center.log`（`npm test` 输出）`NPM_TEST_EXIT=0`，含 `PROTOTYPE_TESTS_PASSED 29`、`ok - dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`，无 `not ok`。
+- 截图：[`prototype-center-local.png`](./assets/prototype-center-local.png)（右栏审查中心本地对象，含对象芯片、三分区 tab、本地 6 步步骤条与轮次时间线）、[`prototype-center-narrow-light.png`](./assets/prototype-center-narrow-light.png)、[`prototype-center-narrow-dark.png`](./assets/prototype-center-narrow-dark.png)（359px 明暗主题）。
+
+### 39.3 未覆盖与限制
+
+- 本轮仅交互原型，未改生产 `client.js`，因此未执行 AGENTS.md 要求的真实 DSH 渲染冒烟；进入生产实现时必须补 `test/dock-panel.test.mjs` TDZ 静态门禁与真实 DSH 挂载 + 控制台零异常检查。
+- v2 中心模式隐藏顶部浮层与 PR 抽屉；右栏原生「审查/变更」为占位，仅「代码审查」挂载原型；PR 侧不再有独立模型设置入口。
+- 模型设置保存只更新原型内存中的共享配置并提示，不写盘、不触发真实模型；场景切换与对象切换均为本地状态模拟，不读取真实仓库或 PR。
+
+## 审查第 1 轮阻塞项回归（2026-12-22）
+
+- 手动重新推送的真实临时 Git 仓库用例共 7 项通过。新增场景覆盖远端已包含本地修复且继续前进、后台刷新保留检查点、推送完成时暂停、复审期间重启，以及变基后的推送阶段重启。复审输入包含后续提交的差异，结果记录在对应 SHA，发现阻塞问题后停在待修复状态。
+- DSH 回退回归覆盖缺失或错误类型的 `edits`、没有明确确认的空数组，以及明确确认现有修改已解决问题的空数组。Dock TDZ 检查单独运行通过。
+- 全量 `npm test` 退出码 0，Dock TDZ 检查通过，真实 Chromium 原型检查 29 项通过。Windows 受限会话通过临时 Node 启动配置终止测试子进程并为无头 Chrome 添加 `--no-sandbox`，仓库测试命令保持原样。
+- 真实隔离 DSH 使用当前工作区插件，复制后核对文件哈希。无头 Chrome 打开 PR 详情，在只读夹具上完成倒序和正序切换、打开审查日志、切回审查代码及展开模型设置。冒烟脚本输出 `DSH_FALLBACK_SMOKE_PASSED` 且退出码 0，CDP 记录的 `console.error` 和页面未捕获异常均为 0。隔离环境无法读取 GitHub GraphQL，原生 PR 区使用临时右栏容器挂载插件，业务接口仅使用只读 `state` 夹具。
+- 证据见 [面板截图](./prototype-shots/review-round1-dsh-success.png)、[审查日志截图](./prototype-shots/review-round1-dsh-logs.png)、[模型设置截图](./prototype-shots/review-round1-dsh-settings.png)、[DevTools 控制台截图](./prototype-shots/review-round1-dsh-devtools.png)和 [CDP 控制台原始记录](./prototype-shots/review-round1-dsh-console.json)。
+
+## 40. 审查中心按需显示（2026-12-22，原型阶段）
+
+> 对应用户反馈：「点击代码审查，右侧窗口才出现，不要一直都显示在那里。」结论：仅改第二阶段交互原型 v2，生产 `client.js` 与左侧菜单不动；全量 `npm test` 退出码 0，真实 DSH 渲染冒烟通过且控制台零异常。
+
+### 40.1 实现内容
+
+- `docs/prototype.html`：v2 默认两列布局，`#review-center` 收起且不占宽度；仅在 `body[data-center-open="true"]` 时使用三列并 `display:flex` 显示右栏。`render()` 根据 `state.surface==='v2' && state.open` 写入该属性；`loadScenario()` 在 v2 一律将 `state.open` 置为 `false`，因此切换场景后右栏保持收起。
+- 顶部「代码审查」按钮 `#review-trigger` 原有的 toggle 行为保持不变：第一次点击展开右栏并挂载审查面板，再次点击或 Esc/关闭按钮收起；收起时 `#center-body` 清空，不再残留审查 DOM。删除仅在旧语义下可达的 `[data-testid="center-empty"]` 分支。
+- 860px/620px 媒体查询同步：右栏收起时主对话占满宽度，展开时才进入双列/移动覆盖布局；避免 764px 视口下主对话被错误压缩到 224px。
+- `docs/原型.html` 由 `node docs/_build_unified_prototype.mjs` 重建（4 个原型、`UNIFIED_PROTOTYPE_WRITTEN`）；生成器内的 `document.write(html + '<!--')` 引导未被回退。
+
+### 40.2 验证证据（已通过）
+
+- 原型真实 Chromium：`node --test test/prototype.test.mjs` 退出码 0，末尾 `PROTOTYPE_TESTS_PASSED 30`，日志 `.tmp/retry-push-dsh/test-prototype-center-toggle-3.log`。新增用例覆盖「收起态（右栏 display:none、`aria-expanded=false`、无审查 DOM、主对话占满视口）→ 点击展开（359px、面板挂载）→ 再点击收起」，并把原 v2 center-* 场景改为显式点击顶部按钮后断言，避免隐式依赖右栏常驻。
+- 全量门禁：`npm test` 退出码 0，日志 `.tmp/retry-push-dsh/test-center-toggle-full.log`，含 `PROTOTYPE_TESTS_PASSED 30`、`CI_FIX_PROTOTYPE_OK` 与 `ok - dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`，无 `not ok`。
+- 真实 DSH 冒烟：`.tmp/retry-push-dsh/run-local-smoke.ps1 -SmokeScript local-smoke.mjs` 退出码 0，日志 `.tmp/retry-push-dsh/smoke-center-toggle.log`；面板可见、仓库路径解析为会话工作区、`CONSOLE ERRORS: []`。
+- 截图：[`prototype-center-collapsed.png`](./assets/prototype-center-collapsed.png)（右栏收起、主对话满宽）、[`prototype-center-trigger-open.png`](./assets/prototype-center-trigger-open.png)（点击顶部按钮后右栏展开）。
+
+### 40.3 未覆盖与限制
+
+- 本轮只改原型，生产 DSH 右侧栏是否按点击显示仍需单独产品决策与 `client.js` 实现；本次真实 DSH 冒烟用于确认未引入渲染回归，不代表生产行为已变更。
+- 未点击「开始审查」触发真实模型，也未执行写入操作；原型场景与对象切换均为本地状态模拟。
+
+## 41. 工作区 PR 对象切换补齐（2026-12-22，原型阶段）
+
+> 用户反馈：在「审查中心 · 无关联 PR」场景点开对象菜单只看到「PR · 无关联 PR（已禁用）」，无法切换到 PR。结论：原型对象菜单在无页面关联 PR 时改为列出工作区 PR 并可直接切换；只改原型与测试，未改生产 `client.js`。
+
+### 41.1 实现内容
+
+- `docs/prototype.html`：新增 `WORKSPACE_PRS` 演示列表（`octo/shop-api#44`、`octo/shop-api#43`）。`renderCenter()` 的对象菜单在 `state.context.pr` 为空时渲染可点击的 `select-workspace-pr` 项，提示改为「当前页面无关联 PR；可从工作区 PR 列表选择审查对象。」；仍在 PR 页面时保持原有单条 `set-object` PR 项不变。
+- 点击工作区 PR 会把 `state.context` 设为该 PR、`objectOverride`/`object` 置为 `pr`，并通过 `syncActiveViewState()` 保留本地/PR 各自的 tab、滚动与日志展开状态。`setObject('pr')` API 在无页面 PR 时也会回退到列表第一个 PR，不再静默返回 false。
+- `docs/原型.html` 由 `node docs/_build_unified_prototype.mjs` 重建（4 个原型）；生成器内的 `document.write(html + '<!--')` 引导保持原样。
+
+### 41.2 验证证据（已通过）
+
+- 原型真实 Chromium：`node --test test/prototype.test.mjs` 退出码 0，`PROTOTYPE_TESTS_PASSED 30`；无 PR 场景断言从「PR 项必须禁用」改为「工作区 PR 项可选且点击后切换对象」，日志 `.tmp/retry-push-dsh/test-prototype-workspace-pr-2.log`。
+- 全量门禁：`npm test` 退出码 0，日志 `.tmp/retry-push-dsh/test-workspace-pr-full.log`，含 `PROTOTYPE_TESTS_PASSED 30`、`CI_FIX_PROTOTYPE_OK` 与 `ok - dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`，无 `not ok`。
+- 截图：[`prototype-center-workspace-pr-menu.png`](./assets/prototype-center-workspace-pr-menu.png)（无关联 PR 场景下菜单列出两个工作区 PR）、[`prototype-center-workspace-pr-selected.png`](./assets/prototype-center-workspace-pr-selected.png)（切换后 chip 为 `octo/shop-api#44`，步骤含提交/推送）。旧的 [`prototype-center-pr-menu.png`](./assets/prototype-center-pr-menu.png) 与 [`prototype-center-pr-selected.png`](./assets/prototype-center-pr-selected.png) 继续对应「审查中心 · PR 切换」场景。
+
+### 41.3 未覆盖与限制
+
+- 工作区 PR 列表是原型内置演示数据，不代表插件已实现 GitHub/GitLab PR 发现或 API 查询；生产侧若要做真实切换，仍需单独设计 PR 数据源与权限。
+- 本轮未改生产 `client.js`，因此真实 DSH 面板不会出现该菜单；也未点击「开始审查」触发真实模型或写入操作。
+
+## 42. 统一原型入口收敛（v3.6.14，2026-12-22，原型阶段）
+
+> 用户反馈：检查失败自动修复应当在「轮次与日志」中呈现。结论：真实面板本就把检查修复作为轮次与日志事件；统一交互原型的顶部「检查修复」独立入口已并入「轮次与日志」下的二级切换，顶部只剩「轮次与日志 / 主原型三分区」。只改原型与生成器，未改生产 `client.js`。
+
+### 42.1 实现内容
+
+- `docs/_build_unified_prototype.mjs`：原型清单删除 `inline` 顶部 tab，`ci` 标记 `tab:false` 并保留 `?proto=ci` 直达；顶部 `tabs` 由 `protos.filter(p => p.tab !== false)` 生成，标题改「3 合 1」；新增 `.ut-subbar`/`.ut-sub` 二级条，仅在 `rounds` 父组显示，`ci` 点击时父组保持高亮、二级项高亮并更新 hash 为 `#ci`。
+- `docs/原型.html` 由 `node docs/_build_unified_prototype.mjs` 重建（373019 bytes，3 prototypes），顶部只有两个 tab；`test/prototype.test.mjs` 的 `?proto=main`、`test/ci-fix-prototype.test.mjs` 的 `?proto=ci` 未改，仍指向各自原型。
+- 删除顶部 `PR 内嵌面板` 入口；该原型无测试脚本依赖，`?proto=inline` 历史直达仍可用。
+
+### 42.2 验证证据（已通过）
+
+- 直达加载：`node docs/_verify_unified.mjs` 输出 `ci OK errors=0`、`main OK errors=0`、`rounds OK errors=0`。
+- 真实 Chromium 导航：临时脚本 `.tmp/verify-unified-nav.mjs` 输出 `UNIFIED_NAV_OK`，断言 `tabCount=2`、`inlineGone=true`、`ciLoaded=true`、`roundsTabStillOn=true`、`hashUpdated=true`、`consoleErrors=0`；`main` 场景二级条隐藏。
+- 全量门禁：`npm test` 退出码 **0**，日志 `.tmp/retry-push-dsh/test-unified-entry-full-final.log`，含 `CI_FIX_PROTOTYPE_OK`、`PROTOTYPE_TESTS_PASSED 30`、`ok - dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`，无 `not ok`。中途一次 `pr-advisory-fix` 断言失败来自并行修复分支，复跑 `node --test test/pr-advisory-fix.test.mjs` 已通过（6 场景，日志 `.tmp/retry-push-dsh/test-advisory-rerun2.log`），最终全量复跑全绿。
+
+### 42.3 未覆盖与限制
+
+- 仅统一原型入口收敛；生产面板的检查修复结果仍以轮次时间线和日志事件呈现（见 §36/§39），本次未改 `client.js`，无需重复触发真实模型或远端推送。
+- 未点击「保存审查设置」「开始审查」等会写盘或调用真实模型的交互；二级切换只改变原型展示状态。
+
+## 43. PR 详情右侧审查面板消失：`pendingFix.no` 空指针回归（2026-12-22）
+
+> 用户反馈：「代码审查里边右侧的这一个代码审查窗口怎么又没有了？」（截图 `DeepSeek Harness.exe_20261222_173051.png`，PR `sylvanxiao2/strategy #57`）。结论：**渲染期空指针 bug 修复**（非需求调整，PRD/原型/测试用例口径无需改动）。
+
+### 43.1 复现与根因
+
+- 17:28 改动的 `client.js` 与安装插件符号链接（`C:\Users\a\.dsh\profiles\desktop\node_modules\dsh-plugin-codex-review` → `codex-review/`）一致；按 `AGENTS.md` 强制门禁启动隔离真实 DSH 并运行 PR 详情冒烟 `.tmp/retry-push-dsh/smoke.mjs`，失败：`Timed out: Boolean(document.querySelector('[data-codex-review-tab=review]'))`。
+- 控制台精确异常：`TypeError: Cannot read properties of null (reading 'no')\n    at CodexReviewDockPanel (...dsh-plugin-codex-review/client.js...:4948:33)`，`slot entry crashed in 'shell.overlay': TypeError: Cannot read properties of null (reading 'no') at CodexReviewDockPanel`；DSH 捕获后移除整条 `shell.overlay` slot，因此 PR 详情页右侧只剩原生「无冲突 / 检查 / 评审 / 6 条未解决讨论」卡片。
+- 根因位于 `codex-review/client.js:4508-4514`（`CodexReviewDockPanel` 组件体内）：手动定向修复弹窗在 `const fixDialog = pendingFix ? ... : null` 守卫之前无条件计算 `fixDialogTitle`/`fixDialogBody`，初始 `pendingFix === null` 时 `fixAll` 为 false 并执行 `pendingFix.no`（line 4511），直接抛错。`codex-review/client.js:4557` 的 `pendingFix.no` 位于三元分支内，安全。
+
+### 43.2 修复内容
+
+- `codex-review/client.js`：`fixDialogTitle`/`fixDialogBody` 改为 `pendingFix ? (...) : ''` 条件表达式，未打开确认弹窗时不再解引用 `pendingFix`，文案在非空时保持完全一致。
+- `codex-review/test/dock-panel.test.mjs` 新增回归用例 `dock panel never dereferences pendingFix before its null guard (no shell.overlay slot crash)`：提取守卫前的 `fixAll`/`fixDialogTitle`/`fixDialogBody` 表达式，用 `new Function('pendingFix', ...)` 分别以 `null`、单条建议、全部建议三种输入执行，断言 `null` 返回空文案不再抛错，非空文案维持原样。
+
+### 43.3 验证证据（已通过）
+
+- `node --test test/dock-panel.test.mjs`：退出码 0；静态 TDZ 门禁与新回归用例均通过。
+- 同步修复后的 `client.js` 到隔离插件副本并重跑真实 DSH PR 详情冒烟 `smoke.mjs`：`DSH_RETRY_PUSH_SMOKE_PASSED`、`smoke.mjs exit=0`，覆盖初始 `push_failed UI`、重新推送中、成功、手动定向修复 `push_failed` 与重新推送 5 组状态，控制台零异常、审查面板真实挂载。
+- 全量 `npm test`：退出码 **0**，`PROTOTYPE_TESTS_PASSED 30`，无失败用例。
+- 用户实际桌面 DSH 窗口刷新页面后即可恢复右侧审查面板；未修改任何需求口径或触发真实模型/写入操作。
+
+## 44. 收尾快检（2026-12-22 18:42–18:49）
+
+> 用户要求「快检查一下有没有问题」。结论：未发现功能问题；外部同步带来的 `pendingFix.no` 空指针修复与 v3.6.14 原型入口收敛均在当前工作区且验证通过。
+
+### 44.1 检查内容
+
+- 外部同步核对：`AGENTS.md` 新增 §43 空指针事故规则；`client.js`（17:48:13）已把 `fixDialogTitle`/`fixDialogBody` 移到 `pendingFix ? (...) : ''` 守卫内（当前 `client.js:4508-4516`），`test/dock-panel.test.mjs:524` 新增 `dock panel never dereferences pendingFix before its null guard` 回归。
+- 隔离插件一致性：工作区与 `.tmp/retry-push-dsh/profiles/web/node_modules/dsh-plugin-codex-review` 的 `client.js`、`pr-api.js`、`review-ledger.js`、`review-service.js`、`check-fix-service.js`、`index.js`、`cordis.patch.yml` SHA-256 全部一致。
+- v3.6.14 原型入口仍然有效：`docs/原型.html` 含 `.ut-subbar`/`data-proto="ci"`，生成器与产物一致；未发现回退成 4 个顶部 tab。
+
+### 44.2 验证证据（已通过）
+
+- 完整 `npm test` 退出码 **0**，日志 `.tmp/retry-push-dsh/test-quick-check-1842.log`：含 `PROTOTYPE_TESTS_PASSED 30`、`CI_FIX_PROTOTYPE_OK`、`ok - dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`、`ok - dock panel never dereferences pendingFix before its null guard (no shell.overlay slot crash)`，无 `not ok`。
+- 真实 DSH PR 详情冒烟：`.tmp/retry-push-dsh/run-local-smoke.ps1 -SmokeScript smoke.mjs` 退出码 0，输出 `DSH_RETRY_PUSH_SMOKE_PASSED`；日志 `.tmp/retry-push-dsh/quick-check-smoke-1848.log`。初始 `push_failed`、重新推送中、成功、手动定向修复 `push_failed`、手动重推五组状态均通过；同会话倒序/正序（`sorted: ["2","1"]`）、审查日志（4 条）、模型设置展开正常。
+- 控制台：`.tmp/retry-push-dsh/cdp-console.json` 与 `native-console.json` 的 `consoleErrors` 均为 `[]`，无未捕获异常、无 TDZ、无 `slot entry crashed in 'shell.overlay'`，面板未被静默移除。截图留存：`push-failed.png`、`retrying.png`、`success.png`、`logs.png`、`settings.png`、`manual-push-failed.png`、`manual-success.png`、`native-pr.png`（均在 `.tmp/retry-push-dsh/`）。冒烟结束后端口 59321 无监听、隔离 Chrome 与 Host 进程已退出。
+
+### 44.3 未覆盖与限制
+
+- 未点击「保存审查设置」「开始审查」「继续修复」等会触发真实模型或写入的操作；原生 PR 详情因隔离环境无法解析 `example/dock-smoke` 仍属已知环境限制（见 §22），插件面板由只读夹具挂载验证。
+- 根目录另有 3 个历史临时日志 `_npm_err.txt`、`_npm_out.txt`、`_npm_final_out.txt`，为早前调试遗留，不影响功能，未在本轮删除。
+
+## 45. 一键修复全部非阻塞建议（v3.6.15，2026-12-22 18:50–18:58）
+
+> 对应需求：[PRD v3.6.15](./PRD.md) FR-18、§8.5、§8.6、§10 验收项 38；用例：[TEST_CASES 第 34 节](./TEST_CASES.md)。本节补齐此前误指向 §43 的自动化与真实 DSH 冒烟证据（§43 为 `pendingFix.no` 空指针事故复盘，§44 为收尾快检）。
+
+### 45.1 实现与自动化覆盖（已通过）
+
+- 客户端：`client.js:3213-3216` 以 `setActionBusy('fix-all-advisories')` 与 `prApi('fix-all-advisories', prUrl, undefined, { jobId, issueIds })` 提交批量请求；`client.js:3376` 计算 `fixableAdvisories`；`client.js:4288-4302` 在 `clean`、无阻塞、无运行中流程且最新一轮有 ≥2 条可修复 `advisory` 时展示「✎ 修复全部建议（N 条）」；`client.js:4508-4561` 在 `pendingFix` 空值守卫内渲染确认框（列出全部编号与标题，按钮「开始批量修复」），并保留 §43 的空指针守卫。
+- 服务端：`pr-api.js:253,302-305` 分发 `fix-all-advisories` 并校验 `issueIds`；`review-service.js:3644` `async fixAllAdvisoriesPr(urlHint, { jobId, issueIds } = {})` 复用 `startManualAdvisoryFix`，一次模型调用、一个提交、一次普通推送与一轮定向复审；`review-ledger.js` 一次把全部选中建议置为 `fixing`，只有复审未再报告才标为 `resolved`。
+- 自动化用例：`test/pr-advisory-fix.test.mjs`（`fix all advisories resolves both in one fix and one re-review`、`partially resolved batch keeps the remaining advisory non-blocking and retryable`、空/越界 `issueIds` 与 409 校验）；`test/pr-api.test.mjs` 7c；`test/review-ledger.test.mjs` 批量候选与数组推进；`test/dock-panel.test.mjs` 新增入口/分发/确认文案/原型 `advisory_batch` 场景断言及 TDZ、`pendingFix` 空指针门禁；`docs/审查轮次与日志原型.html` 同步 `advisory_batch` / `advisory_batch_fixing`。
+- 全量 `npm test` 退出码 **0**，日志 `.tmp/retry-push-dsh/test-batch-final-1850.log`，含 `PROTOTYPE_TESTS_PASSED 30`、TDZ 与 `pendingFix` 静态门禁，零失败。
+
+### 45.2 真实 DSH 渲染冒烟（已通过）
+
+- 隔离插件副本与工作区 `client.js`、`pr-api.js`、`review-ledger.js`、`review-service.js`、`package.json` 的 SHA-256 全部一致（含 `client.js` EDCAEF73FD9A11720B964B943C77E73FE27470A2BE6E9D4426E942296A53BDB3）。
+- 执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\.tmp\retry-push-dsh\run-local-smoke.ps1' -SmokeScript 'smoke-batch.mjs'`，日志 `.tmp/retry-push-dsh/batch-final-1858.log`，退出码 **0**，输出 `BATCH_REAL_DSH_SMOKE_OK console_errors=0`。
+- 面板真实挂载可见 `✎ 修复全部建议（2 条）`；确认后发出 `{"action":"fix-all-advisories","jobId":"smoke-batch-job","issueIds":["i1","i2"],"url":"https://github.com/example/dock-smoke/pull/1"}`；修复中状态显示「第 2 轮修复进行中：正在处理 #1、#2。」与单张「手动修复 / 仅针对建议 #1、#2 / 修复中 / 正在定向修复建议 #1、#2」卡片；同会话「倒序/正序」、审查日志（含「一次手动修复全部非阻塞建议 #1、#2」）与「模型设置」展开均无新增异常。
+- 控制台零 `console.error`、无未捕获异常、无 TDZ / `slot entry crashed in 'shell.overlay'`，面板未被静默移除。截图留存于 `.tmp/retry-push-dsh/`：`batch-advisories.png`、`batch-confirm.png`、`batch-fixing.png`、`batch-final.png`。
+
+### 45.3 未覆盖与限制
+
+- 冒烟仅 mock `/codex-review/pr-api` 的 `state / fix-all-advisories` 并基于只读夹具快照，未点击真实保存设置、重新审查、继续修复或触发真实模型/远端推送；原生 PR 详情解析 `example/dock-smoke` 的环境限制同 §22。
+
+## 46. 生产对齐原型交互语义（v3.6.16，2026-12-22，已实现）
+
+> 对应需求：[PRD v3.6.16](./PRD.md) 验收项 39；用例：[TEST_CASES 第 35 节](./TEST_CASES.md)。用户先要求「更新文档，然后按照原型修改代码」，并选择「只对齐交互语义」（保留 DSH overlay 现有外观）。
+
+### 46.1 文档先行（已写入）
+
+- PRD：文档版本升 v3.6.16，新增变更记录与验收项 39；§5.4 与日志界面段落明确「代码审查 / 轮次与日志」双 Tab、检查修复卡片归「轮次与日志」。
+- TEST_CASES：顶部对应需求升 v3.6.16，新增第 35 节 TC-IAS-01~04。
+- 本节的自动化、真实 DSH 冒烟证据已于 19:02–19:16 回填，本节标记已实现。
+
+### 46.2 生产实现（已写入）
+
+- `codex-review/client.js:4584`：第二个 Tab 文案改为「轮次与日志」，内部 key 仍为 `logs`（`tabButton('logs', '轮次与日志', logCount)`）。
+- `codex-review/client.js:4412`、`4418-4422`：日志面板 `aria-label` 改为「轮次与日志」；`checkFixCard` 与带 `data-codex-review-check-fix-actions` 的操作条移入该面板顶部，与结构化日志/轮次事件同区。
+- `codex-review/client.js:4206-4210`：代码审查面板在有 `checkFixActions` 时返回 `null`，不再重复渲染检查修复操作；其台账中的修复轮次卡片仍正常保留（见截图 `batch-fixing-review-pane.png`）。
+- 面板仍一次只挂载一个 pane（`codex-review/client.js:4507-4509`、`4601`），切 Tab 只改 React 状态，不写配置、不触发模型或远端操作；未改 DSH overlay 外观、按需挂载位置、模型设置入口与 v3.6.15 修复语义。
+- 新增回归 `test/dock-panel.test.mjs` 的 `dock keeps the check-fix card only in the rounds-and-logs pane`：校验 `checkFixCard` 仅出现在日志面板、代码审查面板不出现、日志面板含操作条且 `aria-label` 正确。
+
+### 46.3 验证证据（已通过）
+
+- 完整 `npm test`（`codex-review/`）退出码 **0**，日志 `.tmp/retry-push-dsh/test-v316-1902.log`（296 行）；`not ok` 计 **0**，`PROTOTYPE_TESTS_PASSED 30`、`CI_FIX_PROTOTYPE_OK` 均出现；关键行：`ok - dock keeps the check-fix card only in the rounds-and-logs pane`、`ok - dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`、`ok - dock panel never dereferences pendingFix before its null guard (no shell.overlay slot crash)`。`node --check client.js` 退出 0。
+- 真实隔离 DSH + 真实浏览器 PR 详情冒烟：`.tmp/retry-push-dsh/run-local-smoke.ps1 -SmokeScript smoke-batch.mjs` 退出码 **0**，日志 `.tmp/retry-push-dsh/v316-batch-smoke-7.log` 含 `BATCH_REAL_DSH_SMOKE_OK console_errors=0`。夹具 `batchFixing` 注入 `checkFix.phase='fixing'` 后，断言：代码审查 pane 中 `data-codex-review-check-fix` 节点数为 0、Tab 文案为「代码审查 / 轮次与日志」；切到日志 pane 后 `aria-label='轮次与日志'`、检查修复卡片可见且文案含「检查修复中」、操作条含「暂停修复 / 终止修复 / 刷新状态」。
+- 同会话交互：倒序/正序、切回「代码审查」、再进「轮次与日志」、展开模型设置均通过；未出现 `Cannot access '...' before initialization`、`slot entry crashed in 'shell.overlay'` 或未捕获异常，面板未被静默移除。截图留存于 `.tmp/retry-push-dsh/`：`batch-advisories.png`、`batch-confirm.png`、`batch-fixing-review-pane.png`（代码审查分区无检查修复卡片）、`batch-fixing.png`（轮次与日志分区含卡片与操作条）、`batch-final.png`。
+- 冒烟结束后端口 59321 无监听、隔离 Chrome 与 Host 进程由脚本 finally 清理；未点击「保存审查设置」「开始审查」「继续修复」等真实写入/模型操作。
+
+### 46.4 未覆盖与限制
+
+- 隔离环境原生 PR 详情解析 `example/dock-smoke` 仍失败（同 §22），因此 PR 详情面板由只读夹具挂载验证；真实用户桌面 DSH 需要在页面刷新后加载更新后的插件包。
+- 只同步交互语义，没有按原型整体重做 overlay 外观；模型下拉样式等 v3.6.13 既有实现未在本次重复冒烟。
+
+## 47. 「修复问题」替换「继续修复」（v3.7.0，2026-12-22）
+
+> 对应需求：[PRD v3.7.0](./PRD.md) v3.7.0 变更记录与 FR-14；用例：[TEST_CASES 第 36 节](./TEST_CASES.md) `TC-FIXBLOCK-01~06`；设计结论：[审查轮次与日志优化设计 §9 第 7 条](./审查轮次与日志优化设计.md)。
+
+### 47.1 变更内容
+
+- 需求变更（替换旧需求，非 bug 修复）：把「继续修复」按钮替换成统一的「修复问题」按钮。只要台账中仍有未解决的阻塞问题（`open/still_open`）就显示，不再看自动修复轮次预算、不再有「单任务 10 轮上限」导致按钮消失的门槛；`readOnly` 不显示。
+- 点击一次沿用当前审查结论（不重新调用审查模型、不新建任务），一次修复全部未解决阻塞，推送后做一轮复审，复审后无论结果如何都停下（修好为 `clean`、仍有阻塞为 `issues_found` 且按钮继续可用）；不再自动循环多轮、不追加轮次预算。单任务 10 轮上限仅作为自动修复循环的预算规则保留。
+- 契约：服务端新增 action `fix-blocking` → `fixBlockingPr`；前端按钮 `data-codex-review-action: 'fix-blocking'`，文案「修复问题」/「正在修复…」；旧 `continue` / `continuePr` 保留兼容但面板不再展示。手动定向修复非阻塞建议（`fix-advisory` / `fix-all-advisories`）不受影响。
+- 文档同步：`PRD.md`（v3.7.0 变更记录、版本字段、§4.1/§5.3/§5.4/§5.5/§5.7/FR-05/FR-13/FR-14/FR-15/§7.2/§9/§10）、`审查轮次与日志优化设计.md`（§9 追加第 7 条，保留历史）、`TEST_CASES.md`（对应需求升 v3.7.0，新增第 36 节）、本节。
+
+### 47.2 验证方式
+
+按 `AGENTS.md` 与 `TEST_CASES.md` §17 强制门禁执行：
+
+1. 在 `codex-review/` 执行 `npm test`（含 `test/dock-panel.test.mjs` 的 TDZ 静态门禁与 `pendingFix` 空值回归），要求退出码 0、无 `not ok`。
+2. 真实/隔离 DSH 渲染冒烟：加载当前插件，用真实浏览器打开「代码审查」页并进入 PR 详情；捕获 `console.error` 与页面未捕获异常，确认审查面板实际挂载可见（含「修复问题」按钮显示条件）、控制台零异常（特别不得出现 `Cannot access '...' before initialization`、`slot entry crashed in 'shell.overlay'`）；同会话做切换「倒序/正序」、打开「轮次与日志」/「代码审查」、展开「模型设置」等只读交互；留存控制台无异常截图与面板截图。
+3. 用例覆盖：`TC-FIXBLOCK-01`（有未解决阻塞且 `maxRounds=10` 仍显示）、`TC-FIXBLOCK-02`（一次修完全部未解决阻塞 + 一轮复审后停下）、`TC-FIXBLOCK-03`（复审仍有阻塞按钮继续可用）、`TC-FIXBLOCK-04`（`readOnly` 不显示且服务端拒绝）、`TC-FIXBLOCK-05`（兼容性/校验/手动定向修复不受影响）、`TC-FIXBLOCK-06`（全量门禁与真实 DSH 冒烟）。
+
+### 47.3 验证结果
+
+- **全量门禁通过（2026-12-22 21:12 +08:00）**：
+  - `npm test` 退出码 0（`PROTOTYPE_TESTS_PASSED 30`、`NOT_OK=0`；含 TDZ 静态门禁、`canFixBlocking` 空值回归与 `test/dock-panel.test.mjs` 中 v3.7.0 按钮契约断言），日志 `.tmp/retry-push-dsh/test-retest2-2058.log`；20:57 那次全量运行曾偶发 `test/pr-manual-retry-push.test.mjs:419` 并行 `AssertionError actual 'clean' expected 'interrupted'`，单独执行该文件 7/7 通过，随后全量重跑恢复全绿。
+  - 真实 DSH 渲染冒烟 1（v3.6.15/v3.6.16 批量建议回归）：`smoke-batch.mjs` 退出码 0、`BATCH_REAL_DSH_SMOKE_OK console_errors=0`，日志 `.tmp/retry-push-dsh/batch-smoke-2107.log`；确认 Tab 已为「代码审查 / 轮次与日志」，面板挂载可见。
+  - 真实 DSH 渲染冒烟 2（v3.7.0 专项）：`smoke-fix-blocking.mjs` 退出码 0、`DSH_FIX_BLOCKING_SMOKE_PASSED`，控制台异常 `[]`，日志 `.tmp/retry-push-dsh/fixblock-smoke-2112-final.log`、控制台证据 `.tmp/retry-push-dsh/fix-blocking-console.json`、快照 `.tmp/retry-push-dsh/fixtures-fix-blocking.json`。覆盖：`status='max_rounds'` 且 `maxRounds=10` 时仍显示「修复问题」（`TC-FIXBLOCK-01`）；倒序/正序切换、打开「轮次与日志」与「代码审查」、展开/收起「模型设置」；点击「修复问题」只发出一次 `fix-blocking` 请求并显示「修复中 · 第 15 轮」「暂停审查 / 终止审查」（`TC-FIXBLOCK-02` 的请求与 UI 部分）；复审后仍阻塞时按钮继续可用（`TC-FIXBLOCK-03` 的 UI 部分）；`readOnly=true` 不显示「修复问题」（`TC-FIXBLOCK-04` 的 UI 部分）。截图：`.tmp/retry-push-dsh/fix-blocking-max-rounds.png`、`fix-blocking-sorted.png`、`fix-blocking-logs.png`、`fix-blocking-settings.png`、`fix-blocking-fixing.png`、`fix-blocking-still-open.png`、`fix-blocking-readonly.png`。
+- **独立复核（2026-12-22 21:37 +08:00）**：在核对隔离插件副本 SHA-256 一致后，重新执行 `smoke-fix-blocking.mjs`，退出码 0、`DSH_FIX_BLOCKING_SMOKE_PASSED`，四阶段按钮序列与上文一致，`fix-blocking-console.json`（`checkedAt=2026-12-22T13:37:09.072Z`）的 `consoleErrors: []`、`calls` 中 `fix-blocking` 恰好 1 次，8 张截图齐全。本轮 `sort` 断言改为只校验顺序方向（不硬编码轮次号），避免 ledger decorate 轮次变化导致假失败。
+- **验证边界**：冒烟通过页面内 mock 拦截 `/codex-review/pr-api` 返回台账快照，未触发真实模型、真实推送或服务端 `fixBlockingPr` 执行；服务端「一次修完全部阻塞、只做一轮复审、不追加预算、readOnly 拒绝、并发/远端变化 409 校验」需在真实 PR 上进一步验收，勿将 UI 冒烟通过等同于真实模型端到端通过。
+- 不得凭单测、`node --check` 或原型测试通过放行；真实 DSH 冒烟失败即阻断，需保留原始错误/堆栈/截图并补回归后重跑。

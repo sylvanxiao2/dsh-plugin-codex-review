@@ -14,6 +14,8 @@
     --bg-elevated: #222630;
     --border: rgba(255, 255, 255, 0.09);
     --border-strong: rgba(255, 255, 255, 0.16);
+    --select-bg: #222630;
+    --select-border: rgba(255, 255, 255, 0.22);
     --text: #e7eaf0;
     --text-dim: #98a2b3;
     --text-faint: #6b7482;
@@ -34,6 +36,9 @@
   button, input, select { font: inherit; }
   button { color: inherit; }
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+  select, select option, select optgroup { color-scheme: dark; }
+  select option { background: var(--select-bg); color: var(--text); }
+  select optgroup { background: var(--bg-card); color: var(--text-dim); }
 
   /* ---------- 原型演示工具条（非生产界面） ---------- */
   .demo-bar {
@@ -48,8 +53,8 @@
   .demo-sep { width: 1px; height: 20px; background: rgba(255, 255, 255, 0.14); flex: none; }
   .demo-label { font-size: 12px; color: #94a3b8; flex: none; }
   .demo-bar select {
-    height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.14);
-    background: #0f172a; color: #e2e8f0; font-size: 12px; flex: none; cursor: pointer;
+    height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--select-border);
+    background: var(--select-bg); color: var(--text); font-size: 12px; flex: none; cursor: pointer;
   }
   .demo-btn {
     height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.14);
@@ -157,9 +162,21 @@
   .repo-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .repo-label { font-size: 11.5px; opacity: 0.62; white-space: nowrap; flex: none; }
   .repo-input { flex: 1 1 180px; min-width: 0; color: inherit; font-size: 11.5px; line-height: 18px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border-strong); background: rgba(255, 255, 255, 0.05); }
-  .model-settings { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(148, 163, 184, 0.18); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; align-items: center; }
-  .model-settings select, .model-settings input { min-width: 0; width: 100%; color: inherit; font-size: 11px; line-height: 18px; padding: 3px 6px; border-radius: 7px; border: 1px solid var(--border-strong); background: rgba(255, 255, 255, 0.05); }
-  .model-settings .btn { padding: 3px 8px; }
+  .model-settings { margin-top: 6px; padding-top: 8px; border-top: 1px solid rgba(148, 163, 184, 0.18); display: grid; grid-template-columns: minmax(84px, 0.8fr) minmax(210px, 2.1fr) minmax(100px, 1fr) minmax(100px, 1fr) auto; gap: 8px; align-items: start; }
+  .model-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .model-field-label { height: 14px; font-size: 10.5px; line-height: 14px; color: var(--text-dim); font-weight: 600; white-space: nowrap; }
+  .model-field select, .model-field input { min-width: 0; width: 100%; color: var(--text); font-size: 11px; line-height: 18px; padding: 3px 6px; border-radius: 7px; border: 1px solid var(--select-border); background: var(--select-bg); }
+  .model-settings .btn { padding: 3px 8px; min-height: 28px; white-space: nowrap; }
+  .model-action { display: flex; flex-direction: column; gap: 3px; align-items: flex-end; min-width: 0; }
+  .model-action-label { height: 14px; font-size: 10.5px; line-height: 14px; visibility: hidden; }
+  .model-field select:disabled, .model-field input:disabled { opacity: 0.55; cursor: not-allowed; }
+  .model-hint, .model-catalog-state { font-size: 10px; line-height: 1.4; color: var(--text-faint); white-space: normal; overflow-wrap: anywhere; }
+  .model-catalog-state { color: var(--text-dim); }
+  .codex-model-field[data-catalog-status="cached"] .model-catalog-state { color: #fbbf24; }
+  .codex-model-field[data-catalog-status="unavailable"] .model-catalog-state { color: #fca5a5; }
+  .codex-model-field[data-codex-disabled="true"] .model-hint { color: #fbbf24; }
+  .model-error { font-size: 10.5px; line-height: 1.4; color: #fca5a5; }
+  .model-meta { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .pr-list { margin-top: 6px; padding: 7px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: rgba(148, 163, 184, 0.07); }
   .pr-list-head { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 650; }
   .pr-list-meta { font-size: 10.5px; opacity: 0.66; font-weight: 400; }
@@ -168,7 +185,53 @@
   .pr-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pr-row .btn { padding: 2px 7px; font-size: 10.5px; }
   .model-saved { grid-column: 1 / -1; font-size: 10.5px; color: #6ee7b7; }
-  @media (max-width: 700px) { .model-settings { grid-template-columns: 1fr 1fr; } }
+  [hidden] { display: none !important; }
+  .local-tabs { display: flex; gap: 4px; margin-top: 2px; border-bottom: 1px solid var(--border); flex: none; }
+  .local-tab { appearance: none; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; background: transparent; color: var(--text-dim); font-size: 11.5px; font-weight: 600; padding: 5px 11px; cursor: pointer; white-space: nowrap; }
+  .local-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+  .local-tab[aria-selected="true"] { color: #bfdbfe; border-color: var(--border-strong); background: rgba(37, 99, 235, 0.14); box-shadow: inset 0 -2px 0 var(--accent); }
+  .local-panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .workbench-stepper { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 6px 7px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,0.02); }
+  .workbench-step { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--text-faint); padding: 1px 6px; border-radius: 999px; border: 1px solid transparent; white-space: nowrap; }
+  .workbench-step .step-icon { font-size: 10px; }
+  .workbench-step.done { color: #6ee7b7; border-color: rgba(16,185,129,0.3); background: rgba(16,185,129,0.08); }
+  .workbench-step.current { color: #bfdbfe; border-color: rgba(37,99,235,0.45); background: rgba(37,99,235,0.12); }
+  .workbench-step.failed { color: #fca5a5; border-color: rgba(239,68,68,0.4); background: rgba(239,68,68,0.1); }
+  .workbench-section { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .workbench-section-title { font-size: 11px; font-weight: 700; color: var(--text-dim); letter-spacing: 0.2px; }
+  .workbench-note { font-size: 10.5px; line-height: 1.45; color: var(--text-faint); }
+  .workbench-empty { font-size: 11px; color: var(--text-faint); padding: 6px 8px; border: 1px dashed var(--border-strong); border-radius: 8px; }
+  .round-list { display: flex; flex-direction: column; gap: 5px; max-height: 168px; overflow-y: auto; }
+  .round-item { display: flex; flex-wrap: wrap; gap: 5px 9px; align-items: baseline; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,0.025); font-size: 11px; }
+  .round-item b { color: #bfdbfe; }
+  .round-item .round-meta { color: var(--text-dim); font-size: 10.5px; }
+  .issue-ledger { display: flex; flex-direction: column; gap: 4px; max-height: 152px; overflow-y: auto; }
+  .issue-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; }
+  .issue-row .issue-title { font-weight: 600; }
+  .issue-row .issue-loc { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text-dim); font-size: 10.5px; }
+  .issue-row .issue-note { width: 100%; color: var(--text-dim); font-size: 10.5px; }
+  .status-chip { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 10px; border: 1px solid var(--border-strong); color: var(--text-dim); white-space: nowrap; }
+  .status-chip.fixed, .status-chip.clean { color: #6ee7b7; border-color: rgba(16,185,129,0.3); background: rgba(16,185,129,0.08); }
+  .status-chip.open, .status-chip.issues { color: #fca5a5; border-color: rgba(239,68,68,0.3); background: rgba(239,68,68,0.08); }
+  .status-chip.engine-dsh { color: #93c5fd; border-color: rgba(59,130,246,0.35); background: rgba(59,130,246,0.1); }
+  .log-groups { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
+  .log-group { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .log-group-head { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 5px 8px; border: 0; background: rgba(255,255,255,0.035); color: var(--text-dim); font-size: 10.5px; font-weight: 650; cursor: pointer; text-align: left; }
+  .log-group-body { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; line-height: 1.5; color: #b6c0d0; }
+  .log-event { display: flex; flex-direction: column; gap: 3px; }
+  .log-event .log-phase { color: #93c5fd; }
+  .log-event.log-warning .log-phase { color: #fbbf24; }
+  .log-technical-toggle { align-self: flex-start; border: 0; background: transparent; color: #93c5fd; font-size: 10px; padding: 0; cursor: pointer; text-decoration: underline; }
+  .log-technical { margin: 0; padding: 5px 7px; border-radius: 6px; background: rgba(255,255,255,0.045); color: var(--text-dim); white-space: pre-wrap; word-break: break-word; font-size: 10px; }
+  .model-tab-note { font-size: 10.5px; color: var(--text-faint); line-height: 1.45; }
+  @media (max-width: 680px) {
+    .model-settings { grid-template-columns: minmax(0, 1fr); }
+    .model-settings > .model-field, .model-settings > .model-meta { grid-column: 1 / -1; }
+    .model-settings > .model-action { grid-column: 1 / -1; align-items: stretch; }
+    .model-settings > .model-action .btn { width: 100%; }
+    .model-action-label { display: none; }
+    .local-tabs { overflow-x: auto; }
+  }
 
   /* ---------- 代码审查页 · 右下角 PR 抽屉（参考真实 DSH GUI 布局） ---------- */
   .pr-drawer {
@@ -199,9 +262,11 @@
   .pr-checkbox:hover { background: rgba(255,255,255,0.04); }
   .pr-checkbox input { width: 14px; height: 14px; accent-color: #2563eb; flex: none; }
   .pr-checkbox b { color: #dbe3ef; }
-  .pr-model-row { display: flex; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,0.02); align-items: center; flex-wrap: wrap; }
-  .pr-model-select { flex: 1; min-width: 120px; font-size: 11px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border-strong); background: rgba(255,255,255,0.05); color: inherit; }
-  .pr-model-pill { font-size: 11px; color: #6ee7b7; border: 1px solid rgba(110,231,183,0.35); border-radius: 6px; padding: 3px 8px; background: rgba(110,231,183,0.1); flex: none; white-space: nowrap; }
+  .pr-model-row { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,0.02); }
+  .pr-model-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pr-codex-field { min-width: 0; }
+  .pr-codex-field .model-field-label { color: #c7ccd6; }
+  .pr-model-select { flex: 1; min-width: 120px; font-size: 11px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--select-border); background: var(--select-bg); color: var(--text); }
   .pr-model-save { font-size: 11px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: transparent; color: inherit; cursor: pointer; white-space: nowrap; }
   .pr-model-save:hover { background: rgba(255,255,255,0.07); }
   .pr-notes { font-size: 11px; color: var(--text-faint); padding: 8px 12px; border-top: 1px solid var(--border); line-height: 1.5; }
@@ -254,6 +319,96 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
   }
+
+  /* ---------- 第二阶段：右栏审查中心（v2 / 359px / 明暗主题） ---------- */
+  body[data-surface="v2"] .app { grid-template-columns: 224px minmax(0, 1fr); }
+  body[data-surface="v2"][data-center-open="true"] .app { grid-template-columns: 224px minmax(0, 1fr) var(--center-w, 359px); }
+  body[data-surface="v2"] #panel-root, body[data-surface="v2"] #pr-drawer, body[data-surface="v2"] #open-drawer { display: none !important; }
+  .review-center {
+    display: none; min-width: 0; min-height: 0; flex-direction: column;
+    background: var(--bg-card); border-left: 1px solid var(--border-strong);
+    color: var(--text); font-size: 12.5px; line-height: 1.45;
+  }
+  body[data-surface="v2"][data-center-open="true"] .review-center { display: flex; }
+  .center-native-tabs { display: flex; align-items: stretch; gap: 2px; flex: none; padding: 0 10px; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); }
+  .center-native-tab { appearance: none; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-dim); font-size: 12px; font-weight: 600; padding: 10px 12px; cursor: pointer; white-space: nowrap; }
+  .center-native-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .center-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px 12px 18px; display: flex; flex-direction: column; gap: 8px; }
+  .object-bar { position: relative; flex: none; display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .object-chip {
+    appearance: none; max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 9px; border-radius: 8px; border: 1px solid var(--border-strong);
+    background: var(--bg-elevated); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .object-chip:hover { border-color: var(--accent); }
+  .object-chip .chip-kind { font-size: 10px; padding: 1px 5px; border-radius: 999px; background: var(--accent-soft); color: #93c5fd; flex: none; }
+  .object-chip .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .object-menu {
+    position: absolute; top: calc(100% + 4px); left: 0; z-index: 2200; min-width: min(270px, 100%); max-width: 100%;
+    border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-elevated);
+    box-shadow: var(--shadow); padding: 5px; display: flex; flex-direction: column; gap: 3px;
+  }
+  .object-menu-item {
+    appearance: none; border: 0; border-radius: 7px; background: transparent; color: var(--text);
+    text-align: left; font-size: 12px; padding: 6px 8px; cursor: pointer; overflow-wrap: anywhere;
+  }
+  .object-menu-item:hover:not(:disabled) { background: var(--accent-soft); }
+  .object-menu-item[aria-checked="true"] { background: var(--accent-soft); color: #bfdbfe; font-weight: 600; }
+  .object-menu-item:disabled { opacity: 0.55; cursor: not-allowed; }
+  .object-menu-note { font-size: 10.5px; color: var(--text-dim); padding: 3px 8px 5px; line-height: 1.4; }
+  .center-panel {
+    position: static; top: auto; right: auto; width: 100%; max-height: none; overflow: visible;
+    padding: 10px; border-radius: 10px; box-shadow: none; background: var(--bg-card); animation: none; flex: none;
+  }
+  .center-panel .panel-buttons { gap: 4px; }
+  .center-panel .btn { padding: 3px 8px; font-size: 11.5px; }
+  .center-panel .model-settings { grid-template-columns: minmax(0, 1fr); }
+  .center-panel .model-settings > .model-field, .center-panel .model-settings > .model-meta { grid-column: 1 / -1; }
+  .center-panel .model-settings > .model-action { grid-column: 1 / -1; align-items: stretch; }
+  .center-panel .model-settings > .model-action .btn { width: 100%; }
+  .center-panel .model-action-label { display: none; }
+  .center-panel .headline { flex-basis: 100%; order: 5; }
+  .center-empty {
+    border: 1px dashed var(--border-strong); border-radius: 10px; padding: 14px 12px;
+    color: var(--text-dim); font-size: 12px; line-height: 1.6; background: rgba(148, 163, 184, 0.05);
+  }
+  .center-empty b { color: var(--text); display: block; margin-bottom: 4px; }
+  .center-native-placeholder { color: var(--text-dim); font-size: 12px; padding: 18px 6px; }
+  .step-note { font-size: 10.5px; line-height: 1.45; color: var(--text-dim); padding: 3px 7px; border-left: 2px solid var(--accent); }
+  body[data-theme="light"] {
+    --bg-app: #f4f6fa; --bg-sidebar: #e9edf5; --bg-main: #ffffff; --bg-card: #ffffff; --bg-elevated: #f1f5fb;
+    --border: rgba(15, 23, 42, 0.12); --border-strong: rgba(15, 23, 42, 0.22);
+    --select-bg: #ffffff; --select-border: rgba(15, 23, 42, 0.28);
+    --text: #162033; --text-dim: #4e5b70; --text-faint: #6b778b;
+    --accent-soft: rgba(37, 99, 235, 0.1); --shadow: 0 18px 50px rgba(15, 23, 42, 0.16);
+    color-scheme: light;
+  }
+  body[data-theme="light"] select, body[data-theme="light"] select option, body[data-theme="light"] select optgroup { color-scheme: light; }
+  body[data-theme="light"] .demo-bar { background: linear-gradient(90deg, #e6edf9, #f1f5fb 55%, #e8effa); border-bottom-color: rgba(37, 99, 235, 0.25); }
+  body[data-theme="light"] .demo-label { color: #475569; }
+  body[data-theme="light"] .demo-btn { color: #334155; border-color: rgba(15, 23, 42, 0.2); }
+  body[data-theme="light"] .review-panel, body[data-theme="light"] .pr-drawer { background: #ffffff; color: var(--text); }
+  body[data-theme="light"] .local-tab[aria-selected="true"] { color: #1d4ed8; }
+  body[data-theme="light"] .object-chip .chip-kind, body[data-theme="light"] .object-menu-item[aria-checked="true"] { color: #1d4ed8; }
+  body[data-theme="light"] .log-group-head, body[data-theme="light"] .round-item, body[data-theme="light"] .issue-row, body[data-theme="light"] .finding { background: rgba(15, 23, 42, 0.03); }
+  body[data-theme="light"] .log-group-body, body[data-theme="light"] .log-technical, body[data-theme="light"] .log-box { color: #334155; background: rgba(15, 23, 42, 0.04); }
+  body[data-theme="light"] .log-phase, body[data-theme="light"] .round-item b, body[data-theme="light"] .fixing-chip { color: #1d4ed8; }
+  body[data-theme="light"] .status-chip.fixed, body[data-theme="light"] .status-chip.clean, body[data-theme="light"] .workbench-step.done, body[data-theme="light"] .model-saved { color: #047857; }
+  body[data-theme="light"] .status-chip.open, body[data-theme="light"] .status-chip.issues, body[data-theme="light"] .model-error, body[data-theme="light"] .snapshot-error, body[data-theme="light"] .feedback.error { color: #b91c1c; }
+  body[data-theme="light"] .feedback.warn { color: #92400e; }
+  body[data-theme="light"] .side-item.active { background: rgba(15, 23, 42, 0.08); color: #162033; }
+  body[data-theme="light"] .bubble-user { background: #e6edf9; color: #162033; }
+  @media (max-width: 860px) {
+    body[data-surface="v2"] .app { grid-template-columns: minmax(0, 1fr); }
+    body[data-surface="v2"][data-center-open="true"] .app { grid-template-columns: minmax(0, 1fr) var(--center-w, 359px); }
+  }
+  @media (max-width: 620px) {
+    body[data-surface="v2"] .app { grid-template-columns: minmax(0, 1fr); }
+    body[data-surface="v2"][data-center-open="true"] .app { grid-template-columns: minmax(0, 1fr); }
+    body[data-surface="v2"][data-center-open="true"] .main { display: none; }
+    body[data-surface="v2"] .review-center { border-left: 0; }
+  }
 </style>
 </head>
 <body>
@@ -269,9 +424,39 @@
       <option value="4">4×</option>
       <option value="16">16×</option>
     </select>
+    <span class="demo-sep"></span>
+    <label class="demo-label" for="codex-catalog-mode">Codex 目录</label>
+    <select id="codex-catalog-mode" aria-label="模拟 Codex 模型目录状态">
+      <option value="ready">就绪 · model/list</option>
+      <option value="cached">降级 · 上次成功缓存</option>
+      <option value="unavailable">不可用 · 保留默认与自定义</option>
+    </select>
+    <span class="demo-sep"></span>
+    <label class="demo-label" for="dsh-catalog-mode">DSH 目录</label>
+    <select id="dsh-catalog-mode" aria-label="模拟 DSH 模型目录状态">
+      <option value="ready">就绪 · provider/model</option>
+      <option value="empty">空目录 · 无可用模型</option>
+      <option value="unavailable">读取失败 · 保留旧值</option>
+    </select>
+    <span class="demo-sep"></span>
+    <label class="demo-label" for="surface-select">落点</label>
+    <select id="surface-select" aria-label="选择审查面板落点">
+      <option value="v2" selected>右栏审查中心 v2</option>
+      <option value="v1">顶部浮层 v1</option>
+    </select>
+    <label class="demo-label" for="width-select">宽度</label>
+    <select id="width-select" aria-label="选择审查中心宽度">
+      <option value="359" selected>359px</option>
+      <option value="420">420px</option>
+    </select>
+    <label class="demo-label" for="theme-select">主题</label>
+    <select id="theme-select" aria-label="选择主题">
+      <option value="dark" selected>深色</option>
+      <option value="light">浅色</option>
+    </select>
     <button id="reset-demo" class="demo-btn" type="button">重置当前场景</button>
     <button id="open-drawer" class="demo-btn" type="button">打开 PR 抽屉</button>
-    <span class="demo-hint">切换场景不会改动真实仓库 · v2.7：模型设置可见可配；Codex 额度耗尽自动回退 DSH；内置 PR 卡片审查动作与选中 PR 作用域</span>
+  <span class="demo-hint">切换场景不会改动真实仓库 · 第二阶段：右栏默认收起，点顶部「代码审查」展开（v2）+ 保留 v1 浮层</span>
   </div>
 
   <div class="app">
@@ -290,9 +475,9 @@
       <div class="side-divider"></div>
       <div class="side-caption">工作区</div>
       <div class="workspace active"><span class="folder">▱</span><span id="workspace-name">shop-api</span></div>
-      <div class="session active"><span class="time">刚刚</span><span id="session-title">优惠券结算逻辑修复</span></div>
-      <div class="session"><span class="time">2 小时</span>订单超时取消策略</div>
-      <div class="session"><span class="time">昨天</span>清理过期的缓存键</div>
+      <div class="session active" data-action="switch-session" data-session-id="coupon-fix"><span class="time">刚刚</span><span id="session-title">优惠券结算逻辑修复</span></div>
+      <div class="session" data-action="switch-session" data-session-id="order-timeout"><span class="time">2 小时</span>订单超时取消策略</div>
+      <div class="session" data-action="switch-session" data-session-id="cache-cleanup"><span class="time">昨天</span>清理过期的缓存键</div>
       <div class="side-spacer"></div>
       <div class="side-footer"><span class="avatar">清</span>开发者 · 本地工作区</div>
     </aside>
@@ -338,6 +523,15 @@
         </div>
       </footer>
     </main>
+
+    <aside id="review-center" class="review-center" aria-label="审查中心" data-testid="review-center">
+      <div class="center-native-tabs" role="tablist" aria-label="右侧栏原生标签" data-testid="native-tabs">
+        <button type="button" class="center-native-tab" role="tab" aria-selected="false" data-action="native-tab" data-native-tab="review">审查</button>
+        <button type="button" class="center-native-tab" role="tab" aria-selected="false" data-action="native-tab" data-native-tab="changes">变更</button>
+        <button type="button" class="center-native-tab" role="tab" aria-selected="true" data-action="native-tab" data-native-tab="code-review">代码审查</button>
+      </div>
+      <div id="center-body" class="center-body" data-testid="center-body"></div>
+    </aside>
   </div>
 
   <div id="panel-root"></div>
@@ -379,13 +573,15 @@
       <div class="pr-drawer-section">
         <div class="pr-drawer-section-title">审查模型</div>
         <div class="pr-model-row">
-          <select class="pr-model-select" id="pr-engine">
-            <option value="auto">自动（Codex 优先）</option>
-            <option value="codex">仅 Codex</option>
-            <option value="dsh">仅 DSH 模型</option>
-          </select>
-          <span class="pr-model-pill" id="pr-model-pill">miaoshou/LongCat-2.5 · 限时免费</span>
-          <button type="button" class="pr-model-save" data-action="pr-save-model">保存模型设置</button>
+          <div class="pr-model-top">
+            <select class="pr-model-select" id="pr-engine" aria-label="PR 审查引擎">
+              <option value="auto">自动（Codex 优先）</option>
+              <option value="codex">仅 Codex</option>
+              <option value="dsh">仅 DSH 模型</option>
+            </select>
+            <button type="button" class="pr-model-save" data-action="pr-save-model">保存模型设置</button>
+          </div>
+          <div class="pr-codex-field" id="pr-codex-model-field"></div>
         </div>
       </div>
 
@@ -416,6 +612,10 @@
   const BAR_H = 48;
   const STORAGE_KEY = 'codex-review:repoPath';
   const DEFAULT_SESSION_CWD = 'C:\\Users\\demo\\Documents\\workspace';
+  const WORKSPACE_PRS = [
+    { owner: 'octo', repo: 'shop-api', number: '44', title: '优惠券结算边界修复' },
+    { owner: 'octo', repo: 'shop-api', number: '43', title: '培训工作台与有效活跃跟进' },
+  ];
   const NON_GIT_NOTICE = '当前会话工作区不是 Git 仓库。请在「仓库路径」中填写一个 Git 仓库路径，或切换到 Git 仓库后点击「刷新」。';
   const STATUS_META = {
     idle: { label: '尚未审查', color: '#9ca3af' },
@@ -434,6 +634,69 @@
   const PHASE_LABEL = { preflight: '检查仓库', reviewing: '审查中', fixing: '修复中', testing: '运行测试', committing: '提交修复', pushing: '推送分支', done: '完成' };
   const CODEX_LABEL = 'Codex CLI（codex.exe）';
   const DSH_LABEL = 'DSH 模型（workbuddy-global/deepseek-v4.1-flash）';
+  // 原型演示目录：仅模拟 Codex CLI `model/list` 的可见结果，不读取真实目录或认证信息。
+  const CODEX_MODELS = [
+    { slug: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' },
+    { slug: 'gpt-6.2-astra', name: 'GPT-6.2-Astra' },
+    { slug: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' },
+    { slug: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+    { slug: 'gpt-6.1-sol', name: 'GPT-6.1-Sol' },
+    { slug: 'gpt-6-astra', name: 'GPT-6-Astra' },
+    { slug: 'gpt-6-sol', name: 'GPT-6-Sol' },
+    { slug: 'gpt-6-luna', name: 'GPT-6-Luna' },
+    { slug: 'gpt-5.6-luna', name: 'GPT-5.6-Luna' },
+    { slug: 'gpt-reserve', name: 'GPT-Reserve', hidden: true },
+    { slug: 'gpt-5.6-sol', name: 'GPT-5.6-Sol', hidden: true },
+    { slug: 'gpt-5.6-terra', name: 'GPT-5.6-Terra', hidden: true },
+    { slug: 'codex-auto-review', name: 'Codex Auto Review', hidden: true },
+  ];
+  // 原型演示目录：仅模拟 DSH 模型网关的 provider/model 列表，不连接真实服务。
+  const DSH_MODEL_GROUPS = [
+    {
+      id: 'workbuddy-global',
+      name: 'WorkBuddy Global',
+      models: [
+        { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' },
+        { id: 'deepseek-v4.1-pro', name: 'DeepSeek V4.1 Pro' },
+        { id: 'deepseek-v4.1-reasoner', name: 'DeepSeek V4.1 Reasoner' },
+      ],
+    },
+    {
+      id: 'codex-partner',
+      name: 'Codex Partner Gateway',
+      models: [
+        { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' },
+        { id: 'gpt-6-sol', name: 'GPT-6 Sol' },
+      ],
+    },
+    {
+      id: 'local-ollama',
+      name: 'Local Ollama',
+      models: [
+        { id: 'qwen3-coder:30b', name: 'Qwen3 Coder 30B' },
+        { id: 'deepseek-r1:14b', name: 'DeepSeek R1 14B' },
+      ],
+    },
+  ];
+
+  function dshCatalogFor(mode) {
+    if (mode === 'empty') return { mode: 'empty', groups: [], status: 'DSH 模型目录为空：未发现可用 provider，请检查模型网关后重试；暂不能保存模型设置。' };
+    if (mode === 'unavailable') return { mode: 'unavailable', groups: [], status: 'DSH 模型目录读取失败：请稍后重试；暂不能保存模型设置，已保存值仅作只读保留。' };
+    return { mode: 'ready', groups: DSH_MODEL_GROUPS, status: '目录来源：DSH 模型网关（已就绪）' };
+  }
+
+  function codexCatalogFor(mode) {
+    if (mode === 'cached') {
+      return { mode: 'cached', models: CODEX_MODELS.filter((item) => !item.hidden).slice(0, 7), defaultModel: 'gpt-6.2-sol', cachedAt: '2026-12-22 10:58' };
+    }
+    if (mode === 'unavailable') return { mode: 'unavailable', models: [], defaultModel: '' };
+    if (mode === 'loading') return { mode: 'loading', models: CODEX_MODELS, defaultModel: 'gpt-6.2-sol' };
+    return { mode: 'ready', models: CODEX_MODELS, defaultModel: 'gpt-6.2-sol' };
+  }
+
+  function visibleCodexModels() {
+    return codexCatalogFor(state.codexCatalogMode).models.filter((item) => !item.hidden);
+  }
 
   const finding = (severity, title, file, line, description, suggestion) => ({ severity, title, file, line, description, suggestion });
 
@@ -460,6 +723,17 @@
       finalFindings: [],
       summaryIssue: '发现 1 个阻塞问题：最大重试次数会多执行一次。', summaryClean: '已修复重试边界，复审未发现阻塞问题。',
       fixSummary: '将重试循环改为严格小于 maxRetries，并补充边界断言。', fileChanged: 'src/retry.js', commitSha: '7b0e93a4d1c2',
+    },
+    'fix-timeout-fallback': {
+      name: 'Codex 修复超时 → DSH 同轮自动回退',
+      title: '退款回调幂等修复', workspace: 'payment-core', branch: 'feat/idempotent-refund', engine: 'dsh', engineLabel: DSH_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: 'npm test', flow: 'fix-fallback',
+      initialFindings: [
+        finding('high', '重复退款回调会重复入账', 'src/payment/refund.ts', 58, '同一 refundId 的回调被重复投递时没有幂等校验，会生成两条入账记录。', '在入账前按 refundId 加唯一约束并复用已有记录，补充重复回调测试。'),
+      ],
+      finalFindings: [],
+      summaryIssue: '发现 1 个阻塞问题：重复退款回调会重复入账。', summaryClean: 'DSH 模型回退修复有效，复审未发现阻塞问题。',
+      fixSummary: '按 refundId 增加幂等校验并补充重复回调用例。', fileChanged: 'src/payment/refund.ts', commitSha: 'd8e4a6f2c910',
     },
     'codex-model-fallback': {
       name: 'Codex 模型被拒 → DSH 模型自动回退',
@@ -583,6 +857,50 @@
       summaryIssue: '发现 2 个阻塞问题：折扣边界与令牌并发刷新。', summaryClean: '待复审。',
       fixSummary: '限制折扣不超过小计并新增单飞刷新锁。', fileChanged: 'src/checkout/coupon.ts · src/auth/refresh.ts', commitSha: 'c48b1742e9a0',
     },
+    'local-workbench': {
+      name: '本地三分区 · 结构化过程数据',
+      title: '优惠券结算边界修复', workspace: 'shop-api', branch: 'feat/checkout-coupon', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 2, testCommand: 'npm test', flow: 'workbench',
+    },
+    'local-workbench-legacy': {
+      name: '本地三分区 · 旧快照回退',
+      title: '重试策略与退避修复', workspace: 'order-worker', branch: 'feat/retry-policy', engine: 'dsh', engineLabel: DSH_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'workbench-legacy',
+    },
+    'center-local-idle': {
+      name: '审查中心 · 本地对象（无运行 PR）',
+      title: '优惠券结算边界修复', workspace: 'shop-api', branch: 'feat/checkout-coupon', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 2, testCommand: 'npm test', flow: 'workbench', surface: 'v2', object: 'local',
+    },
+    'center-no-pr': {
+      name: '审查中心 · 无关联 PR',
+      title: '优惠券结算边界修复', workspace: 'shop-api', branch: 'feat/checkout-coupon', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 2, testCommand: 'npm test', flow: 'idle', surface: 'v2', object: 'local',
+      context: { page: 'pr-detail', pr: null },
+    },
+    'center-session-switch': {
+      name: '审查中心 · 会话切换',
+      title: '优惠券结算逻辑修复', workspace: 'shop-api', branch: 'feat/checkout-coupon', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 2, testCommand: 'npm test', flow: 'workbench', surface: 'v2', object: 'local',
+      sessionId: 'coupon-fix',
+    },
+    'center-pr-switch': {
+      name: '审查中心 · PR 切换',
+      title: 'PR #44 · 优惠券结算边界修复', workspace: 'shop-api', branch: 'feat/checkout-coupon', engine: 'dsh', engineLabel: DSH_LABEL,
+      autoFix: true, maxRounds: 2, testCommand: 'npm test', flow: 'workbench', surface: 'v2', object: 'pr',
+      context: { page: 'pr-detail', pr: { owner: 'octo', repo: 'shop-api', number: '44', title: '优惠券结算边界修复' } },
+    },
+    'center-legacy': {
+      name: '审查中心 · 旧快照回退',
+      title: '重试策略与退避修复', workspace: 'order-worker', branch: 'feat/retry-policy', engine: 'dsh', engineLabel: DSH_LABEL,
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'workbench-legacy', surface: 'v2', object: 'local',
+    },
+    'center-narrow-theme': {
+      name: '审查中心 · 359px 明暗主题',
+      title: '优惠券结算边界修复', workspace: 'shop-api', branch: 'feat/checkout-coupon', engine: 'codex', engineLabel: CODEX_LABEL,
+      autoFix: true, maxRounds: 2, testCommand: 'npm test', flow: 'workbench', surface: 'v2', object: 'local',
+      width: 359, theme: 'light',
+    },
   };
 
   let speed = 1;
@@ -591,8 +909,12 @@
     scenario: 'codex-default', open: false, snapshot: null, notice: '', error: '',
     sessionCwd: DEFAULT_SESSION_CWD, repoInput: '', repoPath: '', repoIsGit: true, expanded: false, confirmMerge: false,
     reviewConfig: { engine: 'auto', model: '', reviewModelSelection: { provider: '', model: '', reasoningEffort: '' } },
-    configSaved: '', prList: [],
+    configSaved: '', modelError: '', modelErrorTarget: 'codex', codexCatalogMode: 'ready', dshCatalogMode: 'ready', codexCustomOpen: false, prList: [],
     prDrawerOpen: false, prAutoReview: true, prAutoFix: true,
+    localTab: 'review', logGroupsOpen: [], technicalOpen: [],
+    surface: 'v2', width: 359, theme: 'dark', centerNativeTab: 'code-review',
+    context: { page: 'local', pr: null }, objectOverride: null, object: 'local',
+    sessionId: 'coupon-fix', objectMenuOpen: false, viewStateByKey: {},
   };
 
   const $ = (id) => document.getElementById(id);
@@ -601,6 +923,56 @@
   const now = () => new Date().toISOString();
   const clock = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
   const defOf = () => SCENARIOS[state.scenario];
+
+  function repoBasename() {
+    const snapRepo = state.snapshot && state.snapshot.repoPath;
+    const raw = snapRepo || state.repoPath || state.sessionCwd || defOf().workspace;
+    return String(raw).split(/[\\/]/).filter(Boolean).pop() || defOf().workspace;
+  }
+  function resolveObject() {
+    if (state.objectOverride) return state.objectOverride;
+    return state.context.page === 'pr-detail' && state.context.pr ? 'pr' : 'local';
+  }
+  function currentObjectKey() {
+    if (state.object === 'pr' && state.context.pr) {
+      const pr = state.context.pr;
+      return `pr|${pr.owner}/${pr.repo}#${pr.number}`;
+    }
+    return `local|${state.sessionId || 'default'}`;
+  }
+  function ensureViewState(key) {
+    if (!state.viewStateByKey[key]) state.viewStateByKey[key] = { tab: 'review', scrollTop: 0, logGroupsOpen: [], technicalOpen: [] };
+    return state.viewStateByKey[key];
+  }
+  function activeViewState() { return ensureViewState(currentObjectKey()); }
+  function syncActiveViewState() {
+    const vs = activeViewState();
+    state.localTab = vs.tab;
+    state.logGroupsOpen = vs.logGroupsOpen;
+    state.technicalOpen = vs.technicalOpen;
+  }
+  function setViewState(patch) {
+    Object.assign(activeViewState(), patch);
+    syncActiveViewState();
+  }
+  function isPrView() {
+    return state.surface === 'v2'
+      ? Boolean(state.object === 'pr' && state.context.pr)
+      : Boolean(state.context.page === 'pr-detail' && state.context.pr);
+  }
+  function syncSurfaceUI() {
+    document.body.setAttribute('data-surface', state.surface);
+    document.body.setAttribute('data-theme', state.theme);
+    document.body.style.setProperty('--center-w', `${state.width}px`);
+    const s = $('surface-select'); if (s) s.value = state.surface;
+    const w = $('width-select'); if (w) w.value = String(state.width);
+    const t = $('theme-select'); if (t) t.value = state.theme;
+    const drawer = $('open-drawer'); if (drawer) drawer.title = state.surface === 'v2' ? 'PR 抽屉在审查中心模式下隐藏' : '打开 PR 抽屉';
+  }
+  function persistCenterScroll() {
+    if (state.surface === 'v2') setViewState({ scrollTop: $('center-body') ? $('center-body').scrollTop : 0 });
+    else setViewState({ scrollTop: $('panel-root') ? $('panel-root').scrollTop : 0 });
+  }
 
   function safeGetRepo() { try { return window.localStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; } }
   function safeSetRepo(value) { try { if (value) window.localStorage.setItem(STORAGE_KEY, value); else window.localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ } }
@@ -635,6 +1007,82 @@
     return snap;
   }
 
+  function workbenchSnapshot(def, legacy) {
+    const snap = baseSnapshot(def);
+    const titles = ['折扣大于小计时结算总额可能为负', '令牌并发刷新可能覆盖新令牌'];
+    const files = ['src/checkout/coupon.ts', 'src/auth/refresh.ts'];
+    const findings = legacy
+      ? [finding('high', titles[0], files[0], 42, 'applyCoupon 未限制折扣上限，结算总额可能被反向增加。', '使用 Math.max(0, subtotal - discount) 并补充边界测试。')]
+      : [
+          { id: 'R1-1', no: 1, severity: 'high', title: titles[0], file: files[0], line: 42, status: 'fixed', round: 1, note: '第 1 轮修复并复审通过', lastFixMode: 'auto', description: '折扣大于小计时总额可能为负。', suggestion: '限制折扣不超过小计。' },
+          { id: 'R2-1', no: 2, severity: 'medium', title: '错误日志缺少请求标识', file: 'src/upload/handler.ts', line: 91, status: 'open', round: 2, note: '非阻塞建议，待人工处理', lastFixMode: '', description: '上传失败难以关联请求。', suggestion: '在日志中补充 requestId。' },
+        ];
+    Object.assign(snap, {
+      status: 'awaiting_merge', phase: 'done', round: 2,
+      message: `审查通过，1 个修复提交待并入 ${snap.targetBranch}。`,
+      findings: clone(findings), blockingFindings: legacy ? clone(findings) : [],
+      verdict: legacy ? 'issues' : 'clean', summary: legacy ? def.summaryIssue || '' : '修复有效，复审未发现阻塞问题。',
+      commits: legacy ? [{ sha: 'c48b1742e9a0', message: 'fix(codex-review): address round 1 findings', round: 1, titles: [titles[0]] }] : [],
+      logs: legacy ? [`${clock()} 开始审查：分支 ${def.branch}，范围 uncommitted`, `${clock()} 第 1 轮审查：发现 1 个阻塞问题`, `${clock()} 已提交修复 c48b1742e9a0`] : [],
+      finishedAt: now(), mergeOffered: true, approvedHead: 'c48b1742e9a0',
+      reviewRounds: legacy ? undefined : [
+        { round: 1, status: 'done', verdict: 'issues', summary: '发现 1 个阻塞问题：折扣边界', engine: 'codex', engineLabel: CODEX_LABEL, startedAt: '19:41:02', finishedAt: '19:41:38', findingIds: ['R1-1'] },
+        { round: 2, status: 'done', verdict: 'clean', summary: '复审通过，无阻塞问题', engine: 'codex', engineLabel: CODEX_LABEL, startedAt: '19:42:10', finishedAt: '19:42:29', findingIds: [] },
+      ],
+      fixRounds: legacy ? undefined : [
+        { round: 1, mode: 'auto', status: 'done', targetIssueIds: ['R1-1'], filesChanged: [files[0]], commitSha: 'c48b1742e9a0', testResult: { ok: true, code: 0, output: '3 passing' }, pushStatus: 'local_only', startedAt: '19:41:40', finishedAt: '19:42:08' },
+      ],
+      issues: legacy ? undefined : clone(findings),
+      logEvents: legacy ? undefined : [
+        { id: 'e1', time: '19:41:02', source: '审查引擎', round: 1, phase: 'preflight', message: '检查仓库状态：feat/checkout-coupon → main', technical: '', sensitive: false },
+        { id: 'e2', time: '19:41:18', source: '审查引擎', round: 1, phase: 'reviewing', message: '调用 codex exec -s read-only 完成第 1 轮审查', technical: 'prompt tokens=8421\nresponse tokens=1173\ntool=review_findings', sensitive: false },
+        { id: 'e3', time: '19:41:40', source: '自动修复', round: 1, phase: 'fixing', message: '开始修复 R1-1：折扣边界', technical: '', sensitive: false },
+        { id: 'e4', time: '19:42:08', source: '自动修复', round: 1, phase: 'committing', message: '已提交 c48b1742e9a0，未配置 origin，未推送', technical: 'git commit --no-verify\nauthor=demo <demo@example.test>', sensitive: false },
+        { id: 'e5', time: '19:42:29', source: '审查引擎', round: 2, phase: 'done', message: '第 2 轮复审通过：无阻塞问题', technical: '', sensitive: false },
+        { id: 'e6', time: '19:42:30', source: '审查引擎', round: 2, phase: 'done', message: '复审元数据已记录（技术输出已脱敏）', technical: 'Authorization: Bearer sk-demo-secret\napi_key=abcd1234', sensitive: true },
+      ],
+    });
+    return snap;
+  }
+
+  function fixFallbackSnapshot(def) {
+    const snap = baseSnapshot(def);
+    const title = def.initialFindings[0].title;
+    const doneIssue = Object.assign({}, clone(def.initialFindings[0]), {
+      id: 'R1-1', no: 1, status: 'fixed', round: 1, note: '第 1 轮由 DSH 模型回退修复并复审通过', lastFixMode: 'auto',
+    });
+    Object.assign(snap, {
+      status: 'awaiting_merge', phase: 'done', round: 2,
+      message: `审查通过，1 个修复提交待并入 ${snap.targetBranch}。`,
+      findings: [], blockingFindings: [], verdict: 'clean', summary: def.summaryClean,
+      commits: [{ sha: def.commitSha, message: 'fix(codex-review): address round 1 findings (DSH 回退)', round: 1, titles: [title], engine: 'dsh' }],
+      logs: [
+        `${clock()} 第 1 轮修复：Codex 修复超时，已自动回退 DSH 模型 workbuddy-global/deepseek-v4.1-flash`,
+        `${clock()} 已由 DSH 模型完成第 1 轮修复并提交 ${def.commitSha.slice(0, 10)}`,
+        `${clock()} 第 2 轮复审通过`,
+      ],
+      finishedAt: now(), mergeOffered: true, approvedHead: def.commitSha,
+      lastEngineFallback: { from: 'codex', to: 'dsh', stage: '第 1 轮修复', reason: 'Codex 修复超时：超过 20 分钟未完成，已终止本轮修复', kind: 'runtime', at: now() },
+      reviewRounds: [
+        { round: 1, status: 'done', verdict: 'issues', summary: def.summaryIssue, engine: 'codex', engineLabel: CODEX_LABEL, startedAt: '19:41:02', finishedAt: '19:41:38', findingIds: ['R1-1'] },
+        { round: 2, status: 'done', verdict: 'clean', summary: 'DSH 回退修复有效，复审未发现阻塞问题。', engine: 'dsh', engineLabel: DSH_LABEL, startedAt: '19:44:02', finishedAt: '19:44:19', findingIds: [] },
+      ],
+      fixRounds: [
+        { round: 1, mode: 'auto', status: 'done', targetIssueIds: ['R1-1'], engine: 'dsh', engineLabel: DSH_LABEL, filesChanged: [def.fileChanged], commitSha: def.commitSha, testResult: { ok: true, code: 0, output: '3 passing' }, pushStatus: 'local_only', startedAt: '19:42:01', finishedAt: '19:43:55' },
+      ],
+      issues: [doneIssue],
+      logEvents: [
+        { id: 'fb1', time: '19:41:02', source: '审查引擎', round: 1, phase: 'reviewing', level: 'success', message: '第 1 轮审查完成：发现 1 个阻塞问题', technical: '' },
+        { id: 'fb2', time: '19:42:00', source: '自动修复', round: 1, phase: 'fixing', level: 'warning', message: 'Codex 修复超时：超过 20 分钟未完成，已终止本轮修复；未提交、未推送。', technical: 'reason=timeout\ncodex.timedOut=true\naborted=false' },
+        { id: 'fb3', time: '19:42:01', source: '自动修复', round: 1, phase: 'fixing', level: 'warning', message: 'Codex 未能完成，已自动回退 DSH 模型 workbuddy-global/deepseek-v4.1-flash（同一任务、第 1 轮，不增加审查轮次）', technical: 'from=codex\nto=dsh\nround=1\nbudgetAdded=0' },
+        { id: 'fb4', time: '19:43:10', source: '自动修复', round: 1, phase: 'fixing', level: 'success', message: `已由 DSH 模型完成第 1 轮修复：修改 ${def.fileChanged}`, technical: '' },
+        { id: 'fb5', time: '19:43:55', source: '自动修复', round: 1, phase: 'committing', level: 'success', message: `已提交修复 ${def.commitSha.slice(0, 10)}，运行 npm test 通过`, technical: '' },
+        { id: 'fb6', time: '19:44:19', source: '审查引擎', round: 2, phase: 'done', level: 'success', message: '第 2 轮复审通过：未再报告该阻塞问题', technical: '' },
+      ],
+    });
+    return snap;
+  }
+
   function loadScenario(key) {
     flowId += 1;
     const def = SCENARIOS[key] || SCENARIOS['codex-default'];
@@ -649,8 +1097,34 @@
     state.error = '';
     state.expanded = false;
     state.confirmMerge = false;
+    state.localTab = 'review';
+    state.logGroupsOpen = [];
+    state.technicalOpen = [];
     state.reviewConfig = { engine: 'auto', model: '', reviewModelSelection: { provider: '', model: '', reasoningEffort: '' } };
     state.configSaved = '';
+    state.modelError = '';
+    state.codexCatalogMode = 'ready';
+    state.dshCatalogMode = 'ready';
+    state.modelErrorTarget = 'codex';
+    state.codexCustomOpen = false;
+    state.surface = def.surface ? (def.surface === 'v1' ? 'v1' : 'v2') : state.surface;
+    if (def.width) state.width = Number(def.width) === 420 ? 420 : 359;
+    if (def.theme) state.theme = def.theme === 'light' ? 'light' : 'dark';
+    state.centerNativeTab = 'code-review';
+    state.context = def.context ? clone(def.context) : { page: 'local', pr: null };
+    if (!def.context && (def.prNotice || def.prList)) {
+      state.context = { page: 'pr-detail', pr: { owner: 'octo', repo: 'shop-api', number: '44', title: '优惠券结算边界修复' } };
+    }
+    state.objectOverride = null;
+    state.object = resolveObject();
+    state.sessionId = def.sessionId || 'coupon-fix';
+    state.objectMenuOpen = false;
+    state.viewStateByKey = {};
+    syncActiveViewState();
+    const catalogSelect = $('codex-catalog-mode');
+    if (catalogSelect) catalogSelect.value = 'ready';
+    const dshCatalogSelect = $('dsh-catalog-mode');
+    if (dshCatalogSelect) dshCatalogSelect.value = 'ready';
     if (def.flow === 'fixing-display') {
       const blocking = (def.initialFindings || []).filter((item) => item.severity === 'blocker' || item.severity === 'high');
       const name = engineName(def);
@@ -669,8 +1143,19 @@
         logs: [`${clock()} 进入修复阶段：本轮针对 ${blocking.length} 个阻塞问题进行自动修复。`], startedAt: now(), updatedAt: now(), finishedAt: null,
       };
     }
+    if (def.flow === 'workbench' || def.flow === 'workbench-legacy') {
+      state.snapshot = workbenchSnapshot(def, def.flow === 'workbench-legacy');
+      state.expanded = true;
+    }
+    if (def.flow === 'fix-fallback') {
+      state.snapshot = fixFallbackSnapshot(def);
+      state.expanded = true;
+    }
+    // 右栏默认收起：只有点击顶部「代码审查」入口才展开审查中心。
+    if (state.surface === 'v2') state.open = false;
     const select = $('scenario-select');
     if (select) select.value = state.scenario;
+    syncSurfaceUI();
     render();
     if (def.autoStart && state.repoIsGit) startReview({ preserveNotice: true });
   }
@@ -693,10 +1178,189 @@
     $('scope-chip').textContent = '范围 ' + (snap && snap.scope ? snap.scope : 'uncommitted');
   }
 
-  function renderPanel() {
-    const root = $('panel-root');
-    if (!state.open) { root.innerHTML = ''; return; }
+  function renderCodexModelField(kind, cfg) {
+    const catalog = codexCatalogFor(state.codexCatalogMode);
+    const models = catalog.models.filter((item) => !item.hidden);
+    const disabled = catalog.mode === 'loading' || cfg.engine === 'dsh';
+    const slug = String(cfg.model || '').trim();
+    const known = models.some((item) => item.slug === slug);
+    const customOpen = Boolean(state.codexCustomOpen);
+    const selectId = kind === 'pr' ? 'pr-codex-model' : 'codex-model';
+    const inputId = kind === 'pr' ? 'pr-codex-custom-model' : 'codex-custom-model';
+    const defaultModel = models.find((item) => item.slug === catalog.defaultModel);
+    let selected = '__follow_default__';
+    if (customOpen) selected = '__custom__';
+    else if (slug) selected = known ? slug : '__stored__';
+    const defaultLabel = catalog.mode === 'unavailable'
+      ? '跟随 CLI 默认（目录不可用，当前默认未知）'
+      : defaultModel ? `跟随 CLI 默认 · ${defaultModel.name}（${defaultModel.slug}）` : '跟随 CLI 默认';
+    const options = [`<option value="__follow_default__"${selected === '__follow_default__' ? ' selected' : ''}>${esc(defaultLabel)}</option>`];
+    for (const item of models) {
+      options.push(`<option value="${esc(item.slug)}"${selected === item.slug ? ' selected' : ''}>${esc(item.name)}（${esc(item.slug)}）</option>`);
+    }
+    if (slug && !known) options.push(`<option value="__stored__"${selected === '__stored__' ? ' selected' : ''}>${esc(slug)} · 当前保存值（不在目录）</option>`);
+    options.push(`<option value="__custom__"${selected === '__custom__' ? ' selected' : ''}>自定义模型 ID…</option>`);
+    let hint;
+    if (customOpen) hint = slug && !known ? `将按自定义模型保存，审查时传 -m ${slug}；不在当前目录中仍会保留。` : '输入模型 ID（slug），用于私有模型或目录尚未收录的模型。';
+    else if (slug) hint = known ? `已选择 ${slug}；审查时显式传入 -m ${slug}。` : `已保存 ${slug}，但当前目录未收录；审查时仍会传入 -m ${slug}。`;
+    else if (catalog.mode === 'unavailable') hint = '跟随 CLI 默认，不传 -m；目录不可用时暂无法显示实际模型。';
+    else hint = '跟随 CLI 默认，不传 -m；实际生效模型以本机目录当前默认值为准。';
+    if (cfg.engine === 'dsh') hint += ' 当前为「仅 DSH 模型」，Codex 模型不会生效，已保存选择保持不变。';
+    const status = catalog.mode === 'cached' ? `目录查询失败：显示上次成功缓存（${catalog.cachedAt}）`
+      : catalog.mode === 'unavailable' ? '目录不可用：仍可跟随 CLI 默认或填写自定义模型 ID'
+      : catalog.mode === 'loading' ? '正在读取 Codex 模型目录…'
+      : '目录来源：codex app-server · model/list（已就绪）';
+    const errorId = `${kind}-codex-model-error`;
+    const errorHtml = state.modelError && state.modelErrorTarget !== 'dsh' ? `<div class="model-error" id="${errorId}" role="alert" data-testid="${errorId}">${esc(state.modelError)}</div>` : '';
+    return `<div class="model-field codex-model-field" data-testid="${kind}-codex-model-field" data-catalog-status="${catalog.mode}" data-codex-disabled="${disabled ? 'true' : 'false'}">
+      <label class="model-field-label" for="${selectId}">Codex 模型</label>
+      <select id="${selectId}" data-testid="${selectId}" data-codex-select="${kind}" aria-label="Codex 模型"${disabled ? ' disabled' : ''}>${options.join('')}</select>
+      ${customOpen ? `<input id="${inputId}" data-testid="${inputId}" data-codex-custom="${kind}" type="text" value="${esc(slug)}" placeholder="输入模型 ID（slug）" aria-label="自定义 Codex 模型 ID"${disabled ? ' disabled' : ''} />` : ''}
+      <div class="model-hint" data-testid="${kind}-codex-model-hint">${esc(hint)}</div>
+      <div class="model-catalog-state" data-testid="${kind}-codex-catalog-state"${state.modelError ? ` aria-describedby="${errorId}"` : ''}>${esc(status)}</div>
+      ${errorHtml}
+    </div>`;
+  }
+
+  // 原型为 provider/model 级联示意；生产实现为单一合并选择，见模型设置区提示。
+  function renderDshModelFields(cfg) {
+    const catalog = dshCatalogFor(state.dshCatalogMode);
+    const selection = cfg.reviewModelSelection || {};
+    const provider = String(selection.provider || '');
+    const model = String(selection.model || '');
+    const ready = catalog.mode === 'ready';
+    const group = ready ? catalog.groups.find((item) => item.id === provider) : null;
+    const modelKnown = Boolean(group && group.models.some((item) => item.id === model));
+
+    const providerOptions = [`<option value="">跟随当前会话模型</option>`];
+    if (ready) {
+      providerOptions.push(`<optgroup label="DSH 已配置 provider">${catalog.groups.map((item) => `<option value="${esc(item.id)}"${provider === item.id ? ' selected' : ''}>${esc(item.name)}（${esc(item.id)}）</option>`).join('')}</optgroup>`);
+    }
+    if (provider && !group) providerOptions.push(`<option value="${esc(provider)}" disabled selected>已保存值（不在目录） · ${esc(provider)}</option>`);
+
+    const modelOptions = [];
+    if (!ready) {
+      modelOptions.push(`<option value=""${model ? '' : ' selected'}>${catalog.mode === 'empty' ? '目录为空，无可用模型' : '目录读取失败，暂不可选'}</option>`);
+      if (model) modelOptions.push(`<option value="${esc(model)}" disabled selected>已保存值（不在目录） · ${esc(model)}</option>`);
+    } else if (!group) {
+      modelOptions.push(`<option value=""${model ? '' : ' selected'}>跟随当前会话模型（请先选择 provider）</option>`);
+      if (model) modelOptions.push(`<option value="${esc(model)}" disabled selected>已保存值（未绑定 provider） · ${esc(model)}</option>`);
+    } else {
+      modelOptions.push(`<option value=""${model ? '' : ' selected'}>跟随当前会话模型</option>`);
+      modelOptions.push(`<optgroup label="${esc(group.name)} · 模型">${group.models.map((item) => `<option value="${esc(item.id)}"${model === item.id ? ' selected' : ''}>${esc(item.name)}（${esc(item.id)}）</option>`).join('')}</optgroup>`);
+      if (model && !modelKnown) modelOptions.push(`<option value="${esc(model)}" disabled selected>已保存值（不在目录） · ${esc(model)}</option>`);
+    }
+    const modelDisabled = !ready || !group;
+    return `<label class="model-field"><span class="model-field-label">DSH provider</span><select id="dsh-provider" data-testid="dsh-provider" data-dsh-provider aria-label="DSH provider（级联示意，生产为单一合并选择）"${ready ? '' : ' disabled'}>${providerOptions.join('')}</select></label>
+      <label class="model-field"><span class="model-field-label">DSH model</span><select id="dsh-model" data-testid="dsh-model" data-dsh-model aria-label="DSH model（级联示意，生产为单一合并选择）"${modelDisabled ? ' disabled' : ''}>${modelOptions.join('')}</select></label>`;
+  }
+
+  function maskTechnical(text) {
+    return String(text || '')
+      .replace(/Bearer\s+\S+/gi, 'Bearer [已脱敏]')
+      .replace(/api[_-]?key\s*=\s*\S+/gi, 'api_key=[已脱敏]')
+      .replace(/(token|secret|password)\s*[:=]\s*\S+/gi, '$1=[已脱敏]');
+  }
+
+  function workbenchStepHtml(snap, isPr) {
+    const localSteps = [
+      { key: 'preflight', label: '准备' },
+      { key: 'reviewing', label: '审查中' },
+      { key: 'fixing', label: '修复中' },
+      { key: 'testing', label: '测试' },
+      { key: 'committing', label: '本地提交' },
+      { key: 'done', label: '完成' },
+    ];
+    const prSteps = [
+      { key: 'preflight', label: '准备' },
+      { key: 'reviewing', label: '审查中' },
+      { key: 'fixing', label: '修复中' },
+      { key: 'testing', label: '测试' },
+      { key: 'committing', label: '提交' },
+      { key: 'pushing', label: '推送' },
+      { key: 'done', label: '完成' },
+    ];
+    const steps = isPr ? prSteps : localSteps;
+    if (!snap) return `<div class="workbench-stepper" data-testid="workbench-stepper">${steps.map((s) => `<span class="workbench-step" data-testid="workbench-step"><span class="step-icon">○</span>${esc(s.label)}</span>`).join('')}</div>`;
+    const failed = ['blocked', 'max_rounds'].includes(snap.status) || (isPr && snap.status === 'push_failed');
+    const order = steps.map((s) => s.key);
+    const currentIndex = snap.status === 'running' ? Math.max(0, order.indexOf(snap.phase === 'pushing' ? 'pushing' : snap.phase === 'committing' ? 'committing' : snap.phase === 'testing' ? 'testing' : snap.phase === 'fixing' ? 'fixing' : snap.phase === 'reviewing' ? 'reviewing' : 'preflight')) : order.length - 1;
+    return `<div class="workbench-stepper" data-testid="workbench-stepper">${steps.map((s, index) => {
+      const failedStep = failed && s.key === (snap.phase === 'pushing' ? 'pushing' : snap.phase === 'committing' ? 'committing' : 'reviewing');
+      const cls = failedStep ? 'failed' : snap.status !== 'running' || index < currentIndex ? 'done' : index === currentIndex ? 'current' : '';
+      const icon = failedStep ? '✕' : cls === 'done' ? '✓' : cls === 'current' ? '●' : '○';
+      return `<span class="workbench-step ${cls}" data-testid="workbench-step" title="${esc(PHASE_LABEL[s.key] || s.label)}"><span class="step-icon">${icon}</span>${esc(s.label)}</span>`;
+    }).join('')}</div>`;
+  }
+
+  function workbenchReviewHtml(snap, findings, commits, isPr) {
+    const reviewRounds = snap && Array.isArray(snap.reviewRounds) ? snap.reviewRounds : [];
+    const fixRounds = snap && Array.isArray(snap.fixRounds) ? snap.fixRounds : [];
+    const issues = snap && Array.isArray(snap.issues) ? snap.issues : [];
+    const legacy = Boolean(snap && (!Array.isArray(snap.reviewRounds) || !Array.isArray(snap.fixRounds) || !Array.isArray(snap.issues)));
+    const roundItems = [];
+    for (const item of reviewRounds) roundItems.push(`<div class="round-item" data-testid="review-round"><b>第 ${esc(item.round)} 轮审查</b><span class="round-meta">${esc(item.startedAt || '')} → ${esc(item.finishedAt || '')}</span><span class="status-chip ${item.verdict === 'clean' ? 'clean' : 'issues'}">${esc(item.verdict === 'clean' ? '通过' : '发现问题')}</span><span>${esc(item.summary || '')}</span></div>`);
+    for (const item of fixRounds) roundItems.push(`<div class="round-item" data-testid="fix-round" data-engine="${esc(item.engine || '')}"><b>第 ${esc(item.round)} 轮修复</b><span class="round-meta">${esc(item.mode === 'manual_advisory' ? '人工建议' : '自动修复')} · ${esc(item.startedAt || '')} → ${esc(item.finishedAt || '')}</span><span class="status-chip ${item.status === 'done' ? 'fixed' : 'open'}">${esc(item.status === 'done' ? '完成' : item.status || '进行中')}</span>${item.engine === 'dsh' && item.mode !== 'manual_advisory' ? '<span class="status-chip engine-dsh" data-testid="fix-engine-chip" title="Codex 未完成时，本轮的修改、提交与测试由 DSH 模型在同一轮继续完成">DSH 模型修复</span>' : ''}<span>${esc(item.commitSha ? '提交 ' + item.commitSha.slice(0, 10) : '未提交')}${item.pushStatus ? ' · ' + esc(item.pushStatus === 'pushed' ? '已推送' : item.pushStatus === 'local_only' ? '仅本地' : item.pushStatus) : ''}</span></div>`);
+    if (!roundItems.length && commits.length) roundItems.push(`<div class="round-item" data-testid="fix-round"><b>修复提交（旧格式）</b><span>${commits.map((c) => esc(String(c.sha || '').slice(0, 10))).join(' · ')}</span></div>`);
+    const roundHtml = roundItems.length ? `<div class="round-list">${roundItems.join('')}</div>` : '<div class="workbench-empty" data-testid="rounds-empty">尚未运行审查，暂无轮次记录。</div>';
+    const issueItems = issues.length ? issues : findings;
+    const issueHtml = issueItems.length ? `<div class="issue-ledger" data-testid="issue-ledger">${issueItems.map((item) => {
+      const sev = ['blocker', 'high', 'medium', 'low'].includes(item.severity) ? item.severity : 'medium';
+      const status = item.status || (snap && snap.phase === 'fixing' ? 'fixing' : 'open');
+      const statusText = { fixed: '已修复', open: '待处理', fixing: '修复中', clean: '通过' }[status] || status;
+      return `<div class="issue-row" data-testid="issue-row"><span class="severity ${sev}">${esc(sev.toUpperCase())}</span><span class="issue-title">${esc(item.no ? '#' + item.no + ' ' : '')}${esc(item.title || '未命名问题')}</span>${item.file ? `<span class="issue-loc" title="${esc(item.file)}">${esc(item.file)}${item.line ? ':' + item.line : ''}</span>` : ''}<span class="status-chip ${status === 'fixed' || status === 'clean' ? 'fixed' : ''}">${esc(statusText)}</span>${item.note ? `<span class="issue-note">${esc(item.note)}</span>` : ''}</div>`;
+    }).join('')}</div>` : '<div class="workbench-empty" data-testid="issues-empty">当前没有记录的问题。</div>';
+    return `<section class="workbench-section" data-testid="review-workbench">
+      <div class="workbench-section-title">审查进度</div>
+      ${workbenchStepHtml(snap, isPr)}
+      <div class="step-note" data-testid="step-note">${isPr ? '修复提交后将推送到 PR 源分支并触发复审。' : '修复仅提交到本地分支，不会推送远端。'}</div>
+      ${legacy ? '<div class="workbench-note" data-testid="legacy-data-notice">旧格式快照：已回退展示既有 findings / logs / commits，过程字段不可用。</div>' : ''}
+      <div class="workbench-section-title">轮次时间线</div>
+      ${roundHtml}
+      <div class="workbench-section-title">问题台账</div>
+      ${issueHtml}
+    </section>`;
+  }
+
+  function workbenchLogsHtml(snap) {
+    const events = snap && Array.isArray(snap.logEvents) ? snap.logEvents : [];
+    const rawLogs = snap && Array.isArray(snap.logs) ? snap.logs : [];
+    if (!events.length) {
+      const lines = rawLogs.slice(-60);
+      return `<section class="workbench-section" data-testid="logs-workbench">
+        <div class="workbench-note" data-testid="legacy-logs-notice">旧格式日志：以下展示原始 logs 数组，不生成新的轮次或问题。</div>
+        ${lines.length ? `<div class="log-box" data-testid="log-event">${esc(lines.join('\n'))}</div>` : '<div class="workbench-empty" data-testid="logs-empty">尚未运行审查，暂无日志。</div>'}
+        ${rawLogs.length > 60 ? `<div class="workbench-note" data-testid="logs-limit-note">仅显示最近 ${Math.min(rawLogs.length, 60)} 条日志。</div>` : ''}
+      </section>`;
+    }
+    const groups = new Map();
+    for (const event of events) {
+      const key = `${event.source || '审查'}#${event.round || 0}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(event);
+    }
+    const groupHtml = [...groups.entries()].map(([key, items]) => {
+      const open = state.logGroupsOpen.includes(key);
+      const [source, round] = key.split('#');
+      return `<div class="log-group" data-testid="log-group" data-group="${esc(key)}">
+        <button type="button" class="log-group-head" data-action="toggle-log-group" data-group="${esc(key)}" aria-expanded="${open ? 'true' : 'false'}"><span>${esc(source)} · 第 ${esc(round)} 轮（${items.length} 条）</span><span>${open ? '收起 ▴' : '展开 ▾'}</span></button>
+        <div class="log-group-body"${open ? '' : ' hidden'}>${items.map((item) => {
+          const technicalKey = String(item.id || `${item.time}|${item.message}`);
+          const technicalOpen = state.technicalOpen.includes(technicalKey);
+          return `<div class="log-event${item.level ? ' log-' + esc(item.level) : ''}" data-testid="log-event" data-level="${esc(item.level || 'info')}"><span><span class="log-phase">[${esc(item.phase || 'info')}]</span> ${esc(item.time || '')} ${esc(item.message || '')}</span>${item.technical ? `<button type="button" class="log-technical-toggle" data-action="toggle-technical" data-key="${esc(technicalKey)}" aria-expanded="${technicalOpen ? 'true' : 'false'}">${technicalOpen ? '隐藏技术输出' : '查看技术输出'}</button><pre class="log-technical" data-testid="log-technical"${technicalOpen ? '' : ' hidden'}>${esc(maskTechnical(item.technical))}</pre>` : ''}</div>`;
+        }).join('')}</div>
+      </div>`;
+    }).join('');
+    return `<section class="workbench-section" data-testid="logs-workbench">
+      <div class="workbench-section-title">结构化事件（${events.length} 条）</div>
+      <div class="log-groups">${groupHtml}</div>
+      ${events.length >= 100 ? '<div class="workbench-note" data-testid="logs-limit-note">仅显示最近 100 条事件。</div>' : ''}
+    </section>`;
+  }
+
+  function buildPanelContent() {
     const snap = state.snapshot;
+    const isPr = isPrView();
     const status = snap ? snap.status : 'idle';
     const meta = STATUS_META[status] || STATUS_META.idle;
     const running = status === 'running';
@@ -740,18 +1404,21 @@
 
     const feedback = state.error || state.notice;
     const repoIssue = /不是 Git 仓库/.test(feedback);
-    const feedbackHtml = feedback ? `<div class="feedback ${repoIssue ? 'warn' : 'error'}" data-testid="feedback" role="status">${esc(feedback.replace(/^\[(?:Codex )?代码审查\]\s*/, ''))}</div>` : '';
+    const feedbackHtml = feedback ? `<div class="feedback ${repoIssue ? 'warn' : 'error'}" data-testid="feedback" role="${state.error ? 'alert' : 'status'}" aria-live="${state.error ? 'assertive' : 'polite'}">${esc(feedback.replace(/^\[(?:Codex )?代码审查\]\s*/, ''))}</div>` : '';
     const cfg = state.reviewConfig;
-    const selection = cfg.reviewModelSelection || {};
     const modelSettingsHtml = `<div class="model-settings" data-testid="model-settings">
-      <select id="review-engine" data-testid="review-engine" aria-label="审查引擎">
+      <label class="model-field"><span class="model-field-label">审查引擎</span><select id="review-engine" data-testid="review-engine" aria-label="审查引擎">
         ${['auto', 'codex', 'dsh'].map((value) => `<option value="${value}"${cfg.engine === value ? ' selected' : ''}>${{ auto: '自动选择', codex: '仅 Codex', dsh: '仅 DSH 模型' }[value]}</option>`).join('')}
-      </select>
-      <input id="codex-model" data-testid="codex-model" type="text" value="${esc(cfg.model)}" placeholder="Codex 模型（留空默认）" aria-label="Codex 模型" />
-      <input id="dsh-provider" data-testid="dsh-provider" type="text" value="${esc(selection.provider)}" placeholder="DSH provider" aria-label="DSH provider" />
-      <input id="dsh-model" data-testid="dsh-model" type="text" value="${esc(selection.model)}" placeholder="DSH model" aria-label="DSH model" />
-      <button type="button" class="btn" data-action="save-model" data-testid="save-model">保存模型</button>
-      ${state.configSaved ? `<div class="model-saved" data-testid="model-saved">${esc(state.configSaved)}</div>` : ''}
+      </select></label>
+      ${renderCodexModelField('panel', cfg)}
+      ${renderDshModelFields(cfg)}
+      <div class="model-action"><span class="model-action-label" aria-hidden="true">保存</span><button type="button" class="btn" data-action="save-model" data-testid="save-model"${state.dshCatalogMode === 'ready' ? '' : ' disabled'}>保存模型</button></div>
+      <div class="model-meta" data-testid="model-meta">
+        <div class="model-tab-note" data-testid="dsh-cascade-note">原型为级联示意，生产为单一合并选择（provider + model 合并为一个选项）。</div>
+        <div class="model-catalog-state" data-testid="dsh-catalog-state" data-dsh-catalog-status="${esc(state.dshCatalogMode)}">${esc(dshCatalogFor(state.dshCatalogMode).status)}</div>
+        ${state.modelErrorTarget === 'dsh' && state.modelError ? `<div class="model-error" id="dsh-model-error" role="alert" data-testid="dsh-model-error">${esc(state.modelError)}</div>` : ''}
+        ${state.configSaved ? `<div class="model-saved" data-testid="model-saved">${esc(state.configSaved)}</div>` : ''}
+      </div>
     </div>`;
     const prListRoot = $('left-pr-panel');
     prListRoot.innerHTML = state.prList.length ? `<div class="pr-list" data-testid="pr-list">
@@ -785,20 +1452,80 @@
       detailsHtml = `<div class="details" data-testid="details"><div class="meta-row">${metaParts.map((p) => `<span>${p}</span>`).join('')}</div>${findingsHtml}${commitsHtml}${logsHtml}${errorHtml}</div>`;
     }
 
-    root.innerHTML = `<div class="backdrop" data-action="backdrop"></div>
-      <section class="review-panel" role="dialog" aria-label="代码审查" aria-modal="false" data-testid="review-panel">
-        <div class="panel-top">
+    const tabs = [
+      { key: 'review', label: '代码审查' },
+      { key: 'logs', label: '审查日志' },
+      { key: 'model', label: '模型设置' },
+    ];
+    const tabsHtml = `<div class="local-tabs" role="tablist" aria-label="本地审查分区" data-testid="local-tabs">${tabs.map((tab) => `<button type="button" class="local-tab" role="tab" id="local-tab-${tab.key}" data-testid="local-tab-${tab.key}" data-action="local-tab" data-tab="${tab.key}" aria-selected="${state.localTab === tab.key ? 'true' : 'false'}" aria-controls="local-panel-${tab.key}" tabindex="${state.localTab === tab.key ? '0' : '-1'}">${tab.label}</button>`).join('')}</div>`;
+    const reviewPaneHtml = `<section class="local-panel" role="tabpanel" id="local-panel-review" aria-labelledby="local-tab-review" data-testid="local-panel-review"${state.localTab === 'review' ? '' : ' hidden'}>
+      ${workbenchReviewHtml(snap, findings, commits, isPr)}
+      ${subline && subline !== headline ? `<div class="subline" data-testid="subline">${esc(subline)}</div>` : ''}
+      ${feedbackHtml}
+      ${detailsHtml}
+    </section>`;
+    const logsPaneHtml = `<section class="local-panel" role="tabpanel" id="local-panel-logs" aria-labelledby="local-tab-logs" data-testid="local-panel-logs"${state.localTab === 'logs' ? '' : ' hidden'}>
+      ${workbenchLogsHtml(snap)}
+      ${feedbackHtml}
+    </section>`;
+    const modelPaneHtml = `<section class="local-panel" role="tabpanel" id="local-panel-model" aria-labelledby="local-tab-model" data-testid="local-panel-model"${state.localTab === 'model' ? '' : ' hidden'}>
+      ${modelSettingsHtml}
+      <div class="model-tab-note" data-testid="model-tab-note">模型设置仅影响下一次审查，不会改变当前审查快照；DSH-only 时 Codex 选择保留但不生效。</div>
+    </section>`;
+
+    return `<div class="panel-top">
           <span class="panel-title"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z"/><path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z"/></svg>代码审查</span>
-          <span class="status-pill" data-testid="status-label"><span class="status-dot${running ? ' running' : ''}" style="background:${meta.color}" data-testid="status-dot"></span>${esc(meta.label)}</span>
+          <span class="status-pill" data-testid="status-label" aria-live="polite"><span class="status-dot${running ? ' running' : ''}" style="background:${meta.color}" data-testid="status-dot"></span>${esc(meta.label)}</span>
           <span class="headline" data-testid="headline" title="${esc(headline)}">${esc(headline)}</span>
           <span class="panel-buttons" data-testid="panel-buttons">${buttons.join('')}</span>
         </div>
         <div class="repo-row"><span class="repo-label">仓库路径</span><input id="repo-input" class="repo-input" data-testid="repo-input" type="text" spellcheck="false" autocomplete="off" value="${esc(state.repoInput)}" placeholder="默认使用当前会话工作区，可填写其他本地 Git 仓库目录" aria-label="仓库路径" /><button type="button" class="btn" data-action="apply-repo" title="使用填写的仓库路径；清空或填写当前工作区路径可恢复默认">切换</button></div>
-        ${modelSettingsHtml}
-        ${subline && subline !== headline ? `<div class="subline" data-testid="subline">${esc(subline)}</div>` : ''}
-        ${feedbackHtml}
-        ${detailsHtml}
+        ${tabsHtml}
+        ${reviewPaneHtml}
+        ${logsPaneHtml}
+        ${modelPaneHtml}`;
+  }
+
+  function renderPanel() {
+    const root = $('panel-root');
+    if (state.surface !== 'v2' && state.open) {
+      root.innerHTML = `<div class="backdrop" data-action="backdrop"></div>
+      <section class="review-panel" role="dialog" aria-label="代码审查" aria-modal="false" data-testid="review-panel">
+        ${buildPanelContent()}
       </section>`;
+    } else root.innerHTML = '';
+  }
+
+  function renderCenter() {
+    const body = $('center-body');
+    if (!body) return;
+    document.querySelectorAll('.center-native-tab').forEach((btn) => {
+      btn.setAttribute('aria-selected', btn.getAttribute('data-native-tab') === state.centerNativeTab ? 'true' : 'false');
+      btn.setAttribute('tabindex', btn.getAttribute('data-native-tab') === state.centerNativeTab ? '0' : '-1');
+    });
+    if (state.surface !== 'v2' || !state.open) { body.innerHTML = ''; return; }
+    const vs = activeViewState();
+    const pr = state.context.pr;
+    const isPr = state.object === 'pr' && Boolean(pr);
+    const chipName = isPr ? `${pr.owner}/${pr.repo}#${pr.number}` : repoBasename();
+    const menuHtml = state.objectMenuOpen ? `<div class="object-menu" role="menu" aria-label="切换审查对象" data-testid="object-menu">
+      <button type="button" role="menuitemradio" aria-checked="${isPr ? 'false' : 'true'}" class="object-menu-item" data-action="set-object" data-object="local">本地 · ${esc(repoBasename())}</button>
+      ${pr
+        ? `<button type="button" role="menuitemradio" aria-checked="${isPr ? 'true' : 'false'}" class="object-menu-item" data-action="set-object" data-object="pr">PR · ${esc(pr.owner)}/${esc(pr.repo)}#${esc(pr.number)}</button>`
+        : WORKSPACE_PRS.map((item, index) => `<button type="button" role="menuitemradio" aria-checked="false" class="object-menu-item" data-action="select-workspace-pr" data-pr-index="${index}">PR · ${esc(item.owner)}/${esc(item.repo)}#${esc(item.number)} · ${esc(item.title)}</button>`).join('')}
+      ${pr ? '' : '<div class="object-menu-note">当前页面无关联 PR；可从工作区 PR 列表选择审查对象。</div>'}
+    </div>` : '';
+    let inner = '';
+    if (state.centerNativeTab !== 'code-review') {
+      inner = `<div class="center-native-placeholder" data-testid="native-placeholder">「${state.centerNativeTab === 'review' ? '审查' : '变更'}」为 DSH 右侧栏原生标签占位；代码审查位于「代码审查」标签。</div>`;
+    } else {
+      inner = `<section class="review-panel center-panel" role="dialog" aria-label="代码审查" data-testid="review-panel">${buildPanelContent()}</section>`;
+    }
+    body.innerHTML = `<div class="object-bar">
+      <button type="button" class="object-chip" data-action="object-menu" aria-haspopup="menu" aria-expanded="${state.objectMenuOpen ? 'true' : 'false'}" data-testid="object-chip"><span class="chip-kind">${isPr ? 'PR' : '本地'}</span><span class="chip-name">${esc(chipName)}</span><span aria-hidden="true">▾</span></button>
+      ${menuHtml}
+    </div>${inner}`;
+    body.scrollTop = vs.scrollTop || 0;
   }
 
   function busyRefresh() { return Boolean(state.snapshot && state.snapshot.status === 'running'); }
@@ -807,6 +1534,10 @@
     const root = $('pr-drawer');
     if (!root) return;
     if (state.prDrawerOpen) root.classList.remove('hidden'); else root.classList.add('hidden');
+    const prEngine = $('pr-engine');
+    if (prEngine) prEngine.value = state.reviewConfig.engine;
+    const prCodexField = $('pr-codex-model-field');
+    if (prCodexField) prCodexField.innerHTML = renderCodexModelField('pr', state.reviewConfig);
     const auto = $('pr-auto');
     const autofix = $('pr-autofix');
     if (auto) auto.checked = Boolean(state.prAutoReview !== false);
@@ -833,7 +1564,10 @@
     }
   }
 
-  function render() { renderTrigger(); renderPanel(); renderPrDrawer(); }
+  function render() {
+    document.body.setAttribute('data-center-open', state.surface === 'v2' && state.open ? 'true' : 'false');
+    renderTrigger(); renderPanel(); renderCenter(); renderPrDrawer();
+  }
 
   function openPanel() { state.open = true; render(); }
   function closePanel() { state.open = false; state.confirmMerge = false; render(); }
@@ -932,7 +1666,7 @@
       log(`已提交修复 ${def.commitSha.slice(0, 10)}：fix(codex-review): address round 1 findings`);
       patch({ pushed: false, pushNote: '未配置 origin 远程，已跳过推送。' });
 
-      if (def.flow === 'pushfail') {
+      if (def.flow === 'pushfail' && isPrView()) {
         patch({ phase: 'pushing', message: `第 1 轮：正在推送分支 ${snap.branch}…` });
         log(`第 1 轮：正在推送分支 ${snap.branch}…`);
         await wait(650); if (!alive()) return;
@@ -989,7 +1723,7 @@
     if (cfg.reviewModelSelection && cfg.reviewModelSelection.provider && cfg.reviewModelSelection.model) {
       snap.modelSelection = { ...cfg.reviewModelSelection };
     }
-    if (cfg.model) snap.model = cfg.model;
+    if (cfg.model && engine !== 'dsh') snap.model = cfg.model;
     state.snapshot = snap;
     const id = ++flowId;
     render();
@@ -1021,8 +1755,112 @@
     render();
   }
 
-  function saveModelConfig() {
-    state.configSaved = '审查模型设置已保存，下次审查即生效。';
+  function chooseCodexModel(value) {
+    const cfg = state.reviewConfig;
+    state.modelError = '';
+    if (value === '__follow_default__') {
+      cfg.model = '';
+      state.codexCustomOpen = false;
+    } else if (value === '__custom__') {
+      if (visibleCodexModels().some((item) => item.slug === cfg.model)) cfg.model = '';
+      state.codexCustomOpen = true;
+    } else if (value === '__stored__') {
+      state.codexCustomOpen = false;
+    } else {
+      cfg.model = value;
+      state.codexCustomOpen = false;
+    }
+    render();
+  }
+
+  function chooseDshProvider(value) {
+    const selection = state.reviewConfig.reviewModelSelection;
+    state.modelError = '';
+    state.modelErrorTarget = 'codex';
+    state.configSaved = '';
+    if (!value) {
+      selection.provider = '';
+      selection.model = '';
+      selection.reasoningEffort = '';
+      state.notice = '已恢复「跟随当前会话模型」：DSH provider、model 与推理强度已清空。';
+    } else {
+      selection.provider = value;
+      selection.model = '';
+      selection.reasoningEffort = '';
+      state.notice = '已切换 provider，请重新选择模型';
+    }
+    render();
+  }
+
+  function chooseDshModel(value) {
+    const selection = state.reviewConfig.reviewModelSelection;
+    state.modelError = '';
+    state.modelErrorTarget = 'codex';
+    state.configSaved = '';
+    if (!value) {
+      selection.provider = '';
+      selection.model = '';
+      selection.reasoningEffort = '';
+      state.notice = '已恢复「跟随当前会话模型」：DSH provider、model 与推理强度已清空。';
+    } else {
+      selection.model = value;
+      selection.reasoningEffort = '';
+      state.notice = `已选择 DSH 模型 ${value}，请保存模型设置。`;
+    }
+    render();
+  }
+
+  function saveModelConfig(surface) {
+    const cfg = state.reviewConfig;
+    const slug = String(cfg.model || '').trim();
+    const selection = cfg.reviewModelSelection || { provider: '', model: '', reasoningEffort: '' };
+    const provider = String(selection.provider || '').trim();
+    const model = String(selection.model || '').trim();
+    const catalog = dshCatalogFor(state.dshCatalogMode);
+    const group = catalog.groups.find((item) => item.id === provider);
+    const modelValid = Boolean(group && group.models.some((item) => item.id === model));
+    if ((provider || model) && catalog.mode !== 'ready') {
+      state.modelError = catalog.status;
+      state.modelErrorTarget = 'dsh';
+      state.configSaved = '';
+      render();
+      return;
+    }
+    if ((provider || model) && (!provider || !model)) {
+      state.modelError = 'DSH provider 与 model 必须同时选择，或同时留空以「跟随当前会话模型」。';
+      state.modelErrorTarget = 'dsh';
+      state.configSaved = '';
+      render();
+      return;
+    }
+    if (provider && model && (!group || !modelValid)) {
+      state.modelError = 'DSH provider/model 不在当前目录中，无法保存，请重新选择有效的模型组合。';
+      state.modelErrorTarget = 'dsh';
+      state.configSaved = '';
+      render();
+      return;
+    }
+    if (state.codexCustomOpen && !slug) {
+      state.modelError = '请输入自定义模型 ID，或改选「跟随 CLI 默认」。';
+      state.modelErrorTarget = 'codex';
+      state.configSaved = '';
+      render();
+      return;
+    }
+    if (state.codexCustomOpen && /\s/.test(slug)) {
+      state.modelError = '模型 ID 不能包含空白字符。';
+      state.modelErrorTarget = 'codex';
+      state.configSaved = '';
+      render();
+      return;
+    }
+    cfg.model = slug;
+    state.codexCustomOpen = false;
+    state.modelError = '';
+    state.modelErrorTarget = 'codex';
+    state.configSaved = provider && model
+      ? `已保存模型设置：DSH ${provider} + ${model}${surface === 'pr' ? '，下次 PR 审查即生效。' : '，下次审查即生效。'}`
+      : surface === 'pr' ? '审查模型设置已保存，下次 PR 审查即生效。' : '审查模型设置已保存，下次审查即生效。';
     state.error = '';
     render();
   }
@@ -1047,6 +1885,41 @@
   }
 
   function handleAction(action, target) {
+    if (action === 'object-menu') { state.objectMenuOpen = !state.objectMenuOpen; render(); return; }
+    if (action === 'set-object' && target) {
+      const object = target.getAttribute('data-object');
+      if (!['local', 'pr'].includes(object)) return;
+      if (object === 'pr' && !state.context.pr) return;
+      persistCenterScroll();
+      state.objectOverride = object;
+      state.object = resolveObject();
+      state.objectMenuOpen = false;
+      state.error = '';
+      syncActiveViewState();
+      render();
+      return;
+    }
+    if (action === 'native-tab' && target) {
+      const tab = target.getAttribute('data-native-tab');
+      if (['review', 'changes', 'code-review'].includes(tab)) { state.centerNativeTab = tab; state.objectMenuOpen = false; render(); }
+      return;
+    }
+    if (action === 'switch-session' && target) {
+      const sessionId = target.getAttribute('data-session-id');
+      if (!sessionId || sessionId === state.sessionId) return;
+      persistCenterScroll();
+      flowId += 1;
+      state.sessionId = sessionId;
+      state.objectOverride = null;
+      state.object = resolveObject();
+      state.objectMenuOpen = false;
+      state.error = '';
+      state.notice = '';
+      state.confirmMerge = false;
+      syncActiveViewState();
+      render();
+      return;
+    }
     if (action === 'backdrop' || action === 'close') closePanel();
     else if (action === 'start') startReview();
     else if (action === 'cancel') cancelReview();
@@ -1060,7 +1933,22 @@
       render();
     }
     else if (action === 'apply-repo') applyRepo();
-    else if (action === 'save-model') saveModelConfig();
+    else if (action === 'save-model') saveModelConfig('panel');
+    else if (action === 'local-tab' && target) {
+      const key = target.getAttribute('data-tab');
+      if (['review', 'logs', 'model'].includes(key)) setViewState({ tab: key });
+      render();
+    }
+    else if (action === 'toggle-log-group' && target) {
+      const key = target.getAttribute('data-group');
+      if (key) setViewState({ logGroupsOpen: state.logGroupsOpen.includes(key) ? state.logGroupsOpen.filter((item) => item !== key) : [...state.logGroupsOpen, key] });
+      render();
+    }
+    else if (action === 'toggle-technical' && target) {
+      const key = target.getAttribute('data-key');
+      if (key) setViewState({ technicalOpen: state.technicalOpen.includes(key) ? state.technicalOpen.filter((item) => item !== key) : [...state.technicalOpen, key] });
+      render();
+    }
     else if (action === 'select-pr' && target) {
       const index = Number(target.getAttribute('data-index'));
       const item = state.prList[index];
@@ -1071,6 +1959,21 @@
         render();
       }
     }
+    else if (action === 'select-workspace-pr' && target) {
+      const index = Number(target.getAttribute('data-pr-index'));
+      const item = WORKSPACE_PRS[index];
+      if (item) {
+        persistCenterScroll();
+        state.context = { page: 'pr-detail', pr: clone(item) };
+        state.objectOverride = 'pr';
+        state.object = 'pr';
+        state.objectMenuOpen = false;
+        state.notice = `已切换审查对象：PR ${item.owner}/${item.repo}#${item.number}。`;
+        state.error = '';
+        syncActiveViewState();
+        render();
+      }
+    }
   }
 
   function init() {
@@ -1078,6 +1981,32 @@
     select.innerHTML = Object.entries(SCENARIOS).map(([key, def]) => `<option value="${esc(key)}">${esc(def.name)}</option>`).join('');
     select.addEventListener('change', () => loadScenario(select.value));
     $('speed-select').addEventListener('change', (event) => { speed = Number(event.target.value) || 1; });
+    $('surface-select').addEventListener('change', (event) => {
+      state.surface = event.target.value === 'v1' ? 'v1' : 'v2';
+      state.objectMenuOpen = false;
+      syncSurfaceUI();
+      render();
+    });
+    $('width-select').addEventListener('change', (event) => {
+      state.width = Number(event.target.value) === 420 ? 420 : 359;
+      syncSurfaceUI();
+    });
+    $('theme-select').addEventListener('change', (event) => {
+      state.theme = event.target.value === 'light' ? 'light' : 'dark';
+      syncSurfaceUI();
+    });
+    $('codex-catalog-mode').addEventListener('change', (event) => {
+      state.codexCatalogMode = event.target.value;
+      state.modelError = '';
+      state.modelErrorTarget = 'codex';
+      render();
+    });
+    $('dsh-catalog-mode').addEventListener('change', (event) => {
+      state.dshCatalogMode = event.target.value;
+      state.modelError = '';
+      state.modelErrorTarget = 'dsh';
+      render();
+    });
     $('reset-demo').addEventListener('click', () => loadScenario(state.scenario));
     $('open-drawer').addEventListener('click', () => { state.prDrawerOpen = true; render(); });
     $('review-trigger').addEventListener('click', () => { if (state.open) closePanel(); else openPanel(); });
@@ -1086,19 +2015,40 @@
       if (!target) return;
       handleAction(target.getAttribute('data-action'), target);
     });
+    $('center-body').addEventListener('click', (event) => {
+      const target = event.target.closest('[data-action]');
+      if (!target) return;
+      handleAction(target.getAttribute('data-action'), target);
+    });
+    $('center-body').addEventListener('scroll', () => { if (state.surface === 'v2') setViewState({ scrollTop: $('center-body').scrollTop }); });
+    document.addEventListener('click', (event) => {
+      if (state.objectMenuOpen && !event.target.closest('.object-bar')) { state.objectMenuOpen = false; render(); }
+    });
+    document.querySelector('.sidebar').addEventListener('click', (event) => {
+      const target = event.target.closest('[data-action="switch-session"]');
+      if (target) handleAction('switch-session', target);
+    });
     $('left-pr-panel').addEventListener('click', (event) => {
       const target = event.target.closest('[data-action]');
       if (!target) return;
       handleAction(target.getAttribute('data-action'), target);
     });
-    $('panel-root').addEventListener('input', (event) => {
-      if (!event.target) return;
-      if (event.target.id === 'repo-input') state.repoInput = event.target.value;
-      if (event.target.id === 'codex-model') state.reviewConfig.model = event.target.value;
-      if (event.target.id === 'dsh-provider') state.reviewConfig.reviewModelSelection.provider = event.target.value;
-      if (event.target.id === 'dsh-model') state.reviewConfig.reviewModelSelection.model = event.target.value;
-      if (event.target.id === 'review-engine') state.reviewConfig.engine = event.target.value;
-    });
+    const bindPanelInputs = (root) => {
+      root.addEventListener('input', (event) => {
+        if (!event.target) return;
+        if (event.target.id === 'repo-input') state.repoInput = event.target.value;
+        if (event.target.id === 'codex-custom-model') { state.reviewConfig.model = event.target.value; state.modelError = ''; state.modelErrorTarget = 'codex'; }
+      });
+      root.addEventListener('change', (event) => {
+        if (!event.target) return;
+        if (event.target.id === 'review-engine') { state.reviewConfig.engine = event.target.value; state.modelError = ''; state.modelErrorTarget = 'codex'; render(); }
+        if (event.target.id === 'codex-model') chooseCodexModel(event.target.value);
+        if (event.target.id === 'dsh-provider') chooseDshProvider(event.target.value);
+        if (event.target.id === 'dsh-model') chooseDshModel(event.target.value);
+      });
+    };
+    bindPanelInputs($('panel-root'));
+    bindPanelInputs($('center-body'));
     $('pr-drawer').addEventListener('click', (event) => {
       const target = event.target.closest('[data-action]');
       if (!target) return;
@@ -1107,33 +2057,49 @@
       else if (action === 'pr-start') { state.notice = '已手动发起 PR 审查（演示）'; render(); }
       else if (action === 'pr-refresh') { state.notice = '已刷新 PR 审查状态（演示）'; render(); }
       else if (action === 'pr-history') { state.notice = '打开审查历史面板（演示）'; render(); }
-      else if (action === 'pr-save-model') { state.configSaved = '审查模型设置已保存，下次 PR 审查即生效。'; render(); }
+      else if (action === 'pr-save-model') saveModelConfig('pr');
     });
     $('pr-drawer').addEventListener('change', (event) => {
       if (event.target.id === 'pr-auto') state.prAutoReview = event.target.checked;
       if (event.target.id === 'pr-autofix') state.prAutoFix = event.target.checked;
       if (event.target.id === 'pr-engine') {
-        const pill = $('pr-model-pill');
-        if (pill) {
-          pill.textContent = event.target.value === 'auto' ? 'miaoshou/LongCat-2.5 · 限时免费'
-            : event.target.value === 'codex' ? 'gpt-5.1-codex-max · 暂仅限用户 C'
-            : '未配置 DSH 模型';
-        }
+        state.reviewConfig.engine = event.target.value;
+        state.modelError = '';
+        state.modelErrorTarget = 'codex';
         render();
       }
+      if (event.target.id === 'pr-codex-model') chooseCodexModel(event.target.value);
     });
     $('pr-drawer').addEventListener('input', (event) => {
-      if (event.target.id === 'pr-engine') {
-        const pill = $('pr-model-pill');
-        if (pill) pill.textContent = event.target.value === 'auto' ? 'miaoshou/LongCat-2.5 · 限时免费'
-          : event.target.value === 'codex' ? 'gpt-5.1-codex-max · 暂仅限用户 C'
-          : '未配置 DSH 模型';
+      if (event.target.id === 'pr-codex-custom-model') { state.reviewConfig.model = event.target.value; state.modelError = ''; }
+    });
+    const bindTabKeydown = (root) => root.addEventListener('keydown', (event) => {
+      if (event.target && event.target.id === 'repo-input' && event.key === 'Enter') { event.preventDefault(); applyRepo(); }
+      const tab = event.target && event.target.closest ? event.target.closest('[role="tab"]') : null;
+      if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      if (tab.getAttribute('data-action') === 'native-tab') {
+        const keys = ['review', 'changes', 'code-review'];
+        const current = keys.indexOf(state.centerNativeTab);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? keys.length - 1 : event.key === 'ArrowRight' ? (current + 1) % keys.length : (current - 1 + keys.length) % keys.length;
+        state.centerNativeTab = keys[next];
+        render();
+        const nextTab = document.querySelector(`[data-native-tab="${keys[next]}"]`);
+        if (nextTab) nextTab.focus();
+      } else if (tab.getAttribute('data-action') === 'local-tab') {
+        const keys = ['review', 'logs', 'model'];
+        const current = keys.indexOf(state.localTab);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? keys.length - 1 : event.key === 'ArrowRight' ? (current + 1) % keys.length : (current - 1 + keys.length) % keys.length;
+        setViewState({ tab: keys[next] });
+        render();
+        const nextTab = $(`local-tab-${keys[next]}`);
+        if (nextTab) nextTab.focus();
       }
     });
-    $('panel-root').addEventListener('keydown', (event) => {
-      if (event.target && event.target.id === 'repo-input' && event.key === 'Enter') { event.preventDefault(); applyRepo(); }
-    });
+    bindTabKeydown($('panel-root'));
+    bindTabKeydown($('review-center'));
     window.addEventListener('keydown', (event) => { if (event.key === 'Escape' && state.open) closePanel(); });
+    syncSurfaceUI();
     loadScenario('codex-default');
     const stored = safeGetRepo();
     if (stored) {
@@ -1146,10 +2112,18 @@
   }
 
   window.CodeReviewPrototype = Object.freeze({
-    version: '2.6.0',
-    getState: () => clone({ scenario: state.scenario, open: state.open, snapshot: state.snapshot, notice: state.notice, error: state.error, sessionCwd: state.sessionCwd, repoPath: state.repoPath, repoIsGit: state.repoIsGit, expanded: state.expanded, confirmMerge: state.confirmMerge, reviewConfig: state.reviewConfig, configSaved: state.configSaved, prList: state.prList }),
+    version: '3.0.0',
+    getState: () => clone({ scenario: state.scenario, open: state.open, snapshot: state.snapshot, notice: state.notice, error: state.error, sessionCwd: state.sessionCwd, repoPath: state.repoPath, repoIsGit: state.repoIsGit, expanded: state.expanded, confirmMerge: state.confirmMerge, reviewConfig: state.reviewConfig, configSaved: state.configSaved, modelError: state.modelError, modelErrorTarget: state.modelErrorTarget, codexCatalogMode: state.codexCatalogMode, dshCatalogMode: state.dshCatalogMode, codexCustomOpen: state.codexCustomOpen, codexCatalog: codexCatalogFor(state.codexCatalogMode), dshCatalog: dshCatalogFor(state.dshCatalogMode), prList: state.prList, prDrawerOpen: state.prDrawerOpen, prAutoReview: state.prAutoReview, prAutoFix: state.prAutoFix, localTab: state.localTab, logGroupsOpen: state.logGroupsOpen, technicalOpen: state.technicalOpen, surface: state.surface, width: state.width, theme: state.theme, centerNativeTab: state.centerNativeTab, object: state.object, objectOverride: state.objectOverride, objectKey: currentObjectKey(), context: state.context, sessionId: state.sessionId, objectMenuOpen: state.objectMenuOpen, viewStateByKey: state.viewStateByKey }),
     loadScenario,
     setSpeed: (value) => { speed = Math.max(0.01, Number(value) || 1); $('speed-select').value = String(speed); },
+    setCodexCatalogMode: (value) => { state.codexCatalogMode = ['ready', 'cached', 'unavailable', 'loading'].includes(value) ? value : 'ready'; state.modelError = ''; state.modelErrorTarget = 'codex'; const select = $('codex-catalog-mode'); if (select) select.value = state.codexCatalogMode; render(); },
+    setDshCatalogMode: (value) => { state.dshCatalogMode = ['ready', 'empty', 'unavailable'].includes(value) ? value : 'ready'; state.modelError = ''; state.modelErrorTarget = 'dsh'; const select = $('dsh-catalog-mode'); if (select) select.value = state.dshCatalogMode; render(); },
+    setSurface: (value) => { state.surface = value === 'v1' ? 'v1' : 'v2'; state.open = state.surface === 'v2' ? true : state.open; state.objectMenuOpen = false; syncSurfaceUI(); render(); },
+    setObject: (value) => { if (value === 'pr' && !state.context.pr) { const first = WORKSPACE_PRS[0]; if (!first) return false; state.context = { page: 'pr-detail', pr: clone(first) }; } persistCenterScroll(); state.objectOverride = value === 'pr' ? 'pr' : value === 'local' ? 'local' : null; state.object = resolveObject(); state.objectMenuOpen = false; state.error = ''; syncActiveViewState(); render(); return true; },
+    setTheme: (value) => { state.theme = value === 'light' ? 'light' : 'dark'; syncSurfaceUI(); },
+    setWidth: (value) => { state.width = Number(value) === 420 ? 420 : 359; syncSurfaceUI(); },
+    switchSession: (sessionId) => { if (!['coupon-fix', 'order-timeout', 'cache-cleanup'].includes(sessionId)) return false; persistCenterScroll(); flowId += 1; state.sessionId = sessionId; state.objectOverride = null; state.object = resolveObject(); state.objectMenuOpen = false; state.error = ''; state.notice = ''; state.confirmMerge = false; syncActiveViewState(); render(); return true; },
+    switchPr: (pr) => { persistCenterScroll(); state.context = pr ? { page: 'pr-detail', pr: clone(pr) } : { page: 'local', pr: null }; state.objectOverride = null; state.object = resolveObject(); state.objectMenuOpen = false; state.error = ''; state.notice = ''; syncActiveViewState(); render(); },
     reset: () => loadScenario(state.scenario),
   });
 

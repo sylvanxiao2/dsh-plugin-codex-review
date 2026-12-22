@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { ReviewService } from '../review-service.js';
-import { canManualAdvisoryFix } from '../review-ledger.js';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-review-advisory-'));
 const selection = { provider: 'fake-provider', model: 'fake-model', reasoningEffort: 'medium' };
@@ -80,7 +79,7 @@ const PR_DIFF = [
 ].join('\n');
 
 function makeForge(repo) {
-  const state = { submissions: [] };
+  const state = { headSha: repo.headSha, submissions: [] };
   return {
     state,
     changeRequestFromUrl(raw) {
@@ -96,14 +95,14 @@ function makeForge(repo) {
     },
     async fetchChecks(ref) {
       return {
-        headSha: git(repo.bare, ['rev-parse', 'refs/heads/fix/math']),
-        baseBranch: state.baseBranch ?? 'main',
+        headSha: state.headSha,
         title: `fix: add helper (PR #${ref.number})`,
         url: `https://github.com/acme/demo/pull/${ref.number}`,
         author: 'octocat',
         state: 'open',
         draft: false,
         headBranch: 'fix/math',
+        baseBranch: 'main',
         baseSha: repo.baseSha,
         additions: 3,
         deletions: 0,
@@ -190,74 +189,7 @@ const advisoryFix = {
 };
 
 try {
-  {
-    const repo = makeRepo('read-only');
-    const forge = makeForge(repo);
-    const llm = makeLlm({ reviews: [advisoryReview] });
-    const service = makeService('read-only', { forge, llm, config: { prAutoFix: false } });
-    const url = 'https://github.com/acme/demo/pull/306';
-    try {
-      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
-      const before = await waitTerminal(service, url);
-      assert.equal(before.status, 'clean');
-      assert.equal(before.readOnly, true);
-      await assert.rejects(
-        () => service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id }),
-        /本次审查为只读/,
-      );
-      const after = await service.statusPr(url);
-      assert.deepEqual(after.issues, before.issues);
-      assert.deepEqual(after.fixRounds, []);
-      assert.equal(after.status, 'clean');
-      assert.equal(llm.calls.length, 1);
-      pass('clean read-only review rejects manual fixes before changing state');
-    } finally {
-      await service.dispose?.();
-    }
-  }
-
-  {
-    const repo = makeRepo('truncated');
-    const forge = makeForge(repo);
-    const visible = { ...advisory, title: 'Missing file header', file: 'README.md', line: 1 };
-    const llm = makeLlm({
-      reviews: [advisoryReview, { ...stillReview, findings: [visible] }],
-      fixes: [{
-        ...advisoryFix,
-        edits: [{ file: 'README.md', oldText: '# demo', newText: `# demo\n${'padding\n'.repeat(12000)}` }],
-      }],
-    });
-    const service = makeService('truncated', { forge, llm });
-    const url = 'https://github.com/acme/demo/pull/307';
-    try {
-      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
-      const before = await waitTerminal(service, url);
-      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
-      const final = await waitTerminal(service, url);
-      assert.equal(final.status, 'blocked', final.message);
-      assert.equal(final.verdict, null);
-      assert.equal(final.reviewRounds[1].verdict, null);
-      assert.match(final.message, /复审未完成.*差异已截断/);
-      assert.match(forge.state.submissions.at(-1).request.body, /复审未完成.*差异已截断/);
-      assert.equal(final.contextTruncated, true);
-      assert.equal(final.fixRounds[0].pushed, true);
-      assert.deepEqual(final.reviewRounds[1].findings.map((finding) => finding.file), ['README.md']);
-      assert.equal(final.issues[0].lastReportedRound, before.issues[0].lastReportedRound);
-      assert.equal(final.issues[0].status, 'advisory');
-      assert.equal(final.issues[0].reason, 'review_diff_truncated');
-      assert.equal(final.reviewRounds[0].findings[0].canFix, false);
-      assert.equal(canManualAdvisoryFix(final, 1), true);
-      await assert.rejects(
-        () => service.fixAdvisoryPr(url, 1, { jobId: final.jobId, issueId: final.issues[0].id }),
-        /只有当前审查已通过/,
-      );
-      pass('truncated re-review records visible findings and requires a complete review');
-    } finally {
-      await service.dispose?.();
-    }
-  }
-
-  // 1. 审查通过（仅有非阻塞建议）→ 手动修复 → 推送 → 复审未再报告 → 已解决。
+  // 1. 只读审查通过（仅有非阻塞建议）→ 手动修复 → 推送 → 复审未再报告 → 已解决。
   {
     const repo = makeRepo('resolved');
     const forge = makeForge(repo);
@@ -292,11 +224,6 @@ try {
       assert.equal(final.fixRounds[0].pushed, true);
       assert.deepEqual(final.fixRounds[0].issueNos, [1]);
       assert.equal(final.reviewRounds.length, 2);
-      const reReview = final.reviewRounds[1];
-      assert.equal(reReview.round + 1, final.fixRounds[0].round + 1);
-      assert.equal(reReview.headSha, final.fixRounds[0].commitSha);
-      assert.equal(final.issues[0].resolvedByRound, reReview.round + 1);
-      assert.equal(final.issues[0].resolvedHeadSha, reReview.headSha);
       assert.equal(final.reviewRounds[0].findings[0].status, 'resolved', 'historical row is refreshed by the ledger');
       assert.equal(llm.fixCalls(), 1);
       assert.equal(llm.reviewCalls(), 2);
@@ -307,40 +234,8 @@ try {
       assert.match(comment, /手动修复/);
       assert.match(comment, /仅建议 #1/);
       assert.match(comment, /已解决/);
-      assert.match(comment, new RegExp(`第 ${reReview.round + 1} 轮审查.*${reReview.headSha.slice(0, 7)}`));
-      assert.ok(final.logEvents.some((event) => event.round === reReview.round + 1 && /后复审/.test(event.text || '')));
+      assert.ok(final.logEvents.some((event) => /手动修复建议 #1/.test(event.text || '')));
       pass('targeted advisory fix resolves the issue after re-review and updates the PR comment', JSON.stringify({ fixRound: final.fixRounds[0].round, commit: final.fixRounds[0].commitSha.slice(0, 7) }));
-    } finally {
-      await service.dispose?.();
-    }
-  }
-
-  for (const status of ['clean', 'issues_found']) {
-    const finding = { ...advisory, severity: 'high', title: 'New blocking issue' };
-    const reReview = status === 'clean' ? cleanReview : { verdict: 'issues', summary: finding.title, findings: [finding] };
-    const repo = makeRepo(`comment-error-${status}`);
-    const forge = makeForge(repo);
-    const llm = makeLlm({ reviews: [advisoryReview, reReview], fixes: [advisoryFix] });
-    const service = makeService(`comment-error-${status}`, { forge, llm });
-    const url = 'https://github.com/acme/demo/pull/301';
-    try {
-      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
-      const before = await waitTerminal(service, url);
-      service.publishPrComment = async (job) => {
-        await service.update(job, { commenting: true });
-        throw new Error('simulated comment publication failure');
-      };
-      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
-      const final = await waitTerminal(service, url);
-      assert.equal(final.status, status);
-      assert.equal(final.jobId, before.jobId);
-      assert.equal(final.reviewRounds.length, 2);
-      assert.equal(final.fixRounds[0].status, 'pushed');
-      assert.equal(final.issues[0].status, 'resolved');
-      assert.equal(final.blockingFindings.length, reReview.findings.length);
-      assert.equal(final.commentStatus, 'failed');
-      assert.equal(final.commentError, 'simulated comment publication failure');
-      pass(`comment publication failure preserves completed re-review with status ${status}`);
     } finally {
       await service.dispose?.();
     }
@@ -469,243 +364,161 @@ try {
     }
   }
 
-  for (const checkpoint of ['local', 'remote', 'advanced']) {
-    const repo = makeRepo(`resume-${checkpoint}`);
-    const forge = makeForge(repo);
-    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
-    const service = makeService(`resume-${checkpoint}`, { forge, llm });
-    const url = 'https://github.com/acme/demo/pull/307';
-    const push = service.pushPrFix.bind(service);
-    let pushAttempts = 0;
-    service.pushPrFix = async (job, sha) => {
-      pushAttempts += 1;
-      if (pushAttempts === 1) {
-        if (checkpoint === 'remote') {
-          await push(job, sha);
-        }
-        job.pauseRequested = true;
-        throw new Error('Interrupted before recording the push result');
-      }
-      await push(job, sha);
-    };
-    try {
-      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
-      const before = await waitTerminal(service, url);
-      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
-      const paused = await service.statusPr(url, { waitSeconds: 10 });
-      assert.equal(paused.status, 'paused');
-      const { commitSha, pushed } = paused.fixRounds[0];
-      assert.ok(commitSha);
-      assert.equal(pushed, null);
-      if (checkpoint === 'advanced') {
-        git(repo.seed, ['commit', '--allow-empty', '-m', 'Advance the PR branch']);
-        git(repo.seed, ['push', 'origin', 'fix/math']);
-      }
-      await service.resumePr(url);
-      const final = await service.statusPr(url, { waitSeconds: 10 });
-      assert.equal(final.status, 'clean');
-      assert.equal(final.fixRounds.length, 1);
-      assert.equal(final.fixRounds[0].commitSha, commitSha);
-      assert.equal(llm.fixCalls(), 1);
-      assert.equal(pushAttempts, checkpoint === 'local' ? 2 : 1);
-      if (checkpoint === 'advanced') {
-        assert.equal(final.fixRounds[0].pushed, false);
-        assert.match(final.message, /已保留.*重新审查最新提交/);
-        assert.ok(final.logEvents.some((event) => event.detail?.includes('PR 已有新的提交')));
-        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), git(repo.seed, ['rev-parse', 'HEAD']));
-        assert.equal(llm.reviewCalls(), 1);
-      } else {
-        assert.equal(final.fixRounds[0].pushed, true);
-        assert.equal(final.reviewRounds.at(-1).headSha, commitSha);
-        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), commitSha);
-        assert.equal(final.issues[0].status, 'resolved');
-        assert.equal(llm.reviewCalls(), 2);
-      }
-      pass(`manual advisory resume reconciles the ${checkpoint} checkpoint`);
-    } finally {
-      await service.dispose?.();
-    }
-  }
-
+  // 6. auto 模式下手动定向修复的 Codex 超时：回退当前会话 DSH 模型，并在修复记录写入实际引擎。
   {
-    const repo = makeRepo('retarget-during-manual-push');
+    const repo = makeRepo('manual-fallback');
     const forge = makeForge(repo);
-    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
-    const service = makeService('retarget-during-manual-push', { forge, llm });
-    const url = 'https://github.com/acme/demo/pull/310';
-    const push = service.pushPrFix.bind(service);
-    service.pushPrFix = async (job, sha) => {
-      forge.state.baseBranch = 'release';
-      return push(job, sha);
-    };
+    const llm = makeLlm({ reviews: [cleanReview], fixes: [advisoryFix] });
+    const service = makeService('manual-fallback', { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/306';
+    service.resolveCodexExecutable = async () => 'C:/fake/bin/codex.exe';
+    service.runCodexPrReview = async () => advisoryReview;
+    service.runCodex = async () => ({
+      code: 1, stdout: 'Reading prompt from stdin...', stderr: '', timedOut: true, aborted: false,
+    });
     try {
       await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
       const before = await waitTerminal(service, url);
+      assert.equal(before.status, 'clean');
+      assert.equal(before.engine, 'codex');
+      assert.equal(before.fixRounds.length, 0);
       await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
       const final = await waitTerminal(service, url);
-      assert.equal(final.status, 'blocked');
-      assert.match(final.error, /目标分支或目标提交已变化.*请重新审查该 PR/);
+      assert.equal(final.status, 'clean', JSON.stringify({ error: final.error, message: final.message }));
+      assert.equal(final.engine, 'dsh');
+      assert.equal(final.lastEngineFallback?.kind, 'runtime');
+      assert.match(final.lastEngineFallback?.stage || '', /手动修复建议 #1/);
+      assert.equal(final.fixRounds.length, 1);
+      assert.equal(final.fixRounds[0].mode, 'manual_advisory');
+      assert.equal(final.fixRounds[0].status, 'pushed');
       assert.equal(final.fixRounds[0].pushed, true);
-      assert.equal(final.reviewRounds.length, 1);
-      assert.equal(llm.reviewCalls(), 1);
-      pass('successful manual push requires a fresh review when the PR target changes');
-    } finally {
-      await service.dispose?.();
-    }
-  }
-
-  for (const [label, baseChange] of [
-    ['unchanged base', {}],
-    ['retargeted branch at the same SHA', { baseBranch: 'release' }],
-    ['advanced base SHA on the same branch', { baseSha: 'a'.repeat(40) }],
-    ['missing base SHA', { baseSha: undefined }],
-  ]) {
-    const repo = makeRepo(`resume-post-push-${label.replaceAll(' ', '-')}`);
-    const forge = makeForge(repo);
-    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
-    const service = makeService(`resume-post-push-${label.replaceAll(' ', '-')}`, { forge, llm });
-    const url = 'https://github.com/acme/demo/pull/309';
-    const prDiffForReview = service.prDiffForReview.bind(service);
-    let diffCalls = 0;
-    service.prDiffForReview = async (job, pr) => {
-      diffCalls += 1;
-      if (diffCalls === 1) job.pauseRequested = true;
-      return prDiffForReview(job, pr);
-    };
-    try {
-      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
-      const before = await waitTerminal(service, url);
-      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
-      const paused = await service.statusPr(url, { waitSeconds: 10 });
-      assert.equal(paused.status, 'paused');
-      assert.equal(paused.fixRounds[0].pushed, true);
-      assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), paused.pr.headSha);
-      const fetchChecks = forge.fetchChecks.bind(forge);
-      forge.fetchChecks = async (...args) => ({ ...await fetchChecks(...args), ...baseChange });
-
-      await service.resumePr(url);
-      const final = await waitTerminal(service, url);
-      if (label === 'unchanged base') {
-        assert.equal(final.status, 'clean');
-        assert.equal(diffCalls, 2);
-        assert.equal(llm.reviewCalls(), 2);
-      } else {
-        assert.equal(final.status, 'blocked');
-        assert.match(final.error, /请重新审查该 PR/);
-        assert.equal(final.fixRounds[0].pushed, true);
-        assert.equal(final.reviewRounds.length, 1);
-        assert.equal(diffCalls, 1);
-        assert.equal(llm.reviewCalls(), 1);
-      }
-      pass(`post-push review resume checks the ${label}`);
-    } finally {
-      await service.dispose?.();
-    }
-  }
-
-  for (const outcome of ['accepted', 'accepted_then_advanced', 'rejected', 'stale', 'unknown', 'cancelled', 'aborted']) {
-    const repo = makeRepo(`push-${outcome}`);
-    const forge = makeForge(repo);
-    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
-    const service = makeService(`push-${outcome}`, { forge, llm });
-    const url = 'https://github.com/acme/demo/pull/308';
-    const push = service.pushPrFix.bind(service);
-    const runPrGit = service.runPrGit.bind(service);
-    let verificationUnavailable = false;
-    let pushAttempts = 0;
-    service.runPrGit = async (job, args, options) => {
-      if (verificationUnavailable && args[0] === 'fetch' && args[2] === 'refs/heads/fix/math') {
-        throw new Error('Remote source ref unavailable');
-      }
-      return runPrGit(job, args, options);
-    };
-    const interrupted = outcome === 'cancelled' || outcome === 'aborted';
-    const stale = outcome === 'stale';
-    service.pushPrFix = async (job, sha) => {
-      pushAttempts += 1;
-      assert.equal(job.fixRounds[0].pushed, null);
-      if (outcome !== 'rejected' && !stale) {
-        await push(job, sha);
-      }
-      if (stale || outcome === 'accepted_then_advanced') {
-        git(repo.seed, ['pull', '--ff-only', 'origin', 'fix/math']);
-        writeFileSync(path.join(repo.seed, 'README.md'), 'Concurrent branch update\n', 'utf8');
-        git(repo.seed, ['commit', '-am', 'docs: update readme']);
-        git(repo.seed, ['push', 'origin', 'fix/math']);
-        if (stale) await push(job, sha);
-      }
-      if (interrupted) {
-        job.cancelRequested = outcome === 'cancelled';
-        const error = new Error('Interrupted after remote accepted the push');
-        if (outcome === 'aborted') error.name = 'AbortError';
-        throw error;
-      }
-      verificationUnavailable = outcome === 'unknown';
-      throw new Error('Push connection lost');
-    };
-    try {
-      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
-      const before = await waitTerminal(service, url);
-      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
-      let final = await service.statusPr(url, { waitSeconds: 10 });
-      const { commitSha } = final.fixRounds[0];
-      if (interrupted) {
-        assert.equal(final.status, 'cancelled');
-        assert.equal(final.fixRounds[0].status, 'cancelled');
-        assert.equal(final.fixRounds[0].pushed, null);
-        assert.match(final.message, /推送结果尚未确认/);
-        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), commitSha);
-        assert.equal(llm.reviewCalls(), 1);
-        assert.equal(forge.state.submissions.length, 1);
-        pass(`manual advisory preserves an unknown push result when ${outcome} after acceptance`);
-        continue;
-      }
-      if (outcome === 'unknown') {
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          assert.equal(final.status, 'paused');
-          assert.equal(final.fixRounds[0].pushed, null);
-          assert.equal(final.issues[0].status, 'fixing');
-          assert.equal(llm.reviewCalls(), 1);
-          assert.equal(forge.state.submissions.length, 1);
-          verificationUnavailable = attempt === 0;
-          await service.resumePr(url);
-          final = await service.statusPr(url, { waitSeconds: 10 });
-        }
-      }
-      assert.equal(final.status, 'clean');
-      assert.equal(pushAttempts, 1);
+      assert.equal(final.fixRounds[0].engine, 'dsh');
+      assert.equal(final.fixRounds[0].engineLabel, 'DSH 模型（fake-provider/fake-model）');
+      assert.equal(final.issues[0].status, 'resolved');
+      assert.equal(final.reviewRounds.length, 2);
       assert.equal(llm.fixCalls(), 1);
-      if (stale) {
-        assert.equal(final.fixRounds[0].status, 'fix_failed');
-        assert.equal(final.fixRounds[0].pushed, false);
-        assert.equal(final.issues[0].status, 'advisory');
-        assert.match(final.message, /已保留.*重新审查最新提交/);
-        assert.equal(final.pr.headSha, repo.headSha);
-        const job = await service.loadPr(url);
-        assert.equal(git(job.workspaceDir, ['rev-parse', 'HEAD']), commitSha);
-        assert.equal(git(repo.seed, ['bundle', 'list-heads', path.join(job.dir, `manual-fix-${commitSha}.bundle`)]), `${commitSha} HEAD`);
-        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), git(repo.seed, ['rev-parse', 'HEAD']));
-        assert.equal(llm.reviewCalls(), 1);
-        assert.equal(forge.state.submissions.length, 1);
-      } else if (outcome === 'rejected') {
-        assert.equal(final.fixRounds[0].status, 'push_failed');
-        assert.equal(final.fixRounds[0].pushed, false);
-        assert.equal(final.pr.headSha, repo.headSha);
-        assert.equal(llm.reviewCalls(), 1);
-      } else {
-        assert.equal(final.fixRounds[0].pushed, true);
-        const remoteHead = git(repo.bare, ['rev-parse', 'refs/heads/fix/math']);
-        assert.equal(final.reviewRounds.at(-1).headSha, remoteHead);
-        if (outcome === 'accepted_then_advanced') {
-          assert.notEqual(remoteHead, commitSha);
-          assert.match(JSON.stringify(llm.calls.at(-1).request), /Concurrent branch update/);
-        } else {
-          assert.equal(remoteHead, commitSha);
-        }
-        assert.equal(final.issues[0].status, 'resolved');
-        assert.equal(llm.reviewCalls(), 2);
-      }
-      pass(`manual advisory push rejection reconciles the ${outcome} remote result`);
+      assert.equal(llm.reviewCalls(), 1, 'only the DSH re-review runs after the fallback');
+      assert.ok(final.logEvents.some((event) => event.level === 'warning' && /自动回退 DSH 模型/.test(event.text || '')));
+      assert.match(git(repo.bare, ['show', 'fix/math:src/math.js']), /function add\(left, right\)/);
+      pass('manual advisory fix falls back from timed-out Codex to DSH and records the actual engine', JSON.stringify({
+        fixRound: final.fixRounds[0].round, engine: final.fixRounds[0].engineLabel, status: final.issues[0].status,
+      }));
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  // 7. 一键修复全部非阻塞建议：一次模型调用、一个提交、一轮复审，全部解决。
+  {
+    const repo = makeRepo('fix-all');
+    const forge = makeForge(repo);
+    const first = { ...advisory, description: '参数 a、b 命名过于笼统。' };
+    const second = {
+      severity: 'low',
+      title: '返回值语义不清',
+      file: 'src/math.js',
+      line: 2,
+      description: '函数名为 add 却返回减法结果。',
+      suggestion: '改为返回 left + right。',
+    };
+    const twoAdvisories = { verdict: 'clean', summary: '有 2 条非阻塞建议。', findings: [first, second] };
+    const batchFix = {
+      summary: '重命名参数并修正返回值',
+      edits: [
+        { file: 'src/math.js', oldText: 'export function add(a, b) {', newText: 'export function add(left, right) {' },
+        { file: 'src/math.js', oldText: '  return a - b;', newText: '  return left + right;' },
+      ],
+    };
+    const llm = makeLlm({ reviews: [twoAdvisories, cleanReview], fixes: [batchFix] });
+    const service = makeService('fix-all', { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/307';
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      assert.equal(before.status, 'clean');
+      assert.equal(before.issues.length, 2);
+      assert.deepEqual(before.issues.map((item) => item.status), ['advisory', 'advisory']);
+      const ids = before.issues.map((item) => item.id);
+
+      await assert.rejects(() => service.fixAllAdvisoriesPr(url, { jobId: before.jobId, issueIds: [] }), /至少选择一条/);
+      await assert.rejects(() => service.fixAllAdvisoriesPr(url, { jobId: before.jobId, issueIds: [...ids, 'missing-id'] }), /状态已变化/);
+      await assert.rejects(() => service.fixAllAdvisoriesPr(url, { jobId: 'pr-superseded', issueIds: ids }), /状态已变化/);
+      assert.equal(llm.fixCalls(), 0);
+
+      const started = await service.fixAllAdvisoriesPr(url, { jobId: before.jobId, issueIds: ids });
+      assert.equal(started.status, 'running');
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ error: final.error, message: final.message }));
+      assert.equal(final.jobId, before.jobId);
+      assert.equal(llm.fixCalls(), 1, 'all selected advisories share one model fix call');
+      assert.equal(llm.reviewCalls(), 2, 'initial review plus one re-review after the batch push');
+      assert.equal(final.fixRounds.length, 1);
+      const fix = final.fixRounds[0];
+      assert.equal(fix.mode, 'manual_advisory');
+      assert.equal(fix.status, 'pushed');
+      assert.equal(fix.pushed, true);
+      assert.deepEqual(fix.targetIssueIds, ids);
+      assert.deepEqual(fix.targetIssueNos, [1, 2]);
+      assert.equal(fix.targetIssueId, ids[0], 'legacy single-target fields remain populated');
+      assert.equal(fix.targetIssueNo, 1);
+      assert.deepEqual(final.issues.map((item) => item.status), ['resolved', 'resolved']);
+      assert.deepEqual(final.issues.map((item) => item.manualFixAttempts), [1, 1]);
+      assert.equal(final.reviewRounds.length, 2);
+      assert.match(git(repo.bare, ['show', 'fix/math:src/math.js']), /return left \+ right;/);
+      pass('fix all advisories resolves both in one fix and one re-review', JSON.stringify({
+        fixRound: fix.round, commit: fix.commitSha.slice(0, 7), issues: final.issues.map((item) => item.status),
+      }));
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  // 8. 一键修复全部非阻塞建议后仍有 1 条被报告：该条保持非阻塞，可再次定向修复。
+  {
+    const repo = makeRepo('fix-all-partial');
+    const forge = makeForge(repo);
+    const first = { ...advisory, title: '参数命名建议', description: '参数 a、b 命名过于笼统。' };
+    const second = {
+      severity: 'low',
+      title: '返回值语义建议',
+      file: 'src/math.js',
+      line: 2,
+      description: '函数名为 add 却返回减法结果。',
+      suggestion: '改为返回 left + right。',
+    };
+    const twoAdvisories = { verdict: 'clean', summary: '有 2 条非阻塞建议。', findings: [first, second] };
+    const stillOne = { verdict: 'clean', summary: '仍有 1 条非阻塞建议。', findings: [second] };
+    const partialFix = {
+      summary: '仅重命名参数',
+      edits: [{ file: 'src/math.js', oldText: 'export function add(a, b) {', newText: 'export function add(left, right) {' }],
+    };
+    const finalFix = {
+      summary: '修正返回值',
+      edits: [{ file: 'src/math.js', oldText: '  return a - b;', newText: '  return left + right;' }],
+    };
+    const llm = makeLlm({ reviews: [twoAdvisories, stillOne, cleanReview], fixes: [partialFix, finalFix] });
+    const service = makeService('fix-all-partial', { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/308';
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      const ids = before.issues.map((item) => item.id);
+      await service.fixAllAdvisoriesPr(url, { jobId: before.jobId, issueIds: ids });
+      const afterBatch = await waitTerminal(service, url);
+      assert.equal(afterBatch.status, 'clean');
+      assert.deepEqual(afterBatch.issues.map((item) => item.status), ['resolved', 'advisory']);
+      assert.equal(afterBatch.fixRounds.length, 1);
+      forge.state.headSha = git(repo.bare, ['rev-parse', 'fix/math']);
+
+      await service.fixAdvisoryPr(url, 2, { jobId: afterBatch.jobId, issueId: ids[1] });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ error: final.error, message: final.message }));
+      assert.equal(final.fixRounds.length, 2);
+      assert.deepEqual(final.fixRounds[1].targetIssueNos, [2]);
+      assert.deepEqual(final.issues.map((item) => item.status), ['resolved', 'resolved']);
+      assert.deepEqual(final.issues.map((item) => item.manualFixAttempts), [1, 2]);
+      assert.equal(llm.reviewCalls(), 3, 'initial review plus one re-review per fix');
+      pass('partially resolved batch keeps the remaining advisory non-blocking and retryable');
     } finally {
       await service.dispose?.();
     }

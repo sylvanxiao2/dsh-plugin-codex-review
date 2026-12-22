@@ -11,6 +11,7 @@ import {
   finalizeLedger,
   findIssueMatch,
   issueNote,
+  manualAdvisoryCandidates,
   normalizeFile,
   normalizeTitle,
   recordReview,
@@ -684,6 +685,33 @@ test('手动定向修复：推送后记录提交映射，仅该提交的复审�
     assert.equal(next.pushedFixCommits[2], 'sha-r');
     assert.equal(next.issues.find((issue) => issue.id === 'i1').status, ISSUE_STATUS.ADVISORY);
   }
+});
+
+test('手动修复全部建议：候选按编号升序，数组形式一次推进多条建议', () => {
+  const initial = recordReview(emptyLedger(), 1, 'sha-a', [A, B, C], new Set(['high'])).ledger;
+  const candidates = manualAdvisoryCandidates(initial);
+  assert.deepEqual(candidates.map((item) => item.no), [2, 3]);
+  const ids = candidates.map((item) => item.id);
+
+  const begun = beginManualAdvisoryFix(initial, 2, ids);
+  for (const id of ids) {
+    const issue = begun.issues.find((item) => item.id === id);
+    assert.equal(issue.status, ISSUE_STATUS.FIXING);
+    assert.equal(issue.manualFixAttempts, 1);
+    assert.deepEqual(issue.manualFixRounds, [2]);
+  }
+  assert.deepEqual(manualAdvisoryCandidates(begun), [], 'fixing issues are no longer fixable candidates');
+
+  const pushed = completeManualAdvisoryFix(begun, 2, ids, { outcome: 'pushed', commitSha: 'sha-batch' });
+  assert.equal(pushed.pushedFixCommits[2], 'sha-batch');
+  for (const id of ids) {
+    assert.equal(pushed.issues.find((item) => item.id === id).status, ISSUE_STATUS.PENDING_REVIEW);
+  }
+
+  // 复审只报告其中一条 → 已解决的一条结案，未解决的一条回到 advisory 可继续修复。
+  const still = recordReview(pushed, 3, 'sha-batch', [A, C], new Set(['high'])).ledger;
+  assert.deepEqual(manualAdvisoryCandidates(still).map((item) => item.no), [3]);
+  assert.equal(still.issues.find((item) => item.no === 2).status, ISSUE_STATUS.RESOLVED);
 });
 
 console.log(`\nreview-ledger: ${passed} passed`);

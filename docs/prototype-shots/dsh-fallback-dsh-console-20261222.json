@@ -1,0 +1,79 @@
+{
+  "checkedAt": "2026-12-22T06:13:43.148Z",
+  "consoleErrors": [],
+  "sorted": [
+    "3",
+    "2"
+  ],
+  "logRowCount": 5,
+  "initial": {
+    "buttons": [
+      "⚙ 模型设置",
+      "重新审查",
+      "刷新状态"
+    ],
+    "fixCards": [
+      "第 1 轮\n自动修复\n已推送\n已修复阻塞问题 #1，并推送到 PR 分支\nDSH 模型修复\n提交 ddd4444\n测试通过\n已推送"
+    ],
+    "textIncludesReviewPassed": true
+  },
+  "logs": [
+    "✓\n第 1 轮代码审查完成\n11:00:00\n发现 1 个阻塞问题和 1 条建议。",
+    "!\nCodex 未能完成，已自动回退 DSH 模型 fake-provider/fake-model\n11:02:00\n阶段：第 1 轮修复；原因：Codex 修复超时：超过 20 分钟未完成，已终止本轮修复；未提交、未推送。\n下一步：由 DSH 模型在当前轮次继续修复，不增加审查轮次",
+    "✓\n已由 DSH 模型完成第 1 轮修复\n11:03:00\n已修改 2 个文件并运行本地测试。",
+    "✓\n第 1 轮修复已推送 ddd4444\n11:04:00\nPR 源分支已更新，等待复审",
+    "✓\n第 2 轮代码审查完成：复审通过\n11:05:00\n修复已推送，未发现阻塞问题。"
+  ],
+  "final": {
+    "buttons": [
+      "⚙ 模型设置",
+      "重新审查",
+      "刷新状态"
+    ],
+    "selectedTab": "review",
+    "calls": [
+      "state",
+      "state"
+    ]
+  },
+  "nativeDetail": "隐藏列表\n\n变更请求不存在或没有访问权限\n\nCould not resolve to a Repository with the name 'example/dock-smoke'.\n\n重试\n在 GitHub 中打开",
+  "requests": [
+    "/",
+    "/plugins/",
+    "/assets/index-DhwETCdw.js",
+    "/assets/index-B-Ft6Qw2.css",
+    "/manifest.webmanifest",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.react.js",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.react-jsx-runtime.js",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.react-dom.js",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.react-dom-client.js",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.react-virtual.js",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.rolldown-runtime.js",
+    "/api/settings/describe",
+    "/api/dynamicCordisRunner/syncInspectManifest",
+    "/api/dynamicCordisRunner/inventory",
+    "/api/pluginInventory/list",
+    "/api/models/catalog",
+    "/open-in-app/apps",
+    "/api/credentials/describe",
+    "/api/web/listProviders",
+    "/api/agentPresets/list",
+    "/icon-192.png",
+    "/api/deviceHub/reportBrowserDetails",
+    "/api/remoteConnection/status",
+    "/api/session/list",
+    "/api/permissionPresets/catalog",
+    "/api/cuaAccess/systemInputConfiguration",
+    "/api/cuaAccess/previewAvailable",
+    "/api/cuaAccess/animationsAvailable",
+    "/api/cuaAccess/systemStatus",
+    "/api/cuaAccess/applications",
+    "/api/cuaAccess/applicationIcons",
+    "/api/deviceHub/reportRecognition",
+    "/api/schedule/catalog",
+    "/codex-review/api",
+    "/api/commands/list",
+    "/api/skills/list",
+    "/api/forgePanel/reviewDescription"
+  ]
+}
