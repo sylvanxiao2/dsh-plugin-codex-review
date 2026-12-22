@@ -150,6 +150,8 @@ function pauseError() {
   return error;
 }
 
+class StaleManualPushError extends Error {}
+
 function killChild(child) {
   if (!child || !child.pid) return;
   if (process.platform === 'win32') {
@@ -2813,7 +2815,51 @@ export class ReviewService {
       timeoutMs: 60 * 1000, allowExitCode: 1,
     });
     if (ancestry.code === 0) return remoteHead;
-    throw new Error('PR 源分支已变化且不包含保存的手动修复提交，请重新审查。');
+    throw new StaleManualPushError('PR 源分支已变化且不包含保存的手动修复提交');
+  }
+
+  async settleStaleManualPush(job, fixRecord, error, handle) {
+    const { round, commitSha } = fixRecord;
+    let archiveError;
+    try {
+      const archiveDir = await fs.mkdtemp(path.join(job.dir, 'saved-fix-'));
+      const savedWorkspace = path.join(archiveDir, 'workspace');
+      await fs.rename(job.workspaceDir, savedWorkspace);
+      job.workspaceDir = savedWorkspace;
+    } catch (error) {
+      archiveError = error;
+    }
+    const detail = archiveError
+      ? `无法归档本地提交 ${commitSha.slice(0, 7)}，请先从当前工作副本备份`
+      : `本地提交 ${commitSha.slice(0, 7)} 已归档，尚未复审`;
+    const message = `${error.message}。${detail}。请点击「重新审查」审查最新提交。`;
+    fixRecord.pushed = false;
+    fixRecord.status = 'push_failed';
+    fixRecord.pushError = error.message;
+    const ledger = completeManualAdvisoryFix(this.ledgerOf(job), round, fixRecordIssueIds(fixRecord), {
+      outcome: 'push_failed', commitSha,
+    });
+    Object.assign(job, this.ledgerPatch(ledger));
+    const event = handle || this.logEvent(job, { source: 'fix', round, phase: 'push', level: 'running' });
+    event.finish({
+      level: 'error',
+      text: error.message,
+      detail,
+      next: '点击「重新审查」审查最新提交',
+      technical: [fixRecord.technicalError, archiveError?.message].filter(Boolean).join('\n'),
+    });
+    this.log(job, message);
+    await this.update(job, {
+      ...this.finalizeJobLedger(job, 'blocked', { round }),
+      fixRounds: job.fixRounds,
+      status: 'blocked',
+      phase: 'done',
+      manualAdvisory: null,
+      commentStatus: job.commentStatus === 'pending' ? 'none' : job.commentStatus,
+      error: message,
+      message,
+      finishedAt: nowIso(),
+    });
   }
 
   async pauseUnconfirmedManualPush(job, fixRecord, error) {
@@ -3574,10 +3620,10 @@ export class ReviewService {
         alreadyPushed = localAncestry.code === 0;
         if (alreadyPushed) newHead = remoteHead;
         if (resumeCheckpoint && !alreadyPushed && remoteHead !== persistedHead) {
-          throw new Error('PR 源分支已变化，无法继续推送保存的手动修复提交；请重新审查。');
+          throw new StaleManualPushError('PR 源分支已变化且不包含保存的手动修复提交');
         }
         if (!alreadyPushed && (await this.runPrGit(job, ['merge-base', '--is-ancestor', remoteHead, retrySha], ancestryOptions)).code === 1) {
-          if (resumeCheckpoint) throw new Error('保存的手动修复提交与原 PR 源提交不一致；请重新审查。');
+          if (resumeCheckpoint) throw new StaleManualPushError('保存的手动修复提交与原 PR 源提交不一致');
           // 远端在失败后有了新提交：把本地修复提交变基到远端最新提交之上，再普通推送（绝不 force）。
           this.logEvent(job, {
             source: 'fix', round: fixRound, phase: 'push', level: 'info',
@@ -3707,6 +3753,10 @@ export class ReviewService {
       }
       return { pushed: true, newHead, reviewOnly: alreadyPushed && newHead !== localSha, isManualAdvisory };
     } catch (error) {
+      if (error instanceof StaleManualPushError) {
+        await this.settleStaleManualPush(job, fixRecord, error, handle);
+        return { pushed: false };
+      }
       if (resumeCheckpoint && !job.pauseRequested && !pushFailureConfirmed) {
         await this.pauseUnconfirmedManualPush(job, fixRecord, error);
         return { pushed: false };
@@ -4197,6 +4247,10 @@ export class ReviewService {
     } catch (error) {
       if (error?.name === 'PauseError' || (job.pauseRequested && (job.cancelRequested || error?.name === 'AbortError'))) {
         await this.markPrPaused(job, job.phase);
+        return;
+      }
+      if (error instanceof StaleManualPushError) {
+        await this.settleStaleManualPush(job, fixRecord, error);
         return;
       }
       if (fixRecord?.commitSha && fixRecord.pushed === null) {

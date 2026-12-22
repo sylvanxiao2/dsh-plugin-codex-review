@@ -675,6 +675,73 @@ try {
     }
   }
 
+  for (const scenario of ['stale-on-push', 'stale-on-resume', 'stale-during-resumed-push']) {
+    const repo = makeRepo(scenario);
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
+    const service = makeService(scenario, { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/313';
+    const advanceRemote = () => {
+      git(repo.seed, ['commit', '--allow-empty', '-m', 'Concurrent change']);
+      git(repo.seed, ['push', 'origin', 'fix/math']);
+    };
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      const pushPrFix = service.pushPrFix.bind(service);
+      service.pushPrFix = async (job) => {
+        if (scenario === 'stale-on-push') {
+          advanceRemote();
+          return pushPrFix(job);
+        }
+        job.pauseRequested = true;
+        throw new Error('push interrupted');
+      };
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      if (scenario !== 'stale-on-push') {
+        assert.equal((await waitTerminal(service, url)).status, 'paused');
+        if (scenario === 'stale-on-resume') {
+          advanceRemote();
+        } else {
+          const runPrGit = service.runPrGit.bind(service);
+          service.runPrGit = async (job, args, options) => {
+            if (args[0] === 'push') advanceRemote();
+            return runPrGit(job, args, options);
+          };
+        }
+        await service.resumePr(url);
+      }
+      await service.prJobs.get(url).promise;
+      const final = await service.statusPr(url);
+      const savedSha = final.fixRounds[0].commitSha;
+      const savedWorkspace = final.workspaceDir;
+      const remoteHead = git(repo.seed, ['rev-parse', 'HEAD']);
+      assert.equal(final.status, 'blocked');
+      assert.equal(final.manualAdvisory, null);
+      assert.equal(final.fixRounds[0].pushed, false);
+      assert.equal(final.issues[0].status, 'advisory');
+      assert.match(final.message, /重新审查/);
+      assert.equal(final.commentStatus, 'none');
+      assert.equal(forge.state.submissions.length, 1);
+      assert.equal(llm.reviewCalls(), 1);
+      await assert.rejects(service.resumePr(url), /只有已暂停或已中断/);
+      await assert.rejects(service.retryPushPr(url), /只有修复已提交但推送失败/);
+      assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), remoteHead);
+      assert.notEqual(savedSha, remoteHead);
+
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const restarted = await waitTerminal(service, url);
+      assert.equal(restarted.pr.headSha, remoteHead);
+      await service.preparePrWorkspace(service.prJobs.get(url), restarted.pr);
+      const archived = await service.getPrHistoryEntry(before.jobId);
+      assert.equal(archived.workspaceDir, savedWorkspace);
+      assert.equal(git(savedWorkspace, ['rev-parse', 'HEAD']), savedSha);
+      pass(scenario);
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
   for (const scenario of ['push-ack-lost', 'push-ack-lost-advanced', 'push-unverified']) {
     const repo = makeRepo(scenario);
     const forge = makeForge(repo);
