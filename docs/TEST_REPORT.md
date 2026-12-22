@@ -821,3 +821,10 @@ npm --prefix codex-review test
 - 仓库路径用例、Dock TDZ 检查及定向面板检查通过。会话首次自动加载遇到多个子仓库时，提示保留解析器返回的候选路径和选择说明。
 - 隔离 DSH 加载本轮插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载仍受阻。通过临时侧栏和只读快照验证面板挂载、正序与倒序、审查日志、返回审查代码及展开模型设置。CDP 捕获的 `console.error` 和未捕获异常均为 0。
 - 截图和控制台记录保存在 `%TEMP%/review-ambiguity-dsh/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`devtools-console.png`、`cdp-console.json` 和 `native-pr.png`。
+
+### 手动修复推送后复审恢复时校验 PR 目标
+
+- 默认 `npm test` 在原型测试的 Chrome CDP `Page.enable` 处以退出码 13 中断。仅为隔离原型浏览器临时添加 `--no-sandbox` 后，完整重跑退出码为 0，包含 Dock TDZ 检查和两套原型测试。
+- 建议修复回归测试共通过 23 个场景。新增用例覆盖目标分支和提交均未变、相同目标提交下切换目标分支、同一目标分支的新提交以及缺少目标提交信息。后三种场景保留已推送记录，要求重新审查，且不会计算旧差异或调用模型。
+- 隔离 DSH 加载当前插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照验证真实面板挂载，确认 PR、状态与两轮记录可见。正序、倒序、审查日志、返回审查代码和展开模型设置均通过，CDP 捕获的 `console.error` 和未捕获异常均为 0。
+- 证据保存在 `%TEMP%/dsh-base-resume-smoke/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`devtools-console.png`、`cdp-console.json`、`native-pr.png` 和 `native-console.json`。

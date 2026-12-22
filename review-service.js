@@ -3857,6 +3857,12 @@ export class ReviewService {
         if (String(remote.headSha) !== String(job.pr?.headSha || '')) {
           throw new Error('PR 已有新的提交，无法从已推送的手动修复检查点继续复审；请重新审查最新提交。');
         }
+        if (!remote.baseBranch || !remote.baseSha) {
+          throw new Error('Forge 未返回完整的 PR 目标分支和提交信息，无法继续复审；请重新审查该 PR。');
+        }
+        if (remote.baseBranch !== job.pr?.baseBranch || remote.baseSha !== job.pr?.baseSha) {
+          throw new Error('PR 的目标分支或目标提交已变化，无法从已推送的手动修复检查点继续复审；请重新审查该 PR。');
+        }
       }
       const engineLabel = job.engine === 'dsh' ? 'DSH 模型' : 'Codex';
       await this.update(job, {

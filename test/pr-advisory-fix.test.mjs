@@ -528,6 +528,56 @@ try {
     }
   }
 
+  for (const [label, baseChange] of [
+    ['unchanged base', {}],
+    ['retargeted branch at the same SHA', { baseBranch: 'release' }],
+    ['advanced base SHA on the same branch', { baseSha: 'a'.repeat(40) }],
+    ['missing base SHA', { baseSha: undefined }],
+  ]) {
+    const repo = makeRepo(`resume-post-push-${label.replaceAll(' ', '-')}`);
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
+    const service = makeService(`resume-post-push-${label.replaceAll(' ', '-')}`, { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/309';
+    const prDiffForReview = service.prDiffForReview.bind(service);
+    let diffCalls = 0;
+    service.prDiffForReview = async (job, pr) => {
+      diffCalls += 1;
+      if (diffCalls === 1) job.pauseRequested = true;
+      return prDiffForReview(job, pr);
+    };
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      const paused = await service.statusPr(url, { waitSeconds: 10 });
+      assert.equal(paused.status, 'paused');
+      assert.equal(paused.fixRounds[0].pushed, true);
+      forge.state.headSha = git(repo.bare, ['rev-parse', 'fix/math']);
+      assert.equal(forge.state.headSha, paused.pr.headSha);
+      const fetchChecks = forge.fetchChecks.bind(forge);
+      forge.fetchChecks = async (...args) => ({ ...await fetchChecks(...args), ...baseChange });
+
+      await service.resumePr(url);
+      const final = await waitTerminal(service, url);
+      if (label === 'unchanged base') {
+        assert.equal(final.status, 'clean');
+        assert.equal(diffCalls, 2);
+        assert.equal(llm.reviewCalls(), 2);
+      } else {
+        assert.equal(final.status, 'blocked');
+        assert.match(final.error, /请重新审查该 PR/);
+        assert.equal(final.fixRounds[0].pushed, true);
+        assert.equal(final.reviewRounds.length, 1);
+        assert.equal(diffCalls, 1);
+        assert.equal(llm.reviewCalls(), 1);
+      }
+      pass(`post-push review resume checks the ${label}`);
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
   for (const outcome of ['accepted', 'accepted_then_advanced', 'rejected', 'stale', 'unknown', 'cancelled', 'aborted']) {
     const repo = makeRepo(`push-${outcome}`);
     const forge = makeForge(repo);
