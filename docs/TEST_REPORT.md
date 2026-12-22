@@ -1184,3 +1184,10 @@ npm --prefix codex-review test
 - 隔离 DSH 加载了与工作区 SHA-256 一致的插件副本。真实 Chrome 打开「代码审查」页和 PR 详情。因 GitHub GraphQL 连接受限，插件通过临时右栏和只读 `state` 夹具挂载。正序和倒序切换、打开「轮次与日志」、返回「代码审查」及展开「模型设置」均通过，CDP 捕获的 `console.error` 和未捕获异常均为 0。
 - 面板截图 `fallback-dsh-success.png`、DevTools 控制台截图 `round1-devtools.png` 和 CDP 记录 `fallback-dsh-console.json` 位于 `.tmp/round6-dsh-smoke/`。
 - 全量 `npm.cmd test` 使用现有 Windows 测试启动补丁，退出码为 0。29 个手动建议修复场景、Dock TDZ 检查和 30 项原型检查均通过，日志位于 `.tmp/round6-npm-test-final.log`。
+
+## 54. 批量建议复审结果与修复按钮提示（审查第 8 轮）
+
+- 手动建议修复套件 29 个场景通过，覆盖部分成功时的编号、完成提示与日志，以及关闭自动修复时可编辑任务仍显示「修复问题」提示。
+- 全量 `npm.cmd test` 使用现有 Windows 测试启动补丁，退出码为 0。台账服务、Dock TDZ 检查和 30 项原型检查均通过，日志位于 `.tmp/round8-npm-test-verified.log`。
+- 隔离 DSH 加载了经 SHA-256 核对的当前插件副本。真实 Chrome 在 PR 详情页完成正序和倒序切换、打开「轮次与日志」、返回「代码审查」及展开「模型设置」。CDP 捕获的 `console.error` 和未捕获异常均为 0。
+- GitHub GraphQL 连接被拒绝，原生 PR 右栏未通过验证。插件面板通过临时右栏与只读 `state` 夹具挂载。面板截图 `fallback-dsh-success.png`、DevTools 控制台截图 `round1-devtools.png` 和 CDP 记录 `fallback-dsh-console.json` 位于 `.tmp/round8-dsh-smoke/`。

@@ -4444,7 +4444,9 @@ export class ReviewService {
         summary: review.summary, findings: review.findings, diffTruncated, at: nowIso(),
       });
       const advisoryCount = review.findings.length - blocking.length;
-      const canContinueFix = job.autoFix === true && job.readOnly !== true;
+      // issues_found has no retry-push action, so match the dock's editable/open-issue checks.
+      const canFixBlocking = job.readOnly !== true && recorded.ledger.issues.some((issue) =>
+        issue.status === ISSUE_STATUS.OPEN || issue.status === ISSUE_STATUS.STILL_OPEN);
       if (incomplete) {
         const ledgerFields = this.finalizeJobLedger(job, 'blocked', { round: displayRound, reason: 'diff_truncated' });
         const message = '手动修复已推送，但差异截断导致复审未完成；可见部分未发现阻塞问题，未覆盖的建议仍需确认。';
@@ -4486,16 +4488,20 @@ export class ReviewService {
           : `第 ${displayRound} 轮复审完成：未发现阻塞问题`,
         detail: `手动修复建议 ${nosText} ${outcomeText}；本轮共报告 ${review.findings.length} 条（非阻塞建议 ${advisoryCount} 条）`,
         next: blocking.length
-          ? (canContinueFix ? '收口为待修复；可点击「继续修复」沿用本轮结论直接修复' : '按阻塞问题结果收口，不自动继续修复')
+          ? (canFixBlocking ? '收口为待修复；可点击「修复问题」沿用本轮结论直接修复' : '按阻塞问题结果收口，不自动继续修复')
           : '收口审查结果并发布说明',
       }).finish({});
       if (blocking.length === 0) {
         const ledgerFields = this.finalizeJobLedger(job, 'clean', { round: displayRound });
-        const finalTargets = ids.map((id) => this.ledgerOf(job).issues.find((item) => item.id === id)).filter(Boolean);
-        const finalResolvedList = finalTargets.filter((item) => item.status === ISSUE_STATUS.RESOLVED);
-        const finalResolved = ids.length > 0 && finalResolvedList.length === ids.length;
-        const finalNosText = finalResolvedList.length && !finalResolved
-          ? formatAdvisoryNos(finalResolvedList.map((item) => item.no)) : nosText;
+        const resolvedNos = resolvedTargets.map((item) => item.no);
+        const reportedNos = review.findings.filter((item) => ids.includes(item.id)).map((item) => item.no);
+        const outcomes = [];
+        if (resolvedNos.length) outcomes.push(`手动修复建议 ${formatAdvisoryNos(resolvedNos)} 已解决`);
+        if (reportedNos.length) outcomes.push(`手动修复建议 ${formatAdvisoryNos(reportedNos)} 仍被报告，保持非阻塞建议`);
+        if (resolvedNos.length + reportedNos.length < ids.length || !ids.length) {
+          outcomes.push('部分手动修复建议仍待确认');
+        }
+        const finalOutcome = outcomes.join('；');
         await this.update(job, {
           ...ledgerFields,
           verdict: review.verdict,
@@ -4508,18 +4514,14 @@ export class ReviewService {
           phase: 'done',
           manualAdvisory: null,
           error: null,
-          message: finalResolved
-            ? `PR 复审通过：手动修复建议 ${nosText} 已解决。`
-            : `PR 复审通过：手动修复建议 ${finalNosText} 仍被报告，保持非阻塞建议，不影响合并。`,
+          message: `PR 复审通过：${finalOutcome}${reportedNos.length ? '，不影响合并' : ''}。`,
           finishedAt: nowIso(),
         });
-        this.log(job, `PR 复审通过（手动修复建议 ${nosText} ${finalResolved ? '已解决' : '仍存在，保持非阻塞建议'}）`);
+        this.log(job, `PR 复审通过（${finalOutcome}）`);
         this.logEvent(job, {
           source: 'review', round: displayRound, phase: 'finalize', level: 'success',
-          text: `PR 复审通过（手动修复建议 ${nosText} ${finalResolved ? '已解决' : '仍存在'}）`,
-          detail: finalResolved
-            ? `第 ${displayRound} 轮复审未再报告建议 ${nosText}`
-            : `第 ${displayRound} 轮复审仍报告建议 ${finalNosText}，保持非阻塞建议，不会自动继续修复`,
+          text: 'PR 复审通过',
+          detail: `第 ${displayRound} 轮复审结果：${finalOutcome}`,
           next: '发布审查说明到 PR 评论区',
         }).finish({});
         await this.publishManualAdvisoryReviewComment(job, ref);
@@ -4539,20 +4541,20 @@ export class ReviewService {
         phase: 'done',
         manualAdvisory: null,
         error: null,
-        message: canContinueFix
-          ? `手动修复建议 ${nosText} 后复审发现 ${blocking.length} 个阻塞问题；流程停在待修复，可点击「继续修复」沿用第 ${displayRound} 轮审查结论直接修复。`
+        message: canFixBlocking
+          ? `手动修复建议 ${nosText} 后复审发现 ${blocking.length} 个阻塞问题；流程停在待修复，可点击「修复问题」沿用第 ${displayRound} 轮审查结论直接修复。`
           : `手动修复建议 ${nosText} 后复审发现 ${blocking.length} 个阻塞问题；未自动继续修复，请查看问题台账后人工处理或重新审查。`,
         finishedAt: nowIso(),
       });
-      this.log(job, canContinueFix
-        ? `手动修复建议 ${nosText} 后复审发现 ${blocking.length} 个阻塞问题，流程停在待修复，可点击「继续修复」直接处理`
+      this.log(job, canFixBlocking
+        ? `手动修复建议 ${nosText} 后复审发现 ${blocking.length} 个阻塞问题，流程停在待修复，可点击「修复问题」直接处理`
         : `手动修复建议 ${nosText} 后复审发现 ${blocking.length} 个阻塞问题，未自动继续修复`);
       this.logEvent(job, {
         source: 'review', round: displayRound, phase: 'finalize', level: 'warning',
         text: `第 ${displayRound} 轮复审发现 ${blocking.length} 个阻塞问题`,
         detail: `手动修复建议 ${nosText} 已复审；阻塞问题：${blocking.map((item) => `${item.no ? `#${item.no} ` : ''}${item.title}`).join('；')}`,
-        next: canContinueFix
-          ? `可点击「继续修复」沿用第 ${displayRound} 轮审查结论直接处理阻塞问题`
+        next: canFixBlocking
+          ? `可点击「修复问题」沿用第 ${displayRound} 轮审查结论直接处理阻塞问题`
           : '查看问题台账，人工处理或点击「重新审查」',
       }).finish({});
       await this.publishManualAdvisoryReviewComment(job, ref);

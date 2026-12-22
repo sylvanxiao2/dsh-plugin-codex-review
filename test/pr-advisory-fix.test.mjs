@@ -526,6 +526,10 @@ try {
       assert.equal(afterBatch.status, 'clean');
       assert.deepEqual(afterBatch.issues.map((item) => item.status), ['resolved', 'advisory']);
       assert.equal(afterBatch.fixRounds.length, 1);
+      const partialOutcome = /#1 已解决.*#2 仍被报告/;
+      assert.match(afterBatch.message, partialOutcome);
+      assert.ok(afterBatch.logs.some((line) => partialOutcome.test(line)));
+      assert.ok(afterBatch.logEvents.some((event) => event.phase === 'finalize' && partialOutcome.test(event.detail)));
 
       await service.fixAdvisoryPr(url, 2, { jobId: afterBatch.jobId, issueId: ids[1] });
       const final = await waitTerminal(service, url);
@@ -584,6 +588,10 @@ try {
     try {
       await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
       const before = await waitTerminal(service, url);
+      if (scenario === 'comment-error-with-blockers') {
+        // Keep the job editable while exercising the dock's independent autoFix setting.
+        service.prJobs.get(url).autoFix = false;
+      }
       if (scenario === 'truncated') {
         service.prDiffForReview = async () => PR_DIFF + '+'.repeat(80_000);
       } else if (scenario === 'retargeted' || scenario === 'base-advanced') {
@@ -613,6 +621,12 @@ try {
         assert.equal(final.commentStatus, 'failed');
         assert.match(final.commentError, /comment publication interrupted/);
         assert.equal(final.reviewRounds.length, 2);
+        if (scenario === 'comment-error-with-blockers') {
+          assert.equal(final.autoFix, false);
+          assert.match(final.message, /可点击「修复问题」/);
+          assert.ok(final.logs.some((line) => /可点击「修复问题」/.test(line)));
+          assert.ok(final.logEvents.some((event) => event.phase === 'finalize' && /可点击「修复问题」/.test(event.next)));
+        }
       } else {
         assert.equal(final.status, 'blocked');
         assert.match(final.error, /目标分支或目标提交已变化/);

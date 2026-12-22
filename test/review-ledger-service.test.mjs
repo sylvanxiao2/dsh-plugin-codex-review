@@ -742,9 +742,9 @@ try {
       assert.equal(before.issues[0].resolvedByRound, 3);
       assert.equal(before.issues[1].reason, null);
       assert.equal(before.blockingFindings.length, 1);
-      assert.match(before.message, /流程停在待修复.*继续修复/);
+      assert.match(before.message, /流程停在待修复.*「修复问题」/);
       assert.match(before.ledgerSummary.note, /自动修复已开启.*继续修复/);
-      assert.ok(before.logEvents.some((event) => /可点击「继续修复」/.test(event.next || '')), 'pending blocking event must point at continue');
+      assert.ok(before.logEvents.some((event) => /可点击「修复问题」/.test(event.next || '')), 'pending blocking event must point to the dock action');
       assert.equal(before.commentStatus, 'published');
       assert.match(before.commentBody, /发现 1 个阻塞问题（待继续修复）/);
       assert.equal(llm.reviewCalls(), 2);
