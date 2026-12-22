@@ -742,6 +742,59 @@ try {
     }
   }
 
+  for (const scenario of ['cancel-push', 'cancel-push-reconciliation', 'cancel-resumed-push', 'cancel-paused-push']) {
+    const repo = makeRepo(scenario);
+    const llm = makeLlm({ reviews: [advisoryReview], fixes: [advisoryFix] });
+    const service = makeService(scenario, { forge: makeForge(repo), llm });
+    const url = 'https://github.com/acme/demo/pull/313';
+    const pushStarted = Promise.withResolvers();
+    const waitForStop = async (job) => {
+      pushStarted.resolve();
+      await delay(10000, job.abortController.signal);
+    };
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      service.pushPrFix = async (job) => {
+        if (scenario === 'cancel-push') return waitForStop(job);
+        if (scenario === 'cancel-resumed-push' || scenario === 'cancel-paused-push') job.pauseRequested = true;
+        throw new Error('push acknowledgment lost');
+      };
+      service.reconcileManualAdvisoryPush = waitForStop;
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      if (scenario === 'cancel-resumed-push' || scenario === 'cancel-paused-push') {
+        assert.equal((await waitTerminal(service, url)).status, 'paused');
+        if (scenario === 'cancel-resumed-push') {
+          const runPrGit = service.runPrGit.bind(service);
+          service.runPrGit = (job, args, options) => args[0] === 'push'
+            ? waitForStop(job) : runPrGit(job, args, options);
+          await service.resumePr(url);
+        }
+      }
+      if (scenario !== 'cancel-paused-push') {
+        const job = service.prJobs.get(url);
+        await Promise.race([pushStarted.promise, job.promise]);
+        assert.equal(job.phase, 'pushing');
+      }
+      const final = await service.cancelPr(url);
+      const [fix] = final.fixRounds;
+      assert.equal(final.status, 'cancelled');
+      assert.equal(final.manualAdvisory, null);
+      assert.equal(fix.status, 'cancelled');
+      assert.equal(fix.pushed, null);
+      assert.match(final.message, /推送结果未知，已保留本地提交/);
+      assert.ok(final.logEvents.some((event) => event.text.includes('推送结果未知')));
+      assert.equal(git(final.workspaceDir, ['rev-parse', 'HEAD']), fix.commitSha);
+      assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), repo.headSha);
+      assert.equal(final.issues[0].status, 'advisory');
+      assert.equal(llm.reviewCalls(), 1);
+      await assert.rejects(service.resumePr(url), /只有已暂停或已中断/);
+      pass(scenario);
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
   for (const scenario of ['push-ack-lost', 'push-ack-lost-advanced', 'push-unverified']) {
     const repo = makeRepo(scenario);
     const forge = makeForge(repo);
@@ -806,16 +859,42 @@ try {
   }
 
   {
-    const service = makeService('codex-batch', { forge: {}, llm: {} });
+    const edits = [];
+    const llm = makeLlm({ reviews: [], fixes: [{ summary: 'Applied all suggestions', edits }] });
+    const service = makeService('codex-dsh-batch', { forge: {}, llm });
     try {
-      const findings = Array.from({ length: 21 }, (_, i) => ({ ...advisory, no: i + 1, title: `Suggestion ${i + 1}` }));
+      const findings = Array.from({ length: 21 }, (_, i) => {
+        const no = i + 1;
+        const file = `suggestion-${no}.js`;
+        const oldText = `const before${no} = ${no};`;
+        writeFileSync(path.join(root, file), oldText);
+        edits.push({ file, oldText, newText: `const after${no} = ${no};` });
+        return { ...advisory, no, title: `Suggestion ${no}`, file };
+      });
+      let codexPrompt;
       service.runCodex = async (job, { prompt }) => {
-        const serialized = prompt.match(/Selected suggestions \(JSON\):\n(\[[\s\S]*?\n\])/)[1];
-        assert.deepEqual(JSON.parse(serialized).map((item) => item.title), findings.map((item) => item.title));
-        return { code: 0, stdout: 'Applied all suggestions' };
+        codexPrompt = prompt;
+        return { code: 1, timedOut: true };
       };
-      await service.runCodexFix({ repoPath: root, branch: 'fix/math' }, 2, findings, null, { mode: 'manual_advisory' });
-      pass('Codex receives every selected suggestion in a 21-item batch');
+      service.ensurePrWorkspace = async () => {};
+      service.prChangedFiles = async () => [];
+      const job = {
+        dir: path.join(root, 'state-codex-dsh-batch'), repoPath: root, branch: 'fix/math',
+        engine: 'codex', modelSelection: selection, logs: [],
+      };
+      await service.runFix(job, 2, findings, null, { mode: 'manual_advisory' });
+      const codexFindings = codexPrompt.match(/Selected suggestions \(JSON\):\n(\[[\s\S]*?\n\])/)[1];
+      assert.deepEqual(JSON.parse(codexFindings).map((item) => item.title), findings.map((item) => item.title));
+      assert.equal(job.engine, 'dsh');
+      assert.equal(llm.fixCalls(), 1);
+      const prompt = llm.calls[0].request.messages[0].content[0].text;
+      const serialized = prompt.match(/\n(\[[\s\S]*?\n\])/)[1];
+      assert.deepEqual(JSON.parse(serialized).map((item) => item.file), findings.map((item) => item.file));
+      for (const { file, oldText, newText } of edits) {
+        assert.ok(prompt.includes(`--- FILE: ${file} ---\n${oldText}\n`), file);
+        assert.equal(await fs.readFile(path.join(root, file), 'utf8'), newText);
+      }
+      pass('Codex fallback sends all 21 selected suggestions and their file contents to DSH');
     } finally {
       await service.dispose?.();
     }

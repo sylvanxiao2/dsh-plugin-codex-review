@@ -1278,9 +1278,9 @@ export class ReviewService {
     return result;
   }
 
-  async collectFixContext(job, blocking) {
+  async collectFixContext(job, blocking, maxFiles = 8) {
     const repoRoot = this.fixRoot(job);
-    const files = [...new Set(blocking.map((item) => String(item.file || '').replace(/\\/g, '/').trim()).filter(Boolean))].slice(0, 8);
+    const files = [...new Set(blocking.map((item) => String(item.file || '').replace(/\\/g, '/').trim()).filter(Boolean))].slice(0, maxFiles);
     const parts = [];
     for (const rel of files) {
       try {
@@ -1357,7 +1357,8 @@ export class ReviewService {
 
   async runDshFix(job, round, blocking, options = {}) {
     const manual = options.mode === 'manual_advisory';
-    const findingsForPrompt = blocking.slice(0, 20).map((item) => ({
+    const findings = manual ? blocking : blocking.slice(0, 20);
+    const findingsForPrompt = findings.map((item) => ({
       severity: item.severity,
       title: item.title,
       file: item.file,
@@ -1365,7 +1366,7 @@ export class ReviewService {
       description: truncate(item.description, 1000),
       suggestion: truncate(item.suggestion, 500),
     }));
-    const context = await this.collectFixContext(job, blocking);
+    const context = await this.collectFixContext(job, blocking, manual ? Infinity : 8);
     const prompt = [
       `Repository: ${this.fixRoot(job)}`,
       `Branch: ${job.branch}`,
@@ -3030,7 +3031,7 @@ export class ReviewService {
   }
 
   async cancelPr(urlHint) {
-    const { url } = this.resolvePr(urlHint);
+    const { ref, url } = this.resolvePr(urlHint);
     const job = this.prJobs.get(url) || await this.loadPr(url);
     if (!job) throw new Error('该 PR 没有审查记录。');
     if (job.status === 'paused' || job.status === 'interrupted') {
@@ -3043,7 +3044,8 @@ export class ReviewService {
           && fixRecordIssueIds(item).some((id) => issueIds.includes(id)));
         const fixRecord = manualFixes[manualFixes.length - 1];
         const round = Number(fixRecord?.round) || Number(info.fixRound) || 1;
-        return await this.handleManualAdvisoryCancelled(job, ref, { fixRecord, issueIds, round });
+        await this.handleManualAdvisoryCancelled(job, ref, { fixRecord, issueIds, round });
+        return this.snapshot(job);
       }
       const rounds = Array.isArray(job.reviewRounds) ? job.reviewRounds : [];
       const lastReviewRound = rounds.length ? Number(rounds[rounds.length - 1].round) + 1 : 1;
@@ -3674,7 +3676,7 @@ export class ReviewService {
           try {
             await this.runPrGit(job, ['push', 'origin', `${pushSource}:refs/heads/${branch}`], { timeoutMs: 5 * 60 * 1000 });
           } catch (error) {
-            if (!resumeCheckpoint || job.pauseRequested) throw error;
+            if (!resumeCheckpoint || job.pauseRequested || job.cancelRequested || error?.name === 'AbortError') throw error;
             fixRecord.technicalError = truncate(error?.message || String(error), 1200);
             const pushedHead = await this.reconcileManualAdvisoryPush(job, retrySha);
             if (!pushedHead) {
@@ -3753,11 +3755,12 @@ export class ReviewService {
       }
       return { pushed: true, newHead, reviewOnly: alreadyPushed && newHead !== localSha, isManualAdvisory };
     } catch (error) {
-      if (error instanceof StaleManualPushError) {
+      const cancelled = job.cancelRequested || error?.name === 'AbortError';
+      if (!cancelled && error instanceof StaleManualPushError) {
         await this.settleStaleManualPush(job, fixRecord, error, handle);
         return { pushed: false };
       }
-      if (resumeCheckpoint && !job.pauseRequested && !pushFailureConfirmed) {
+      if (resumeCheckpoint && !cancelled && !job.pauseRequested && !pushFailureConfirmed) {
         await this.pauseUnconfirmedManualPush(job, fixRecord, error);
         return { pushed: false };
       }
@@ -4194,6 +4197,7 @@ export class ReviewService {
         await this.pushPrFix(job);
       } catch (error) {
         if (job.pauseRequested) throw pauseError();
+        if (job.cancelRequested || error?.name === 'AbortError') throw error;
         fixRecord.technicalError = truncate(error?.message || String(error), 1200);
         pushedHead = await this.reconcileManualAdvisoryPush(job, commit.sha);
       }
@@ -4249,16 +4253,16 @@ export class ReviewService {
         await this.markPrPaused(job, job.phase);
         return;
       }
+      if (job.cancelRequested || error?.name === 'AbortError') {
+        await this.handleManualAdvisoryCancelled(job, ref, { fixRecord, issueIds, round });
+        return;
+      }
       if (error instanceof StaleManualPushError) {
         await this.settleStaleManualPush(job, fixRecord, error);
         return;
       }
       if (fixRecord?.commitSha && fixRecord.pushed === null) {
         await this.pauseUnconfirmedManualPush(job, fixRecord, error);
-        return;
-      }
-      if (job.cancelRequested || error?.name === 'AbortError') {
-        await this.handleManualAdvisoryCancelled(job, ref, { fixRecord, issueIds, round });
         return;
       }
       const reason = truncate(error?.message || String(error), 600);
@@ -4611,13 +4615,18 @@ export class ReviewService {
       ? fixRecord.targetIssueNos
       : ids.map((id) => this.ledgerOf(job).issues.find((item) => item.id === id)?.no ?? '?'));
     const pushed = fixRecord?.pushed === true;
+    const pushUnconfirmed = fixRecord?.pushed === null && Boolean(fixRecord.commitSha);
+    const pushOutcome = pushed ? '已推送，但尚未复审' : pushUnconfirmed
+      ? `推送结果未知，已保留本地提交 ${fixRecord.commitSha.slice(0, 7)}`
+      : '未推送';
+    const summary = `PR 审查已取消；手动修复建议 ${nosText} ${pushOutcome}`;
     const ledgerAfter = completeManualAdvisoryFix(this.ledgerOf(job), round, ids, {
       outcome: 'cancelled', commitSha: pushed ? (fixRecord?.commitSha || job.pr?.headSha || null) : null,
     });
     Object.assign(job, this.ledgerPatch(ledgerAfter));
     if (fixRecord) {
       fixRecord.status = 'cancelled';
-      fixRecord.error = pushed ? '已推送，但复审已取消' : '用户取消了手动修复';
+      fixRecord.error = pushed ? '已推送，但复审已取消' : pushUnconfirmed ? pushOutcome : '用户取消了手动修复';
     }
     const ledgerFields = this.finalizeJobLedger(job, 'cancelled', { round: Number(round) + 1 });
     for (const event of job.logEvents || []) {
@@ -4629,7 +4638,7 @@ export class ReviewService {
     }
     this.logEvent(job, {
       source: 'review', round: null, phase: 'lifecycle', level: 'warning',
-      text: pushed ? `PR 审查已取消；手动修复建议 ${nosText} 已推送但尚未复审` : `PR 审查已取消；手动修复建议 ${nosText} 未推送`,
+      text: summary,
       detail: '未确认的问题保留在问题台账中；推送后未经复审确认的问题不会标记为已解决',
       next: '建议仍为非阻塞；如需继续，请重新审查该 PR',
     }).finish({});
@@ -4640,12 +4649,10 @@ export class ReviewService {
       phase: 'done',
       manualAdvisory: null,
       error: null,
-      message: pushed
-        ? `PR 审查已取消；手动修复建议 ${nosText} 已推送，但尚未复审，仍为非阻塞建议。`
-        : `PR 审查已取消；手动修复建议 ${nosText} 未推送，仍为非阻塞建议。`,
+      message: `${summary}，仍为非阻塞建议。`,
       finishedAt: nowIso(),
     });
-    this.log(job, pushed ? `PR 审查已取消；手动修复建议 ${nosText} 已推送但尚未复审` : `PR 审查已取消；手动修复建议 ${nosText} 未推送`);
+    this.log(job, summary);
     try {
       await this.publishPrComment(job, ref, { force: true });
     } catch (error) {

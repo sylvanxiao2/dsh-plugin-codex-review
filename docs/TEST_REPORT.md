@@ -1177,3 +1177,10 @@ npm --prefix codex-review test
 - 隔离 DSH 加载与工作区 SHA-256 一致的插件文件。真实 Chrome 打开「代码审查」页与 PR 详情，隔离环境无法连接 GitHub GraphQL，插件面板通过临时右栏及只读快照夹具挂载。倒序与正序切换、打开「轮次与日志」、切回「代码审查」以及展开「模型设置」均通过。CDP 捕获的 `console.error` 和未捕获异常均为 0。面板截图 `fallback-dsh-success.png`、DevTools 截图 `round1-devtools.png` 和 CDP 记录 `fallback-dsh-console.json` 位于 `.tmp/round5-dsh-smoke/`。
 
 - 全量 `npm.cmd test` 使用现有 Windows 测试启动补丁，退出码为 0。25 个手动建议修复场景、Dock TDZ 检查及 30 项原型检查均通过。全量日志为 `.tmp/round5-npm-test-absolute.log`。
+
+## 53. 手动建议修复的推送取消与 DSH 批量回退（审查第 6 轮）
+
+- `test/pr-advisory-fix.test.mjs` 覆盖首次推送、核对推送结果、恢复推送及暂停后停止。验证任务进入 `cancelled`，本地提交保留，远端推送结果记为未知。另验证 Codex 超时后，DSH 收到 21 条选中建议和对应的 21 个文件内容。
+- 隔离 DSH 加载了与工作区 SHA-256 一致的插件副本。真实 Chrome 打开「代码审查」页和 PR 详情。因 GitHub GraphQL 连接受限，插件通过临时右栏和只读 `state` 夹具挂载。正序和倒序切换、打开「轮次与日志」、返回「代码审查」及展开「模型设置」均通过，CDP 捕获的 `console.error` 和未捕获异常均为 0。
+- 面板截图 `fallback-dsh-success.png`、DevTools 控制台截图 `round1-devtools.png` 和 CDP 记录 `fallback-dsh-console.json` 位于 `.tmp/round6-dsh-smoke/`。
+- 全量 `npm.cmd test` 使用现有 Windows 测试启动补丁，退出码为 0。29 个手动建议修复场景、Dock TDZ 检查和 30 项原型检查均通过，日志位于 `.tmp/round6-npm-test-final.log`。
