@@ -814,3 +814,10 @@ npm --prefix codex-review test
 - 手动复审继续使用零基历史索引。存储值 `2` 在面板和 PR 评论中显示为第 3 轮，与台账和日志一致。
 - 隔离 DSH 加载当前插件并打开「代码审查」与 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 门禁受阻。通过只读快照和临时侧栏验证真实面板挂载、正序与倒序切换、打开审查日志、切回审查代码及展开模型设置。CDP 捕获的控制台错误和未捕获异常均为 0。
 - 截图及控制台记录保存在 `%TEMP%/dsh-review-r10-smoke/`，包括 `manual-round-3.png`、`manual-logs.png`、`manual-settings.png`、`manual-devtools-console.png`、`manual-cdp-console.json` 和 `native-pr.png`。
+
+### 会话自动加载的多仓库提示（第 2 轮定向修复）
+
+- 默认 `npm test` 在原型测试的 CDP `Page.enable` 处退出。仅为隔离测试浏览器临时添加 `--no-sandbox` 并经 CDP 关闭测试浏览器后，完整重跑退出码为 0。
+- 仓库路径用例、Dock TDZ 检查及定向面板检查通过。会话首次自动加载遇到多个子仓库时，提示保留解析器返回的候选路径和选择说明。
+- 隔离 DSH 加载本轮插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载仍受阻。通过临时侧栏和只读快照验证面板挂载、正序与倒序、审查日志、返回审查代码及展开模型设置。CDP 捕获的 `console.error` 和未捕获异常均为 0。
+- 截图和控制台记录保存在 `%TEMP%/review-ambiguity-dsh/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`devtools-console.png`、`cdp-console.json` 和 `native-pr.png`。
