@@ -80,7 +80,7 @@ const PR_DIFF = [
 ].join('\n');
 
 function makeForge(repo) {
-  const state = { headSha: repo.headSha, submissions: [] };
+  const state = { submissions: [] };
   return {
     state,
     changeRequestFromUrl(raw) {
@@ -96,14 +96,14 @@ function makeForge(repo) {
     },
     async fetchChecks(ref) {
       return {
-        headSha: state.headSha,
+        headSha: git(repo.bare, ['rev-parse', 'refs/heads/fix/math']),
+        baseBranch: state.baseBranch ?? 'main',
         title: `fix: add helper (PR #${ref.number})`,
         url: `https://github.com/acme/demo/pull/${ref.number}`,
         author: 'octocat',
         state: 'open',
         draft: false,
         headBranch: 'fix/math',
-        baseBranch: 'main',
         baseSha: repo.baseSha,
         additions: 3,
         deletions: 0,
@@ -500,7 +500,6 @@ try {
       if (checkpoint === 'advanced') {
         git(repo.seed, ['commit', '--allow-empty', '-m', 'Advance the PR branch']);
         git(repo.seed, ['push', 'origin', 'fix/math']);
-        forge.state.headSha = git(repo.seed, ['rev-parse', 'HEAD']);
       }
       await service.resumePr(url);
       const final = await service.statusPr(url, { waitSeconds: 10 });
@@ -513,7 +512,7 @@ try {
         assert.equal(final.fixRounds[0].pushed, false);
         assert.match(final.message, /已保留.*重新审查最新提交/);
         assert.ok(final.logEvents.some((event) => event.detail?.includes('PR 已有新的提交')));
-        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), forge.state.headSha);
+        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), git(repo.seed, ['rev-parse', 'HEAD']));
         assert.equal(llm.reviewCalls(), 1);
       } else {
         assert.equal(final.fixRounds[0].pushed, true);
@@ -523,6 +522,33 @@ try {
         assert.equal(llm.reviewCalls(), 2);
       }
       pass(`manual advisory resume reconciles the ${checkpoint} checkpoint`);
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  {
+    const repo = makeRepo('retarget-during-manual-push');
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
+    const service = makeService('retarget-during-manual-push', { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/310';
+    const push = service.pushPrFix.bind(service);
+    service.pushPrFix = async (job, sha) => {
+      forge.state.baseBranch = 'release';
+      return push(job, sha);
+    };
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'blocked');
+      assert.match(final.error, /目标分支或目标提交已变化.*请重新审查该 PR/);
+      assert.equal(final.fixRounds[0].pushed, true);
+      assert.equal(final.reviewRounds.length, 1);
+      assert.equal(llm.reviewCalls(), 1);
+      pass('successful manual push requires a fresh review when the PR target changes');
     } finally {
       await service.dispose?.();
     }
@@ -553,8 +579,7 @@ try {
       const paused = await service.statusPr(url, { waitSeconds: 10 });
       assert.equal(paused.status, 'paused');
       assert.equal(paused.fixRounds[0].pushed, true);
-      forge.state.headSha = git(repo.bare, ['rev-parse', 'fix/math']);
-      assert.equal(forge.state.headSha, paused.pr.headSha);
+      assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), paused.pr.headSha);
       const fetchChecks = forge.fetchChecks.bind(forge);
       forge.fetchChecks = async (...args) => ({ ...await fetchChecks(...args), ...baseChange });
 
@@ -607,7 +632,6 @@ try {
         writeFileSync(path.join(repo.seed, 'README.md'), 'Concurrent branch update\n', 'utf8');
         git(repo.seed, ['commit', '-am', 'docs: update readme']);
         git(repo.seed, ['push', 'origin', 'fix/math']);
-        forge.state.headSha = git(repo.seed, ['rev-parse', 'HEAD']);
         if (stale) await push(job, sha);
       }
       if (interrupted) {
@@ -660,7 +684,7 @@ try {
         const job = await service.loadPr(url);
         assert.equal(git(job.workspaceDir, ['rev-parse', 'HEAD']), commitSha);
         assert.equal(git(repo.seed, ['bundle', 'list-heads', path.join(job.dir, `manual-fix-${commitSha}.bundle`)]), `${commitSha} HEAD`);
-        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), forge.state.headSha);
+        assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), git(repo.seed, ['rev-parse', 'HEAD']));
         assert.equal(llm.reviewCalls(), 1);
         assert.equal(forge.state.submissions.length, 1);
       } else if (outcome === 'rejected') {
@@ -676,7 +700,6 @@ try {
           assert.notEqual(remoteHead, commitSha);
           assert.match(JSON.stringify(llm.calls.at(-1).request), /Concurrent branch update/);
         } else {
-          assert.equal(forge.state.headSha, repo.headSha, 'Forge still reports the original head');
           assert.equal(remoteHead, commitSha);
         }
         assert.equal(final.issues[0].status, 'resolved');

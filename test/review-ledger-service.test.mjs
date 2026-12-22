@@ -79,7 +79,7 @@ const PR_DIFF = [
 
 function makeForge(repo) {
   const state = {
-    headSha: repo.headSha,
+    headSha: null,
     submissions: [],
   };
   return {
@@ -97,7 +97,7 @@ function makeForge(repo) {
     },
     async fetchChecks(ref) {
       return {
-        headSha: state.headSha,
+        headSha: state.headSha ?? git(repo.bare, ['rev-parse', 'refs/heads/fix/add']),
         title: `fix: add helper (PR #${ref.number})`,
         url: `https://github.com/acme/demo/pull/${ref.number}`,
         author: 'octocat',
@@ -735,6 +735,7 @@ try {
       assert.equal(before.fixRounds[0].pushed, true);
       assert.deepEqual(before.issues.map((item) => `${item.no}:${item.status}`), ['1:resolved', '2:open']);
       assert.equal(before.issues[0].resolvedByRound, 3);
+      assert.equal(before.reviewRounds[1].round + 1, before.issues[1].firstRound);
       assert.equal(before.issues[1].reason, null);
       assert.equal(before.blockingFindings.length, 1);
       assert.match(before.message, /流程停在待修复.*继续修复/);

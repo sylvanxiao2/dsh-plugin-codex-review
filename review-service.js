@@ -3495,7 +3495,7 @@ export class ReviewService {
     const issueNo = fixRecord?.targetIssueNo ?? '?';
     const round = Number(fixRecord?.round) || 1;
     if (fixRecord?.pushed === true) {
-      return this.runManualAdvisoryReview(job, ref, { fixRecord, issueId, round, verifyRemote: true });
+      return this.runManualAdvisoryReview(job, ref, { fixRecord, issueId, round });
     }
     try {
       if (!fixRecord) throw new Error('缺少手动修复记录，无法继续。');
@@ -3842,27 +3842,25 @@ export class ReviewService {
 
   /** 手动修复已推送后的复审：只做一轮复审，不进入自动修复循环。 */
   async runManualAdvisoryReview(job, ref, options) {
-    const { fixRecord, issueId, round, verifyRemote = false } = options;
+    const { fixRecord, issueId, round } = options;
     const issueNo = fixRecord?.targetIssueNo ?? '?';
     const displayRound = (Number(round) || 1) + 1;
     const signal = job.abortController.signal;
     try {
-      if (verifyRemote) {
-        if (typeof this.forge.fetchChecks !== 'function') throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法继续复审。');
-        const remote = await this.forge.fetchChecks(ref, signal);
-        if (job.cancelRequested) throw abortError();
-        if (job.pauseRequested) throw pauseError();
-        if (isForgeFailure(remote)) throw new Error(formatForgeFailure(remote));
-        if (!remote || typeof remote !== 'object' || !remote.headSha) throw new Error('Forge 未返回该 PR 的 head 提交信息，无法继续复审。');
-        if (String(remote.headSha) !== String(job.pr?.headSha || '')) {
-          throw new Error('PR 已有新的提交，无法从已推送的手动修复检查点继续复审；请重新审查最新提交。');
-        }
-        if (!remote.baseBranch || !remote.baseSha) {
-          throw new Error('Forge 未返回完整的 PR 目标分支和提交信息，无法继续复审；请重新审查该 PR。');
-        }
-        if (remote.baseBranch !== job.pr?.baseBranch || remote.baseSha !== job.pr?.baseSha) {
-          throw new Error('PR 的目标分支或目标提交已变化，无法从已推送的手动修复检查点继续复审；请重新审查该 PR。');
-        }
+      if (typeof this.forge.fetchChecks !== 'function') throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法继续复审。');
+      const remote = await this.forge.fetchChecks(ref, signal);
+      if (job.cancelRequested) throw abortError();
+      if (job.pauseRequested) throw pauseError();
+      if (isForgeFailure(remote)) throw new Error(formatForgeFailure(remote));
+      if (!remote || typeof remote !== 'object' || !remote.headSha) throw new Error('Forge 未返回该 PR 的 head 提交信息，无法继续复审。');
+      if (String(remote.headSha) !== String(job.pr?.headSha || '')) {
+        throw new Error('PR 已有新的提交，无法从已推送的手动修复检查点继续复审；请重新审查最新提交。');
+      }
+      if (!remote.baseBranch || !remote.baseSha) {
+        throw new Error('Forge 未返回完整的 PR 目标分支和提交信息，无法继续复审；请重新审查该 PR。');
+      }
+      if (remote.baseBranch !== job.pr?.baseBranch || remote.baseSha !== job.pr?.baseSha) {
+        throw new Error('PR 的目标分支或目标提交已变化，无法从已推送的手动修复检查点继续复审；请重新审查该 PR。');
       }
       const engineLabel = job.engine === 'dsh' ? 'DSH 模型' : 'Codex';
       await this.update(job, {
@@ -4190,7 +4188,7 @@ export class ReviewService {
       next: pushed || fixRecord.commitSha ? '核对 PR 最新提交' : '准备隔离工作副本并重新调用模型',
     }).finish({});
     job.promise = (async () => {
-      if (pushed) await this.runManualAdvisoryReview(job, ref, { fixRecord, issueId, round, verifyRemote: true });
+      if (pushed) await this.runManualAdvisoryReview(job, ref, { fixRecord, issueId, round });
       else await this.runManualAdvisoryFix(job, ref, issueId);
     })()
       .catch((error) => this.logger?.error?.(`[codex-review] unexpected manual PR resume failure: ${error?.stack || error}`))

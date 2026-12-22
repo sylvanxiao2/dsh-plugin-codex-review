@@ -828,3 +828,10 @@ npm --prefix codex-review test
 - 建议修复回归测试共通过 23 个场景。新增用例覆盖目标分支和提交均未变、相同目标提交下切换目标分支、同一目标分支的新提交以及缺少目标提交信息。后三种场景保留已推送记录，要求重新审查，且不会计算旧差异或调用模型。
 - 隔离 DSH 加载当前插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载门禁受阻。通过临时侧栏和只读快照验证真实面板挂载，确认 PR、状态与两轮记录可见。正序、倒序、审查日志、返回审查代码和展开模型设置均通过，CDP 捕获的 `console.error` 和未捕获异常均为 0。
 - 证据保存在 `%TEMP%/dsh-base-resume-smoke/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`devtools-console.png`、`cdp-console.json`、`native-pr.png` 和 `native-console.json`。
+
+### 手动修复推送后统一校验 PR 目标（第 4 轮定向修复）
+
+- 完整 `npm test` 退出码为 0，包含 Dock TDZ 检查和两套原型测试。仅为隔离原型浏览器临时添加 `--no-sandbox`。
+- 建议修复回归测试通过 24 个场景。正常推送期间切换目标分支时，任务保留已推送记录并要求重新审查，未追加复审或调用模型。轮次断言验证历史记录转换为显示轮次后，与新问题的首次报告轮次一致。
+- 真实隔离 DSH 加载本轮插件并打开「代码审查」和 PR 详情。环境拒绝连接 GitHub GraphQL，原生 PR 数据加载受阻。使用临时侧栏和只读快照验证面板挂载、正序与倒序、审查日志、返回审查代码和展开模型设置。使用新浏览器会话复跑后，CDP 捕获的 `console.error` 和未捕获异常均为 0。
+- 证据保存在 `%TEMP%/dsh-guard-round4-77UDkf/`，包括 `push-failed.png`、`logs.png`、`settings.png`、`devtools-console.png`、`cdp-console.json`、`native-pr.png` 和 `native-console.json`。首次复跑捕获到另一隔离 DSH 实例的设置注册异常，保留于 `initial-console.json`。
