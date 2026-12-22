@@ -590,7 +590,8 @@ export function buildPrReviewComment(job) {
         const stateLabel = ISSUE_STATUS_LABEL[issueStatus] || issueStatus;
         return `${no ? `#${no} ` : ''}${String(item.title || '未命名问题')}${stateLabel ? `（${stateLabel}）` : ''}`;
       });
-      const findingText = parts.length ? `发现 ${findings.length} 个问题：${parts.join('；')}` : '未发现问题';
+      const findingsText = parts.length ? `发现 ${findings.length} 个问题：${parts.join('；')}` : '未发现问题';
+      const findingText = review.diffTruncated ? `差异已截断，可见部分${findingsText}` : findingsText;
       lines.push(`- **第 ${displayRound} 轮审查**${sha}：${commentCell(findingText, 1200)}`);
       // 自动修复第 N 轮紧跟在第 N 轮审查之后；手动定向修复单独在下方按轮次列出。
       const roundFixes = fixRounds.filter((item) => item.mode !== 'manual_advisory' && Number(item.round) === displayRound);
@@ -655,7 +656,9 @@ export function buildPrReviewComment(job) {
         } else if (fix.pushed === true || fix.status === 'pushed') {
           const followUp = reviewRounds.find((review) => Number(review.round) === Number(fix.round));
           state = `已推送${shortCommit ? ` \`${shortCommit}\`` : ''}`
-            + (followUp ? `；第 ${Number(fix.round) + 1} 轮复审已完成` : `，等待第 ${Number(fix.round) + 1} 轮复审`);
+            + (followUp
+              ? `；第 ${Number(fix.round) + 1} 轮复审${followUp.diffTruncated ? '仅覆盖可见差异' : '已完成'}`
+              : `，等待第 ${Number(fix.round) + 1} 轮复审`);
         } else if (fix.status === 'failed' || fix.status === 'test_failed') {
           const reason = commentCell(redactSensitiveText(String(fix.error || '未产生可提交的改动')).replace(/\s+/g, ' '), 200);
           state = `${fix.status === 'test_failed' ? '手动修复未通过本地测试' : '手动修复失败'}：${reason}；尚未提交或推送`;
@@ -3079,6 +3082,9 @@ export class ReviewService {
       if (!['paused', 'interrupted'].includes(job.status)) {
         throw new Error('只有已暂停或已中断的 PR 审查可以继续。');
       }
+      if (job.manualAdvisory && job.readOnly === true) {
+        throw new Error('本次审查为只读模式，无法继续手动修复。');
+      }
       if (job.manualAdvisory?.stage === 'retry_push') {
         const fixRecord = job.fixRounds?.at(-1);
         if (fixRecord?.mode !== 'manual_advisory' || fixRecord.status !== 'push_failed'
@@ -3495,7 +3501,7 @@ export class ReviewService {
    * 失败/取消/暂停时自行收口状态并返回 { pushed: false }。
    */
   async runPrRetryPush(job, ref, options) {
-    const { fixRound, localSha, persistedHead, fixRecord } = options;
+    const { fixRound, localSha, persistedHead, fixRecord, resumeCheckpoint = false } = options;
     const isManualAdvisory = fixRecord?.mode === 'manual_advisory';
     const issueNos = Array.isArray(fixRecord.issueNos) && fixRecord.issueNos.length
       ? fixRecord.issueNos
@@ -3514,13 +3520,15 @@ export class ReviewService {
       const retryBase = retry?.rebasedBase || persistedHead;
       const workspace = String(job.workspaceDir || '');
       if (!workspace) throw new Error('本地修复提交的工作副本不可用，无法重新推送；请重新审查。');
-      const head = (await this.runPrGit(job, ['rev-parse', 'HEAD'], { timeoutMs: 60 * 1000 })).stdout.trim();
-      if (head !== retrySha) {
-        throw new Error(`本地工作副本已变化（当前 ${head.slice(0, 7)}，预期 ${retrySha.slice(0, 7)}），无法重新推送；请重新审查。`);
-      }
-      const dirty = (await this.runPrGit(job, ['status', '--porcelain'], { timeoutMs: 60 * 1000 })).stdout.trim();
-      if (dirty) {
-        throw new Error('本地工作副本存在未提交改动，无法重新推送；请重新审查。');
+      if (!resumeCheckpoint) {
+        const head = (await this.runPrGit(job, ['rev-parse', 'HEAD'], { timeoutMs: 60 * 1000 })).stdout.trim();
+        if (head !== retrySha) {
+          throw new Error(`本地工作副本已变化（当前 ${head.slice(0, 7)}，预期 ${retrySha.slice(0, 7)}），无法重新推送；请重新审查。`);
+        }
+        const dirty = (await this.runPrGit(job, ['status', '--porcelain'], { timeoutMs: 60 * 1000 })).stdout.trim();
+        if (dirty) {
+          throw new Error('本地工作副本存在未提交改动，无法重新推送；请重新审查。');
+        }
       }
       needsRestore = retrySha !== localSha;
       const branch = String(job.branch || '').trim();
@@ -3535,7 +3543,11 @@ export class ReviewService {
         const localAncestry = await this.runPrGit(job, ['merge-base', '--is-ancestor', retrySha, remoteHead], ancestryOptions);
         alreadyPushed = localAncestry.code === 0;
         if (alreadyPushed) newHead = remoteHead;
+        if (resumeCheckpoint && !alreadyPushed && remoteHead !== persistedHead) {
+          throw new Error('PR 源分支已变化，无法继续推送保存的手动修复提交；请重新审查。');
+        }
         if (!alreadyPushed && (await this.runPrGit(job, ['merge-base', '--is-ancestor', remoteHead, retrySha], ancestryOptions)).code === 1) {
+          if (resumeCheckpoint) throw new Error('保存的手动修复提交与原 PR 源提交不一致；请重新审查。');
           // 远端在失败后有了新提交：把本地修复提交变基到远端最新提交之上，再普通推送（绝不 force）。
           this.logEvent(job, {
             source: 'fix', round: fixRound, phase: 'push', level: 'info',
@@ -3577,7 +3589,9 @@ export class ReviewService {
           }
         }
         if (newHead !== remoteHead) {
-          await this.runPrGit(job, ['push', 'origin', `HEAD:refs/heads/${branch}`], { timeoutMs: 5 * 60 * 1000 });
+          if (resumeCheckpoint && job.pauseRequested) throw pauseError();
+          const pushSource = resumeCheckpoint ? retrySha : 'HEAD';
+          await this.runPrGit(job, ['push', 'origin', `${pushSource}:refs/heads/${branch}`], { timeoutMs: 5 * 60 * 1000 });
         }
       }
       const issueIds = Array.isArray(fixRecord.issueIds) && fixRecord.issueIds.length
@@ -3652,6 +3666,10 @@ export class ReviewService {
         } catch (restoreError) {
           cleanupError = restoreError;
         }
+      }
+      if (resumeCheckpoint && job.pauseRequested) {
+        await this.markPrPaused(job, job.phase);
+        return { pushed: false };
       }
       if (job.cancelRequested || error?.name === 'AbortError') {
         if (isManualAdvisory) {
@@ -3770,6 +3788,7 @@ export class ReviewService {
     if (job.status !== 'clean') {
       throw new Error('只有当前审查已通过、没有待处理阻塞问题时，才能手动修复非阻塞建议。');
     }
+    if (job.readOnly === true) throw new Error('本次审查为只读模式，无法手动修复建议。');
     if (this.checkFix?.isWriteActive?.(url)) throw new Error('该 PR 正在执行检查修复任务，请等待完成后再修复该建议。');
     if (typeof this.forge.fetchChecks !== 'function') throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法修复该建议。');
     const ledger = this.ledgerOf(job);
@@ -3788,7 +3807,7 @@ export class ReviewService {
     const fixCount = job.fixRounds.length;
     // 手动修复前必须核对远端 head：只允许基于当前审查结论对应的提交进行。
     const snapshot = await this.forge.fetchChecks(ref);
-    if (this.prJobs.get(url) !== job || job.status !== 'clean' || this.prCommentPending(job)
+    if (this.prJobs.get(url) !== job || job.readOnly === true || job.status !== 'clean' || this.prCommentPending(job)
       || job.reviewRounds.at(-1) !== lastReview || job.fixRounds.length !== fixCount
       || this.prResumings.has(url) || this.checkFix?.isWriteActive?.(url)) {
       throw new Error(staleMessage);
@@ -3885,7 +3904,7 @@ export class ReviewService {
       : issueIds.map((id) => this.ledgerOf(job).issues.find((item) => item.id === id)?.no ?? '?'));
     const round = Number(fixRecord?.round) || 1;
     if (fixRecord?.pushed === true) {
-      return this.runManualAdvisoryReview(job, ref, { fixRecord, issueIds, round, verifyRemote: true });
+      return this.runManualAdvisoryReview(job, ref, { fixRecord, issueIds, round });
     }
     try {
       if (!fixRecord) throw new Error('缺少手动修复记录，无法继续。');
@@ -4060,6 +4079,8 @@ export class ReviewService {
         next: '推送到 PR 源分支',
       }).finish({});
       await this.update(job, { commits: job.commits, fixRounds: job.fixRounds, message: `正在推送手动修复建议 ${nosText}…` });
+      if (job.pauseRequested) throw pauseError();
+      if (job.cancelRequested) throw abortError();
 
       await this.update(job, { phase: 'pushing', message: `正在推送手动修复建议 ${nosText} 到 PR 源分支…` });
       try {
@@ -4173,7 +4194,7 @@ export class ReviewService {
 
   /** 手动修复已推送后的复审：只做一轮复审，不进入自动修复循环。 */
   async runManualAdvisoryReview(job, ref, options) {
-    const { fixRecord, issueIds, round, verifyRemote = false } = options;
+    const { fixRecord, issueIds, round } = options;
     const ids = manualAdvisoryIssueIds({ issueIds: issueIds || fixRecordIssueIds(fixRecord) });
     const nosText = formatAdvisoryNos(Array.isArray(fixRecord?.targetIssueNos) && fixRecord.targetIssueNos.length
       ? fixRecord.targetIssueNos
@@ -4181,16 +4202,19 @@ export class ReviewService {
     const displayRound = (Number(round) || 1) + 1;
     const signal = job.abortController.signal;
     try {
-      if (verifyRemote) {
-        if (typeof this.forge.fetchChecks !== 'function') throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法继续复审。');
-        const remote = await this.forge.fetchChecks(ref, signal);
-        if (job.cancelRequested) throw abortError();
-        if (job.pauseRequested) throw pauseError();
-        if (isForgeFailure(remote)) throw new Error(formatForgeFailure(remote));
-        if (!remote || typeof remote !== 'object' || !remote.headSha) throw new Error('Forge 未返回该 PR 的 head 提交信息，无法继续复审。');
-        if (String(remote.headSha) !== String(job.pr?.headSha || '')) {
-          throw new Error('PR 已有新的提交，无法从已推送的手动修复检查点继续复审；请重新审查最新提交。');
-        }
+      if (typeof this.forge.fetchChecks !== 'function') throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法继续复审。');
+      const remote = await this.forge.fetchChecks(ref, signal);
+      if (job.pauseRequested) throw pauseError();
+      if (job.cancelRequested) throw abortError();
+      if (isForgeFailure(remote)) throw new Error(formatForgeFailure(remote));
+      if (!remote?.headSha || !remote.baseBranch || !remote.baseSha) {
+        throw new Error('Forge 未返回完整的 PR 源提交和目标分支信息，无法继续复审。');
+      }
+      if (String(remote.headSha) !== job.pr?.headSha) {
+        throw new Error('PR 已有新的提交，无法从已推送的手动修复检查点继续复审；请重新审查最新提交。');
+      }
+      if (String(remote.baseBranch) !== job.pr?.baseBranch || String(remote.baseSha) !== job.pr?.baseSha) {
+        throw new Error('PR 目标分支或目标提交已变化，无法沿用原有差异复审；请重新审查。');
       }
       const engineLabel = job.engine === 'dsh' ? 'DSH 模型' : 'Codex';
       await this.update(job, {
@@ -4207,6 +4231,7 @@ export class ReviewService {
       if (job.cancelRequested) throw abortError();
       if (job.pauseRequested) throw pauseError();
       let review;
+      const diffTruncated = localDiff.length > MAX_PR_REVIEW_DIFF_CHARS;
       if (!localDiff.trim()) {
         review = { verdict: 'clean', summary: '手动修复推送后 PR 无代码差异。', findings: [] };
         await this.update(job, { contextTruncated: false, descriptionIncluded: false });
@@ -4237,7 +4262,6 @@ export class ReviewService {
             }).finish({});
           }
         }
-        const diffTruncated = localDiff.length > MAX_PR_REVIEW_DIFF_CHARS;
         const descTruncated = description.length > MAX_PR_DESCRIPTION_CHARS;
         const prompt = buildPrReviewPrompt(job, {
           diff: localDiff.slice(0, MAX_PR_REVIEW_DIFF_CHARS),
@@ -4286,21 +4310,50 @@ export class ReviewService {
       }
       if (job.cancelRequested) throw abortError();
       if (job.pauseRequested) throw pauseError();
-      const recorded = recordReview(this.ledgerOf(job), displayRound, job.pr.headSha, review.findings, this.blockingSet());
+      const recorded = recordReview(this.ledgerOf(job), displayRound, job.pr.headSha, review.findings, this.blockingSet(), undefined, { diffTruncated });
       Object.assign(job, this.ledgerPatch(recorded.ledger));
       review = { ...review, findings: recorded.findings };
-      job.reviewRounds.push({
-        round, headSha: job.pr.headSha, verdict: review.verdict, summary: review.summary, findings: review.findings, at: nowIso(),
-      });
       const blocking = review.findings.filter((item) => this.blockingSet().has(item.severity));
+      const incomplete = diffTruncated && blocking.length === 0;
+      job.reviewRounds.push({
+        round, headSha: job.pr.headSha, verdict: incomplete ? null : review.verdict,
+        summary: review.summary, findings: review.findings, diffTruncated, at: nowIso(),
+      });
       const advisoryCount = review.findings.length - blocking.length;
       const canContinueFix = job.autoFix === true && job.readOnly !== true;
+      if (incomplete) {
+        const ledgerFields = this.finalizeJobLedger(job, 'blocked', { round: displayRound, reason: 'diff_truncated' });
+        const message = '手动修复已推送，但差异截断导致复审未完成；可见部分未发现阻塞问题，未覆盖的建议仍需确认。';
+        await this.update(job, {
+          ...ledgerFields,
+          summary: review.summary,
+          findings: review.findings,
+          blockingFindings: blocking,
+          reviewRounds: job.reviewRounds,
+          fixRounds: job.fixRounds,
+          status: 'blocked',
+          phase: 'done',
+          manualAdvisory: null,
+          verdict: null,
+          error: message,
+          message,
+          finishedAt: nowIso(),
+        });
+        this.logEvent(job, {
+          source: 'review', round: displayRound, phase: 'finalize', level: 'warning',
+          text: '差异截断，复审未完成', detail: message, next: '人工检查完整差异',
+        }).finish({});
+        await this.publishManualAdvisoryReviewComment(job, ref);
+        return;
+      }
       const currentTargets = ids.map((id) => this.ledgerOf(job).issues.find((item) => item.id === id)).filter(Boolean);
       const resolvedTargets = currentTargets.filter((item) => item.status === ISSUE_STATUS.RESOLVED);
       const resolved = ids.length > 0 && resolvedTargets.length === ids.length;
       const outcomeText = resolved ? '未再报告，已标记为已解决'
         : (resolvedTargets.length ? `${formatAdvisoryNos(resolvedTargets.map((item) => item.no))} 已解决，其余仍被报告，保持非阻塞建议`
-          : '仍被报告，保持非阻塞建议');
+          : (currentTargets.some((item) => item.status === ISSUE_STATUS.PENDING_REVIEW)
+            ? '尚未全部确认，未报告的建议保留待复审'
+            : '仍被报告，保持非阻塞建议'));
       this.logEvent(job, {
         source: 'review', round: displayRound, phase: 'review',
         level: blocking.length ? 'warning' : 'success',
@@ -4345,7 +4398,7 @@ export class ReviewService {
             : `第 ${displayRound} 轮复审仍报告建议 ${finalNosText}，保持非阻塞建议，不会自动继续修复`,
           next: '发布审查说明到 PR 评论区',
         }).finish({});
-        await this.publishPrComment(job, ref);
+        await this.publishManualAdvisoryReviewComment(job, ref);
         return;
       }
       // 手动定向修复后的复审不进入自动修复循环：若出现新的阻塞问题，交给用户决定。
@@ -4378,7 +4431,7 @@ export class ReviewService {
           ? `可点击「继续修复」沿用第 ${displayRound} 轮审查结论直接处理阻塞问题`
           : '查看问题台账，人工处理或点击「重新审查」',
       }).finish({});
-      await this.publishPrComment(job, ref);
+      await this.publishManualAdvisoryReviewComment(job, ref);
     } catch (error) {
       if (error?.name === 'PauseError' || (job.pauseRequested && (job.cancelRequested || error?.name === 'AbortError'))) {
         await this.markPrPaused(job, job.phase);
@@ -4415,11 +4468,18 @@ export class ReviewService {
         finishedAt: nowIso(),
       });
       this.log(job, `手动修复建议 ${nosText} 后的复审失败：${reason}`);
-      try {
-        await this.publishPrComment(job, ref);
-      } catch (commentError) {
-        this.logger?.warn?.(`[codex-review] PR comment update failed after manual review failure: ${commentError?.message || commentError}`);
-      }
+      await this.publishManualAdvisoryReviewComment(job, ref);
+    }
+  }
+
+  async publishManualAdvisoryReviewComment(job, ref) {
+    try {
+      await this.publishPrComment(job, ref);
+    } catch (error) {
+      const commentError = truncate(error?.message || String(error), 500);
+      await this.update(job, { commentStatus: 'failed', commenting: false, commentError })
+        .catch((saveError) => this.logger?.warn?.(`[codex-review] PR comment status could not be saved: ${saveError?.message || saveError}`));
+      this.log(job, `审查说明发布失败：${commentError}`);
     }
   }
 
@@ -4473,7 +4533,7 @@ export class ReviewService {
     }
   }
 
-  /** 恢复被暂停/中断的手动定向修复任务：未推送则重跑该轮，已推送则直接完成复审。 */
+  /** 恢复被暂停/中断的手动定向修复任务，从已保存的提交或推送检查点继续。 */
   async resumeManualAdvisory(job, ref) {
     const info = job.manualAdvisory;
     const issueIds = manualAdvisoryIssueIds(info);
@@ -4496,13 +4556,14 @@ export class ReviewService {
     job.finishedAt = null;
     const round = Number(fixRecord.round) || Number(info.fixRound) || 1;
     const pushed = fixRecord.pushed === true && issues.every((issue) => issue.status === ISSUE_STATUS.PENDING_REVIEW);
+    const pendingPush = !pushed && Boolean(fixRecord.commitSha);
     if (!pushed) {
       fixRecord.status = 'running';
       fixRecord.error = null;
     }
     await this.update(job, {
       status: 'running',
-      phase: 'fetching',
+      phase: pendingPush ? 'pushing' : 'fetching',
       fixRounds: job.fixRounds,
       error: null,
       finishedAt: null,
@@ -4513,11 +4574,23 @@ export class ReviewService {
     this.logEvent(job, {
       source: 'review', round: null, phase: 'lifecycle', level: 'success',
       text: pushed ? `继续手动修复建议 ${nosText} 后的复审` : `继续手动修复建议 ${nosText}`,
-      detail: pushed ? '手动修复已推送，继续完成复审确认' : '手动修复尚未推送，从隔离工作副本重新执行定向修复',
-      next: pushed ? '核对 PR 最新提交并读取差异' : '准备隔离工作副本并重新调用模型',
+      detail: pushed ? '手动修复已推送，继续完成复审确认'
+        : pendingPush ? '手动修复提交已保存，核对远端推送状态' : '从隔离工作副本重新执行定向修复',
+      next: pushed ? '核对 PR 最新提交并读取差异'
+        : pendingPush ? '继续推送已保存的提交或直接复审' : '准备隔离工作副本并重新调用模型',
     }).finish({});
     job.promise = (async () => {
-      if (pushed) await this.runManualAdvisoryReview(job, ref, { fixRecord, issueIds, round, verifyRemote: true });
+      if (pendingPush) {
+        const outcome = await this.runPrRetryPush(job, ref, {
+          fixRound: round,
+          localSha: fixRecord.commitSha,
+          persistedHead: job.pr?.headSha,
+          fixRecord,
+          resumeCheckpoint: true,
+        });
+        if (!outcome.pushed) return;
+      }
+      if (pushed || pendingPush) await this.runManualAdvisoryReview(job, ref, { fixRecord, issueIds, round });
       else await this.runManualAdvisoryFix(job, ref, issueIds);
     })()
       .catch((error) => this.logger?.error?.(`[codex-review] unexpected manual PR resume failure: ${error?.stack || error}`))
@@ -4780,7 +4853,7 @@ export class ReviewService {
 
   async runCodexFix(job, round, blocking, eventHandle, options = {}) {
     const manual = options.mode === 'manual_advisory';
-    const findingsForPrompt = blocking.slice(0, 20).map((item) => ({
+    const findingsForPrompt = (manual ? blocking : blocking.slice(0, 20)).map((item) => ({
       severity: item.severity,
       title: item.title,
       file: item.file,

@@ -3582,6 +3582,7 @@ window.__ModuleLoader__.load({
           let pillText = '未发现问题';
           if (entry.round > 1) {
             if (blockingCount > 0) { pillTone = 'red'; pillText = `仍有 ${blockingCount} 个阻塞问题`; }
+            else if (roundData.diffTruncated) { pillTone = 'red'; pillText = '差异已截断，复审未完成'; }
             else { pillTone = 'green'; pillText = '复审通过'; }
           } else if (list.length > 0) {
             pillTone = 'red';

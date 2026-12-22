@@ -206,7 +206,7 @@ function issueStatusForBlocking(blocking, hasFix) {
  * 记录一轮审查结果，并更新台账。
  * 返回新的台账以及带有 id/status 的发现列表（供 reviewRounds 持久化）。
  */
-export function recordReview(ledgerInput, round, headSha, findings, blockingSet = DEFAULT_BLOCKING_SEVERITIES, renamesByHead = new Map()) {
+export function recordReview(ledgerInput, round, headSha, findings, blockingSet = DEFAULT_BLOCKING_SEVERITIES, renamesByHead = new Map(), { diffTruncated = false } = {}) {
   const ledger = ledgerInput ? clone(ledgerInput) : emptyLedger();
   ledger.issues = Array.isArray(ledger.issues) ? ledger.issues : [];
   ledger.pushedFixRounds = Array.isArray(ledger.pushedFixRounds) ? ledger.pushedFixRounds : [];
@@ -315,7 +315,7 @@ export function recordReview(ledgerInput, round, headSha, findings, blockingSet 
     ISSUE_STATUS.OPEN, ISSUE_STATUS.FIXING, ISSUE_STATUS.PENDING_REVIEW, ISSUE_STATUS.UNRESOLVED,
     ISSUE_STATUS.STILL_OPEN, ISSUE_STATUS.ADVISORY,
   ]);
-  for (const issue of ledger.issues) {
+  for (const issue of diffTruncated ? [] : ledger.issues) {
     if (reportedIds.has(issue.id) || ambiguousIds.has(issue.id)) continue;
     if (!unresolvedStates.has(issue.status)) continue;
     if ((issue.lastReportedRound || 0) >= round) continue;

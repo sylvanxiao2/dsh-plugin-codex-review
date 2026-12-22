@@ -713,6 +713,11 @@ try {
       fixes: [manualFix, autoFix1, autoFix2, autoFix3],
     });
     const service = makeService('continue-pending', { forge, llm, config: { maxRounds: 3 } });
+    const pushPrFix = service.pushPrFix.bind(service);
+    service.pushPrFix = async (job) => {
+      await pushPrFix(job);
+      forge.state.headSha = git(repo.bare, ['rev-parse', `refs/heads/${job.branch}`]);
+    };
     try {
       await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
       const initial = await waitTerminal(service, url);

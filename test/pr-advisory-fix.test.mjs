@@ -79,7 +79,7 @@ const PR_DIFF = [
 ].join('\n');
 
 function makeForge(repo) {
-  const state = { headSha: repo.headSha, submissions: [] };
+  const state = { baseBranch: 'main', baseSha: repo.baseSha, submissions: [] };
   return {
     state,
     changeRequestFromUrl(raw) {
@@ -95,15 +95,15 @@ function makeForge(repo) {
     },
     async fetchChecks(ref) {
       return {
-        headSha: state.headSha,
+        headSha: git(repo.bare, ['rev-parse', 'refs/heads/fix/math']),
         title: `fix: add helper (PR #${ref.number})`,
         url: `https://github.com/acme/demo/pull/${ref.number}`,
         author: 'octocat',
         state: 'open',
         draft: false,
         headBranch: 'fix/math',
-        baseBranch: 'main',
-        baseSha: repo.baseSha,
+        baseBranch: state.baseBranch,
+        baseSha: state.baseSha,
         additions: 3,
         deletions: 0,
       };
@@ -189,7 +189,7 @@ const advisoryFix = {
 };
 
 try {
-  // 1. 只读审查通过（仅有非阻塞建议）→ 手动修复 → 推送 → 复审未再报告 → 已解决。
+  // 1. 审查通过（仅有非阻塞建议）→ 手动修复 → 推送 → 复审未再报告 → 已解决。
   {
     const repo = makeRepo('resolved');
     const forge = makeForge(repo);
@@ -508,7 +508,6 @@ try {
       assert.equal(afterBatch.status, 'clean');
       assert.deepEqual(afterBatch.issues.map((item) => item.status), ['resolved', 'advisory']);
       assert.equal(afterBatch.fixRounds.length, 1);
-      forge.state.headSha = git(repo.bare, ['rev-parse', 'fix/math']);
 
       await service.fixAdvisoryPr(url, 2, { jobId: afterBatch.jobId, issueId: ids[1] });
       const final = await waitTerminal(service, url);
@@ -519,6 +518,148 @@ try {
       assert.deepEqual(final.issues.map((item) => item.manualFixAttempts), [1, 2]);
       assert.equal(llm.reviewCalls(), 3, 'initial review plus one re-review per fix');
       pass('partially resolved batch keeps the remaining advisory non-blocking and retryable');
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  {
+    const repo = makeRepo('read-only');
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview] });
+    const service = makeService('read-only', { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/309';
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare, autoFix: false });
+      const before = await waitTerminal(service, url);
+      const target = { jobId: before.jobId, issueId: before.issues[0].id };
+      await assert.rejects(() => service.fixAdvisoryPr(url, 1, target), /只读模式/);
+      await assert.rejects(() => service.fixAllAdvisoriesPr(url, { jobId: target.jobId, issueIds: [target.issueId] }), /只读模式/);
+
+      const job = service.prJobs.get(url);
+      job.readOnly = false;
+      const fetchChecks = forge.fetchChecks;
+      forge.fetchChecks = async (ref) => {
+        const snapshot = await fetchChecks(ref);
+        job.readOnly = true;
+        return snapshot;
+      };
+      await assert.rejects(() => service.fixAdvisoryPr(url, 1, target), /状态已变化/);
+      assert.equal(job.fixRounds.length, 0);
+      assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), repo.headSha);
+      pass('read-only checks reject single and batch requests, including a change during lookup');
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  for (const scenario of ['truncated', 'retargeted', 'base-advanced', 'comment-error', 'comment-error-with-blockers']) {
+    const repo = makeRepo(scenario);
+    const forge = makeForge(repo);
+    const blocker = { ...advisory, severity: 'high', title: 'Invalid return value', line: 2 };
+    const secondReview = scenario === 'comment-error-with-blockers'
+      ? { verdict: 'issues_found', summary: 'Blocking return value issue', findings: [blocker] }
+      : cleanReview;
+    const llm = makeLlm({ reviews: [advisoryReview, secondReview], fixes: [advisoryFix] });
+    const service = makeService(scenario, { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/310';
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      if (scenario === 'truncated') {
+        service.prDiffForReview = async () => PR_DIFF + '+'.repeat(80_000);
+      } else if (scenario === 'retargeted' || scenario === 'base-advanced') {
+        const pushPrFix = service.pushPrFix.bind(service);
+        service.pushPrFix = async (job) => {
+          await pushPrFix(job);
+          if (scenario === 'retargeted') forge.state.baseBranch = 'release';
+          else forge.state.baseSha = repo.headSha;
+        };
+      } else {
+        service.publishPrComment = async () => { throw new Error('comment publication interrupted'); };
+      }
+
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.fixRounds[0].pushed, true);
+      if (scenario === 'truncated') {
+        assert.equal(final.status, 'blocked');
+        assert.match(final.error, /差异截断/);
+        assert.equal(final.issues[0].status, 'pending_review');
+        assert.equal(final.reviewRounds.length, 2);
+        assert.equal(final.reviewRounds.at(-1).diffTruncated, true);
+        assert.equal(final.reviewRounds.at(-1).verdict, null);
+        assert.match(final.commentBody, /差异已截断，可见部分未发现问题/);
+      } else if (scenario.startsWith('comment-error')) {
+        assert.equal(final.status, scenario === 'comment-error' ? 'clean' : 'issues_found');
+        assert.equal(final.commentStatus, 'failed');
+        assert.match(final.commentError, /comment publication interrupted/);
+        assert.equal(final.reviewRounds.length, 2);
+      } else {
+        assert.equal(final.status, 'blocked');
+        assert.match(final.error, /目标分支或目标提交已变化/);
+        assert.equal(llm.reviewCalls(), 1);
+      }
+      pass(scenario);
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  for (const scenario of ['saved-commit', 'push-accepted', 'retargeted-on-resume']) {
+    const repo = makeRepo(scenario);
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
+    const service = makeService(scenario, { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/311';
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      const pushPrFix = service.pushPrFix.bind(service);
+      service.pushPrFix = async (job) => {
+        if (scenario === 'saved-commit') {
+          writeFileSync(path.join(job.workspaceDir, 'test-output.txt'), 'Untracked test output');
+        } else {
+          await pushPrFix(job);
+        }
+        job.pauseRequested = true;
+        if (scenario !== 'retargeted-on-resume') throw new Error('push connection interrupted');
+      };
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      await service.prJobs.get(url).promise;
+      const paused = await service.statusPr(url);
+      assert.equal(paused.status, 'paused');
+      const saved = paused.fixRounds[0].commitSha;
+      assert.ok(saved);
+      assert.equal(paused.fixRounds[0].pushed, scenario === 'retargeted-on-resume');
+      assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), scenario === 'saved-commit' ? repo.headSha : saved);
+      if (scenario === 'retargeted-on-resume') forge.state.baseBranch = 'release';
+
+      await service.resumePr(url);
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, scenario === 'retargeted-on-resume' ? 'blocked' : 'clean', final.error);
+      assert.equal(llm.fixCalls(), 1);
+      assert.equal(llm.reviewCalls(), scenario === 'retargeted-on-resume' ? 1 : 2);
+      assert.equal(final.fixRounds[0].commitSha, saved);
+      assert.equal(final.fixRounds[0].pushed, true);
+      assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), saved);
+      pass(scenario);
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  {
+    const service = makeService('codex-batch', { forge: {}, llm: {} });
+    try {
+      const findings = Array.from({ length: 21 }, (_, i) => ({ ...advisory, no: i + 1, title: `Suggestion ${i + 1}` }));
+      service.runCodex = async (job, { prompt }) => {
+        const serialized = prompt.match(/Selected suggestions \(JSON\):\n(\[[\s\S]*?\n\])/)[1];
+        assert.deepEqual(JSON.parse(serialized).map((item) => item.title), findings.map((item) => item.title));
+        return { code: 0, stdout: 'Applied all suggestions' };
+      };
+      await service.runCodexFix({ repoPath: root, branch: 'fix/math' }, 2, findings, null, { mode: 'manual_advisory' });
+      pass('Codex receives every selected suggestion in a 21-item batch');
     } finally {
       await service.dispose?.();
     }

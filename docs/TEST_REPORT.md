@@ -1149,3 +1149,10 @@ npm --prefix codex-review test
 - 隔离 DSH 使用当前插件副本，`client.js` 的 SHA-256 与工作区一致。无头 Chrome 打开「代码审查」页和 PR 详情，确认审查面板挂载，轮次倒序和正序切换正常，并打开「轮次与日志」、返回「代码审查」及展开「模型设置」。CDP 捕获的 `console.error` 和未捕获异常均为 0。隔离环境的 GitHub GraphQL 连接被拒绝，原生 PR 详情显示读取失败，插件面板使用临时右栏容器和只读快照完成验证。
 - 本地审查面板在同一隔离环境中使用模拟会话和可延迟的接口响应验证。工作区路径未就绪时「开始审查」禁用，且没有发送状态或审查请求。旧空状态晚于运行中状态返回时，面板保留运行状态和「取消」。切换工作区后，前一个工作区的迟到响应被忽略。手动输入的路径校验失败时，面板显示具体错误，已选仓库和保存值均保留；校验通过后可恢复使用会话工作区。该用例未调用真实模型。
 - 证据保存在本地测试目录 `.tmp/repo-selection-smoke/`，包括 PR 面板截图 `fallback-dsh-success.png`、DevTools 控制台截图 `round1-devtools.png`、CDP 记录 `fallback-dsh-console.json`、本地路径校验截图 `local-repo-selection.png` 和请求记录 `local-repo-selection-console.json`。
+
+## 49. 手动建议修复与复审回归（v3.7.0，审查第 2 轮）
+
+- 全量 `npm.cmd test` 使用现有 Windows 测试启动补丁，退出码为 0。Dock TDZ 检查和 30 项原型测试通过。全量日志位于 `.tmp/round2-npm-test-final.log`。
+- `node test/pr-advisory-fix.test.mjs` 18 个场景通过，覆盖只读校验、截断复审、目标分支与目标提交变化、评论异常、从原提交恢复推送及 21 条建议的 Codex 提示。手动重新推送的 7 个既有场景也通过。
+- 隔离 DSH 加载当前插件，核对 `client.js`、`review-service.js` 和 `review-ledger.js` 的 SHA-256。真实 Chrome 打开「代码审查」页和 PR 详情，确认正常复审和差异截断两种面板均挂载。截断轮次显示「差异已截断，复审未完成」。两次均完成倒序与正序切换、打开「轮次与日志」、返回「代码审查」以及展开「模型设置」。CDP 捕获的 `console.error` 和未捕获异常均为 0。
+- 隔离环境无法连接 GitHub GraphQL，PR 详情的插件右栏使用只读 `state` 夹具。截图和 CDP 记录位于 `.tmp/round2-dsh-smoke/`。正常复审证据为 `clean-fallback-dsh-success.png`、`clean-round1-devtools.png` 和 `clean-fallback-dsh-console.json`。截断复审证据为 `fallback-dsh-success.png`、`round1-devtools.png` 和 `fallback-dsh-console.json`。

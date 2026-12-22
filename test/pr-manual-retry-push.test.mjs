@@ -77,7 +77,7 @@ const PR_DIFF = [
 ].join('\n');
 
 function makeForge(repo) {
-  const state = { headSha: repo.headSha, submissions: [] };
+  const state = { submissions: [] };
   return {
     state,
     changeRequestFromUrl(raw) {
@@ -93,7 +93,7 @@ function makeForge(repo) {
     },
     async fetchChecks() {
       return {
-        headSha: state.headSha,
+        headSha: git(repo.bare, ['rev-parse', 'refs/heads/fix/math']),
         title: 'fix: add helper',
         url: 'https://github.com/acme/demo/pull/400',
         author: 'octocat',
@@ -345,7 +345,6 @@ try {
       git(ctx.repo.seed, ['commit', '-m', 'Add later change']);
       git(ctx.repo.seed, ['push', 'origin', 'fix/math']);
       const remoteHead = git(ctx.repo.seed, ['rev-parse', 'HEAD']);
-      ctx.forge.state.headSha = remoteHead;
       const refreshed = await ctx.service.autoStartPr({ url: ctx.url, modelSelection: selection, remoteUrl: ctx.repo.bare });
       assert.equal(refreshed.jobId, ctx.before.jobId);
       assert.equal(refreshed.fixRounds[0].status, 'push_failed');
