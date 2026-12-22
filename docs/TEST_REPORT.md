@@ -1163,3 +1163,10 @@ npm --prefix codex-review test
 - `node test/pr-advisory-fix.test.mjs` 22 个场景通过。新增覆盖推送回执丢失、远端已前进且包含修复、远端暂时不可读时保留检查点，以及 Codex 超时后 DSH 空结果无法发布半成品。恢复推送的用例也模拟了回执丢失。
 - 隔离 DSH 加载当前插件，核对 `client.js`、`review-service.js` 和 `review-ledger.js` 的 SHA-256。真实 Chrome 打开「代码审查」页并进入 PR 详情，确认面板挂载，验证倒序和正序切换、打开「轮次与日志」、返回「代码审查」及展开「模型设置」。CDP 捕获的 `console.error` 和未捕获异常均为 0。
 - 隔离环境的 GitHub GraphQL 连接被拒绝，插件面板通过临时右栏容器和只读 `state` 夹具验证。证据位于 `.tmp/round3-dsh-smoke/`，包括面板截图 `fallback-dsh-success.png`、DevTools 截图 `round1-devtools.png` 和 CDP 记录 `fallback-dsh-console.json`。
+
+## 51. Codex 阻塞问题修复提示词回归（审查第 4 轮）
+
+- `test/pr-autofix.test.mjs` 新增 21 条阻塞问题的回归用例，逐条核对 Codex 提示词中收到的问题。原实现遗漏第 21 条，失败日志为 `.tmp/round4-autofix-before.log`。
+- 全量 `npm.cmd test` 使用现有 Windows 测试启动补丁，退出码为 0。新增回归、Dock TDZ 检查和 30 项原型测试均通过，日志为 `.tmp/round4-npm-test-final.log`。
+- 隔离 DSH 加载了与工作区 SHA-256 一致的插件副本。真实 Chrome 打开「代码审查」页和 PR 详情，确认面板挂载，并完成正序和倒序切换、打开「轮次与日志」、返回「代码审查」及展开「模型设置」。CDP 捕获的 `console.error` 和未捕获异常均为 0。
+- 隔离环境的 GitHub GraphQL 连接被拒绝，插件面板使用临时右栏容器和只读 `state` 夹具验证。面板截图 `fallback-dsh-success.png`、DevTools 控制台截图 `round1-devtools.png` 和 CDP 记录 `fallback-dsh-console.json` 均位于 `.tmp/round4-dsh-smoke/`。

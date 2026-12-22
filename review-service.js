@@ -4927,7 +4927,7 @@ export class ReviewService {
 
   async runCodexFix(job, round, blocking, eventHandle, options = {}) {
     const manual = options.mode === 'manual_advisory';
-    const findingsForPrompt = (manual ? blocking : blocking.slice(0, 20)).map((item) => ({
+    const findingsForPrompt = blocking.map((item) => ({
       severity: item.severity,
       title: item.title,
       file: item.file,
