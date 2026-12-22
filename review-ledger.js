@@ -460,8 +460,8 @@ export function completeManualAdvisoryFix(ledgerInput, round, issueId, options =
       issue.lastFixSha = commitSha;
       issue.reason = null;
       if (!ledger.pushedFixRounds.includes(round)) ledger.pushedFixRounds.push(round);
-      // 记录本轮推送对应的提交，后续复审只有在 headSha 与该提交一致时才可结案。
-      if (commitSha) ledger.pushedFixCommits[round] = commitSha;
+      // 已确认包含修复的远端后续提交也可作为本轮复审的基线。
+      if (commitSha) ledger.pushedFixCommits[round] = options.reviewHeadSha || commitSha;
     } else if (outcome === 'push_failed') {
       issue.status = ISSUE_STATUS.ADVISORY;
       issue.lastFixSha = commitSha;

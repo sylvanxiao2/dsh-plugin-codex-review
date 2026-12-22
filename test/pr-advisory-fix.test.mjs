@@ -166,7 +166,7 @@ async function waitTerminal(service, url, timeoutMs = 30000) {
   while (Date.now() < deadline) {
     snapshot = await service.statusPr(url, { waitSeconds: 1 });
     if (snapshot && snapshot.status !== 'running' && !snapshot.commenting
-      && !['none', 'pending'].includes(snapshot.commentStatus)) return snapshot;
+      && (snapshot.status === 'paused' || !['none', 'pending'].includes(snapshot.commentStatus))) return snapshot;
     await delay(20);
   }
   throw new Error(`Timed out waiting for terminal PR review: ${JSON.stringify(snapshot && { status: snapshot.status, phase: snapshot.phase, message: snapshot.message, error: snapshot.error, commentStatus: snapshot.commentStatus })}`);
@@ -365,17 +365,24 @@ try {
   }
 
   // 6. auto 模式下手动定向修复的 Codex 超时：回退当前会话 DSH 模型，并在修复记录写入实际引擎。
-  {
-    const repo = makeRepo('manual-fallback');
+  for (const scenario of ['manual-fallback', 'manual-fallback-no-op']) {
+    const noOp = scenario === 'manual-fallback-no-op';
+    const repo = makeRepo(scenario);
     const forge = makeForge(repo);
-    const llm = makeLlm({ reviews: [cleanReview], fixes: [advisoryFix] });
-    const service = makeService('manual-fallback', { forge, llm });
+    const llm = makeLlm({
+      reviews: [cleanReview],
+      fixes: [noOp ? { edits: [], existingFixComplete: true, summary: 'No further edits' } : advisoryFix],
+    });
+    const service = makeService(scenario, { forge, llm });
     const url = 'https://github.com/acme/demo/pull/306';
     service.resolveCodexExecutable = async () => 'C:/fake/bin/codex.exe';
     service.runCodexPrReview = async () => advisoryReview;
-    service.runCodex = async () => ({
-      code: 1, stdout: 'Reading prompt from stdin...', stderr: '', timedOut: true, aborted: false,
-    });
+    service.runCodex = async (job) => {
+      writeFileSync(path.join(job.workspaceDir, 'src/math.js'), 'export function incomplete(a, b) {\n');
+      git(job.workspaceDir, ['add', 'src/math.js']);
+      writeFileSync(path.join(job.workspaceDir, 'partial.txt'), 'unfinished Codex edit');
+      return { code: 1, stdout: 'Reading prompt from stdin...', stderr: '', timedOut: true, aborted: false };
+    };
     try {
       await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
       const before = await waitTerminal(service, url);
@@ -390,16 +397,27 @@ try {
       assert.match(final.lastEngineFallback?.stage || '', /手动修复建议 #1/);
       assert.equal(final.fixRounds.length, 1);
       assert.equal(final.fixRounds[0].mode, 'manual_advisory');
+      assert.equal(llm.fixCalls(), 1);
+      if (noOp) {
+        assert.equal(final.fixRounds[0].status, 'fix_failed');
+        assert.equal(final.fixRounds[0].pushed, false);
+        assert.equal(final.commits.length, 0);
+        assert.equal(final.reviewRounds.length, 1);
+        assert.equal(final.issues[0].status, 'advisory');
+        assert.equal(git(repo.bare, ['rev-parse', 'refs/heads/fix/math']), repo.headSha);
+        pass('a no-op DSH result cannot publish partial timed-out Codex edits');
+        continue;
+      }
       assert.equal(final.fixRounds[0].status, 'pushed');
       assert.equal(final.fixRounds[0].pushed, true);
       assert.equal(final.fixRounds[0].engine, 'dsh');
       assert.equal(final.fixRounds[0].engineLabel, 'DSH 模型（fake-provider/fake-model）');
       assert.equal(final.issues[0].status, 'resolved');
       assert.equal(final.reviewRounds.length, 2);
-      assert.equal(llm.fixCalls(), 1);
       assert.equal(llm.reviewCalls(), 1, 'only the DSH re-review runs after the fallback');
       assert.ok(final.logEvents.some((event) => event.level === 'warning' && /自动回退 DSH 模型/.test(event.text || '')));
       assert.match(git(repo.bare, ['show', 'fix/math:src/math.js']), /function add\(left, right\)/);
+      assert.equal(git(repo.bare, ['diff', '--name-only', `${repo.headSha}..fix/math`]), 'src/math.js');
       pass('manual advisory fix falls back from timed-out Codex to DSH and records the actual engine', JSON.stringify({
         fixRound: final.fixRounds[0].round, engine: final.fixRounds[0].engineLabel, status: final.issues[0].status,
       }));
@@ -631,9 +649,17 @@ try {
       assert.equal(paused.status, 'paused');
       const saved = paused.fixRounds[0].commitSha;
       assert.ok(saved);
-      assert.equal(paused.fixRounds[0].pushed, scenario === 'retargeted-on-resume');
+      assert.equal(paused.fixRounds[0].pushed, scenario === 'retargeted-on-resume' ? true : null);
       assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), scenario === 'saved-commit' ? repo.headSha : saved);
       if (scenario === 'retargeted-on-resume') forge.state.baseBranch = 'release';
+      if (scenario === 'saved-commit') {
+        const runPrGit = service.runPrGit.bind(service);
+        service.runPrGit = async (job, args, options) => {
+          const result = await runPrGit(job, args, options);
+          if (args[0] === 'push') throw new Error('resumed push acknowledgment lost');
+          return result;
+        };
+      }
 
       await service.resumePr(url);
       const final = await waitTerminal(service, url);
@@ -643,6 +669,69 @@ try {
       assert.equal(final.fixRounds[0].commitSha, saved);
       assert.equal(final.fixRounds[0].pushed, true);
       assert.equal(git(repo.bare, ['rev-parse', 'fix/math']), saved);
+      pass(scenario);
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
+  for (const scenario of ['push-ack-lost', 'push-ack-lost-advanced', 'push-unverified']) {
+    const repo = makeRepo(scenario);
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [advisoryReview, cleanReview], fixes: [advisoryFix] });
+    const service = makeService(scenario, { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/312';
+    let fetchUnavailable = false;
+    let pushCount = 0;
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      const runPrGit = service.runPrGit.bind(service);
+      service.runPrGit = async (job, args, options) => {
+        if (args[0] === 'fetch' && fetchUnavailable) throw new Error('remote unavailable');
+        if (args[0] === 'push') {
+          const saved = JSON.parse(await fs.readFile(path.join(job.dir, 'state.json'), 'utf8'));
+          assert.equal(saved.fixRounds[0].pushed, null);
+          assert.equal(saved.fixRounds[0].commitSha, git(job.workspaceDir, ['rev-parse', 'HEAD']));
+          pushCount += 1;
+        }
+        return runPrGit(job, args, options);
+      };
+      const pushPrFix = service.pushPrFix.bind(service);
+      service.pushPrFix = async (job) => {
+        await pushPrFix(job);
+        if (scenario === 'push-ack-lost-advanced') {
+          git(repo.seed, ['pull', '--ff-only', 'origin', 'fix/math']);
+          writeFileSync(path.join(repo.seed, 'later.txt'), 'concurrent remote update');
+          git(repo.seed, ['add', 'later.txt']);
+          git(repo.seed, ['commit', '-m', 'Concurrent change']);
+          git(repo.seed, ['push', 'origin', 'fix/math']);
+        }
+        fetchUnavailable = scenario === 'push-unverified';
+        throw new Error('push acknowledgment lost');
+      };
+      await service.fixAdvisoryPr(url, 1, { jobId: before.jobId, issueId: before.issues[0].id });
+      let final = await waitTerminal(service, url);
+      if (scenario === 'push-unverified') {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          assert.equal(final.status, 'paused');
+          assert.equal(final.fixRounds[0].pushed, null);
+          assert.equal(final.issues[0].status, 'fixing');
+          assert.equal(llm.reviewCalls(), 1);
+          fetchUnavailable = attempt === 0;
+          await service.resumePr(url);
+          final = await waitTerminal(service, url);
+        }
+      }
+      const remoteHead = git(repo.bare, ['rev-parse', 'refs/heads/fix/math']);
+      assert.equal(final.status, 'clean', final.error);
+      assert.equal(final.fixRounds[0].pushed, true);
+      assert.equal(final.pr.headSha, remoteHead);
+      assert.equal(final.reviewRounds.at(-1).headSha, remoteHead);
+      assert.equal(final.issues[0].status, 'resolved');
+      assert.equal(llm.reviewCalls(), 2);
+      assert.equal(llm.fixCalls(), 1);
+      assert.equal(pushCount, 1);
       pass(scenario);
     } finally {
       await service.dispose?.();
