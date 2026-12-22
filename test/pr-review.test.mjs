@@ -304,6 +304,34 @@ try {
       assert.ok(stdin.includes('<<<UNTRUSTED_PR_DIFF_BEGIN>>>'));
       assert.ok(stdin.includes('x'.repeat(1000)));
       pass('real spawn + large prompt over stdin', JSON.stringify({ stdinLength: stdin.length, args: args.length }));
+
+      // Any runCodex caller that only passes `prompt` must still use stdin; otherwise
+      // check-fix prompts containing large CI logs fail with spawn ENAMETOOLONG on Windows.
+      const directPrompt = `DIRECT_RUN_CODEX_LARGE_PROMPT_${'y'.repeat(40000)}`;
+      const directJob = {
+        model: '',
+        codexCwd: root,
+        repoPath: root,
+        logs: [],
+        cancelRequested: false,
+        children: new Set(),
+        abortController: new AbortController(),
+      };
+      const direct = await service.runCodex(directJob, {
+        sandbox: 'read-only',
+        argsBase: [],
+        prompt: directPrompt,
+        cwd: root,
+        timeoutMs: 10000,
+        allowBypass: false,
+        stage: 'direct runCodex stdin regression',
+      });
+      assert.equal(direct.code, 0);
+      const directArgs = (await fs.readFile(capture, 'utf8')).trim().split(/\r?\n/);
+      const directStdin = await fs.readFile(stdinFile, 'utf8');
+      assert.ok(!directArgs.some((arg) => arg.includes('DIRECT_RUN_CODEX_LARGE_PROMPT_')));
+      assert.equal(directStdin, directPrompt);
+      pass('runCodex defaults to stdin for large prompts', JSON.stringify({ stdinLength: directStdin.length, args: directArgs.length }));
     } finally {
       delete process.env.FAKE_CODEX_CAPTURE;
       delete process.env.FAKE_CODEX_STDIN;

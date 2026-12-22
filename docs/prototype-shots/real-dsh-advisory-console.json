@@ -1,0 +1,37 @@
+{
+  "url": "http://127.0.0.1:62208/?token=***",
+  "steps": {
+    "loaded": "{\"title\":\"DeepSeek Harness\",\"href\":\"http://127.0.0.1:62208/\",\"hasReviewEntry\":true}",
+    "clickReviewEntry": "clicked",
+    "reviewPage": "{\"hasList\":true,\"inputs\":[\"搜索会话名称\",\"搜索，或粘贴变更请求链接\"]}",
+    "setLink": "https://github.com/sylvanxiao2/strategy/pull/57",
+    "openLink": "clicked",
+    "dismissWelcome": "closed",
+    "dockClean": "{\"statusClean\":true,\"hasReviewRecord\":true,\"fixButtons\":2,\"controls\":[\"审查日志 8\",\"⚙ 模型设置\",\"倒序\",\"正序\",\"✎ 修复此建议\",\"✎ 修复此建议\",\"重新审查\",\"刷新状态\"]}",
+    "openModal": "clicked",
+    "modal": "{\"text\":\"修复建议 #1\\n仅修复这一条非阻塞建议：The pending-acceptance filter hides partially accepted stages\\n模型修改代码 → 运行已配置的测试命令 → 提交并推送到 PR 源分支 → 自动复审\\n不会自动合并 PR，也不会改动其他未选中的建议。\\n取消\\n开始修复\",\"buttons\":[{\"text\":\"取消\",\"disabled\":false},{\"text\":\"开始修复\",\"disabled\":false}]}",
+    "cancelModal": "clicked",
+    "afterCancel": "{\"dialog\":false,\"fixButtons\":2}",
+    "sortDefault": "[{\"text\":\"倒序\",\"pressed\":\"true\"},{\"text\":\"正序\",\"pressed\":\"false\"}]",
+    "clickAsc": "clicked",
+    "sortAsc": "[{\"text\":\"倒序\",\"pressed\":\"false\"},{\"text\":\"正序\",\"pressed\":\"true\"}]",
+    "clickDesc": "clicked",
+    "sortDesc": "[{\"text\":\"倒序\",\"pressed\":\"true\"},{\"text\":\"正序\",\"pressed\":\"false\"}]",
+    "clickLogsTab": "审查日志 8",
+    "logsTab": "{\"modes\":[\"关键事件\",\"含技术输出\"],\"eventCountLabel\":\"8 条事件\",\"hasRoundGroup\":true,\"readable\":true}",
+    "backToCodeTab": "clicked",
+    "backToCode": "{\"hasTimeline\":true,\"hasLogsToolbar\":false,\"fixButtons\":2}",
+    "openSettings": "clicked",
+    "settings": "{\"hasSaveButton\":true,\"hasMaxRounds\":true,\"hasEngine\":true,\"didNotSave\":true}"
+  },
+  "exceptions": [],
+  "consoleErrors": [],
+  "consoleWarnings": [],
+  "logErrors": [],
+  "totals": {
+    "exceptions": 0,
+    "consoleErrors": 0,
+    "consoleWarnings": 0,
+    "logErrors": 0
+  }
+}

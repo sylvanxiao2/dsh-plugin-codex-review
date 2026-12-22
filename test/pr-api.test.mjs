@@ -333,7 +333,137 @@ try {
     pass('head-check failure keeps the last completed review');
   }
 
-  // 7. Static client contract: automatic entry uses the API, not slash commands, and never blocks with a backdrop.
+  // 7. 「继续修复」动作：分发给 continuePr，并把非 max_rounds 状态映射为 409。
+  {
+    const calls = [];
+    const fake = {
+      async continuePr(url) {
+        calls.push(url);
+        return { jobId: 'pr-same', status: 'running', maxRounds: 4 };
+      },
+      getReviewConfig() { return { maxRounds: 3 }; },
+    };
+    const { server, base } = await listen(createPrApiHandler(fake));
+    try {
+      const url = 'https://github.com/acme/demo/pull/150';
+      const ok = await call(base, { body: { action: 'continue', url } });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json.ok, true);
+      assert.equal(ok.json.snapshot.jobId, 'pr-same');
+      assert.equal(ok.json.snapshot.status, 'running');
+      assert.equal(ok.json.snapshot.maxRounds, 4);
+      assert.deepEqual(calls, [url]);
+
+      fake.continuePr = async () => {
+        throw new Error('只有达到最大修复轮次且仍有阻塞问题的 PR 审查可以继续修复。');
+      };
+      const conflict = await call(base, { body: { action: 'continue', url } });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.json.ok, false);
+      assert.equal(conflict.json.error.code, 'conflict');
+      assert.match(conflict.json.error.message, /只有达到最大修复轮次/);
+      pass('continue action dispatches to continuePr and maps invalid state to 409');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  // 7c. 「重新推送」动作：分发给 retryPushPr，并把非 push_failed 状态映射为 409。
+  {
+    const calls = [];
+    const fake = {
+      async retryPushPr(url) {
+        calls.push(url);
+        return { jobId: 'pr-same', status: 'running', phase: 'pushing', retryingPush: true };
+      },
+      getReviewConfig() { return { maxRounds: 3 }; },
+    };
+    const { server, base } = await listen(createPrApiHandler(fake));
+    try {
+      const url = 'https://github.com/acme/demo/pull/152';
+      const ok = await call(base, { body: { action: 'retry-push', url } });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json.ok, true);
+      assert.equal(ok.json.snapshot.status, 'running');
+      assert.equal(ok.json.snapshot.phase, 'pushing');
+      assert.equal(ok.json.snapshot.retryingPush, true);
+      assert.deepEqual(calls, [url]);
+
+      fake.retryPushPr = async () => {
+        throw new Error('只有修复已提交但推送失败的 PR 审查可以重新推送。');
+      };
+      const conflict = await call(base, { body: { action: 'retry-push', url } });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.json.ok, false);
+      assert.equal(conflict.json.error.code, 'conflict');
+      assert.match(conflict.json.error.message, /推送失败/);
+      pass('retry-push action dispatches to retryPushPr and maps invalid state to 409');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  // 8. Static client contract: automatic entry uses the API, not slash commands, and never blocks with a backdrop.
+  // 7b. 「修复此建议」动作：校验 issueNo、分发 fix-advisory，并映射 409/404。
+  {
+    const calls = [];
+    const fake = {
+      async fixAdvisoryPr(url, issueNo, target) {
+        calls.push({ url, issueNo, ...target });
+        return { jobId: 'pr-same', status: 'running', phase: 'preparing' };
+      },
+      getReviewConfig() { return { maxRounds: 3 }; },
+    };
+    const { server, base } = await listen(createPrApiHandler(fake));
+    try {
+      const url = 'https://github.com/acme/demo/pull/151';
+      const request = { action: 'fix-advisory', url, jobId: 'pr-same', issueId: 'i2', issueNo: 2 };
+      const ok = await call(base, { body: request });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json.ok, true);
+      assert.equal(ok.json.snapshot.status, 'running');
+      assert.deepEqual(calls, [{ url, issueNo: 2, jobId: 'pr-same', issueId: 'i2' }]);
+
+      for (const bad of [undefined, null, 0, -1, 1.5, '2']) {
+        const body = { ...request, issueNo: bad };
+        const invalid = await call(base, { body });
+        assert.equal(invalid.status, 400, `issueNo=${String(bad)} must be rejected`);
+        assert.equal(invalid.json.error.code, 'invalid_request');
+      }
+      for (const key of ['jobId', 'issueId']) {
+        for (const bad of [undefined, '', 42]) {
+          const invalid = await call(base, { body: { ...request, [key]: bad } });
+          assert.equal(invalid.status, 400, `${key}=${String(bad)} must be rejected`);
+        }
+      }
+      assert.equal(calls.length, 1, 'invalid targets must not reach the service');
+
+      fake.fixAdvisoryPr = async () => {
+        throw new Error('只有当前审查已通过且没有待处理阻塞问题，才能手动修复非阻塞建议。');
+      };
+      const conflict = await call(base, { body: request });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.json.error.code, 'conflict');
+
+      fake.fixAdvisoryPr = async () => {
+        throw new Error('审查或建议状态已变化，请刷新后重新确认要修复的建议。');
+      };
+      const stale = await call(base, { body: request });
+      assert.equal(stale.status, 409);
+
+      fake.fixAdvisoryPr = async () => {
+        throw new Error('没有找到这条建议：它可能不是非阻塞建议，或已被解决。');
+      };
+      const missing = await call(base, { body: request });
+      assert.equal(missing.status, 404);
+      assert.equal(missing.json.error.code, 'not_found');
+      pass('fix-advisory validates issueNo, dispatches to fixAdvisoryPr and maps 409/404');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  // 8. Static client contract: automatic entry uses the API, not slash commands, and never blocks with a backdrop.
   {
     const client = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
     assert.match(client, /const autoTarget = active \? \(String\(url \|\| ''\)\.trim\(\) \|\| detectedUrl\) : '';/);

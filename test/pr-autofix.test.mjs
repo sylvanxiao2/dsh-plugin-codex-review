@@ -282,8 +282,10 @@ try {
       assert.match(body, new RegExp(`\\*\\*审查提交：\\*\\* \`${commitSha}\``));
       assert.match(body, /\*\*修复轮次：\*\* 已执行 1 轮（上限 3 轮，已提交 1 个修复提交）/);
       assert.match(body, /### 总结[\s\S]*修复已通过复审/);
-      assert.match(body, /### 修复记录[\s\S]*第 1 轮：把减法改回加法（修复 1 个阻塞问题，提交 /);
-      assert.match(body, /### 问题清单[\s\S]*\| HIGH \| src\/math\.js:2 \| add 返回差值 \| 已修复 \|/);
+      assert.match(body, /### 审查与修复记录[\s\S]*\*\*第 1 轮审查\*\*（提交 `[0-9a-f]{7}`）：发现 1 个问题：#1 add 返回差值（已解决）/);
+      assert.match(body, /\*\*第 1 轮修复\*\*：处理 #1；已推送 `[0-9a-f]{7}`/);
+      assert.match(body, /\*\*第 2 轮审查\*\*（提交 `[0-9a-f]{7}`）：未发现问题/);
+      assert.match(body, /### 问题与处理结果[\s\S]*\| #1 \| HIGH \| src\/math\.js:2 \| add 返回差值 \| 已解决：第 2 轮复审未再报告 \|/);
       assert.match(body, /由 DSH 代码审查插件自动生成/);
       pass('explicitly enabled auto-fix closes the loop and publishes a full review comment', JSON.stringify({ status: final.status, fixes: final.fixRounds.length, reviews: final.reviewRounds.length, commit: commitSha.slice(0, 10) }));
     } finally {
@@ -317,9 +319,9 @@ try {
       const body = forge.state.submissions[0].request.body;
       assert.match(body, /发现 1 个阻塞问题（未启用自动修复）/);
       assert.match(body, /\*\*修复轮次：\*\* 已执行 0 轮（上限 3 轮，已提交 0 个修复提交）/);
-      assert.match(body, /未启用自动修复（仅审查）/);
+      assert.match(body, /未开启自动修复/);
       assert.match(body, /### 总结[\s\S]*add 的实现存在阻塞缺陷/);
-      assert.match(body, /### 问题清单[\s\S]*\| HIGH \| src\/math\.js:2 \| add 返回差值 \| 未解决 \|/);
+      assert.match(body, /### 问题与处理结果[\s\S]*\| #1 \| HIGH \| src\/math\.js:2 \| add 返回差值 \| 待修复：首次发现（第 1 轮） \|/);
       pass('manual read-only review is preserved and publishes the explanation', JSON.stringify({ status: final.status, fixes: final.fixRounds.length, comment: final.commentStatus }));
     } finally {
       service.dispose();
@@ -387,7 +389,8 @@ try {
       const body = final.commentBody;
       assert.match(body, /达到最大修复轮次（1 轮），仍有 1 个阻塞问题/);
       assert.match(body, /已执行 1 轮（上限 1 轮，已提交 1 个修复提交）/);
-      assert.match(body, /\| HIGH \| src\/math\.js:2 \| add 返回差值 \| 未解决 \|/);
+      assert.match(body, /\| #1 \| HIGH \| src\/math\.js:2 \| add 返回差值 \| 仍存在：第 2 轮复审再次报告 · 已达最大修复轮次 \|/);
+      assert.match(body, /\*\*第 2 轮审查\*\*（提交 `[0-9a-f]{7}`）：发现 1 个问题：#1 add 返回差值（仍存在）/);
       pass('exhausted fix rounds publish final unresolved findings', JSON.stringify({ status: final.status, reviews: final.reviewRounds.length, fixes: final.fixRounds.length }));
     } finally {
       service.dispose();
@@ -419,6 +422,8 @@ try {
       assert.equal(final.commentStatus, 'published');
       assert.match(final.commentBody, /修复已提交到本地，但推送到 PR 源分支失败/);
       assert.match(final.commentBody, /已执行 1 轮（上限 3 轮，已提交 1 个修复提交）/);
+      assert.match(final.commentBody, /\*\*第 1 轮修复\*\*：处理 #1；推送失败：[\s\S]*本地提交 `[0-9a-f]{7}`，尚未复审/);
+      assert.match(final.commentBody, /未解决：修复已提交到本地 [0-9a-f]{7}，但推送失败，尚未复审/);
       pass('push failure keeps local commit and reports it in the PR comment', JSON.stringify({ status: final.status, comment: final.commentStatus }));
     } finally {
       service.dispose();
@@ -439,7 +444,11 @@ try {
       assert.equal(final.status, 'blocked');
       assert.match(final.error, /未产生任何文件改动/);
       assert.equal(final.commits.length, 0);
-      assert.equal(final.fixRounds.length, 0);
+      // 第 1 轮修复已开始但没有产生可提交改动：记录保留在时间线中，标记为失败而非已推送。
+      assert.equal(final.fixRounds.length, 1);
+      assert.equal(final.fixRounds[0].status, 'failed');
+      assert.equal(final.fixRounds[0].pushed, false);
+      assert.equal(final.fixRounds[0].commitSha, null);
       assert.equal(final.pushed, false);
       assert.equal(final.reviewRounds.length, 1);
       assert.equal(final.blockingFindings.length, 1);
@@ -448,8 +457,11 @@ try {
       assert.equal(llm.fixCalls(), 1);
       assert.equal(final.commentStatus, 'published');
       assert.match(final.commentBody, /流程中止：DSH 模型 修复轮次未产生任何文件改动/);
-      assert.match(final.commentBody, /未执行自动修复/);
-      assert.match(final.commentBody, /\| HIGH \| src\/math\.js:2 \| add 返回差值 \| 未解决 \|/);
+      assert.match(final.commentBody, /> 流程已中止：PR 修复未产生改动，流程已停止。/);
+      assert.match(final.commentBody, /- \*\*第 1 轮审查\*\*（提交 `[0-9a-f]{7}`）：发现 1 个问题：#1 add 返回差值（待修复）/);
+      assert.match(final.commentBody, /- \*\*第 1 轮修复\*\*：处理 #1；修复失败：DSH 模型 修复轮次未产生任何文件改动。[^；]*；尚未提交或推送/);
+      assert.doesNotMatch(final.commentBody, /第 1 轮修复\*\*：处理 #1；推送失败/);
+      assert.match(final.commentBody, /\| #1 \| HIGH \| src\/math\.js:2 \| add 返回差值 \| 待修复：第 1 轮修复未成功，尚未修复 \|/);
       pass('a fix with no effective change stops safely and still publishes the explanation');
     } finally {
       service.dispose();

@@ -415,7 +415,8 @@
 
   const BAR_H = 48;
   const STORAGE_KEY = 'codex-review:repoPath';
-  const NON_GIT_NOTICE = '当前会话目录不是 Git 仓库。请在「仓库路径」中填写一个 Git 仓库路径，或切换到 Git 仓库后点击「刷新」。';
+  const DEFAULT_SESSION_CWD = 'C:\\Users\\demo\\Documents\\workspace';
+  const NON_GIT_NOTICE = '当前会话工作区不是 Git 仓库。请在「仓库路径」中填写一个 Git 仓库路径，或切换到 Git 仓库后点击「刷新」。';
   const STATUS_META = {
     idle: { label: '尚未审查', color: '#9ca3af' },
     running: { label: '运行中', color: '#f59e0b' },
@@ -535,7 +536,8 @@
     'non-git': {
       name: '非 Git 仓库 · 路径切换提示',
       title: '整理会议记录', workspace: 'notes', branch: '—', engine: 'codex', engineLabel: CODEX_LABEL,
-      autoFix: true, maxRounds: 3, testCommand: '', flow: 'clean', repoIsGit: false, repoPath: 'C:\\Users\\demo\\Documents\\notes',
+      autoFix: true, maxRounds: 3, testCommand: '', flow: 'clean', repoIsGit: false,
+      sessionCwd: 'C:\\Users\\demo\\Documents\\notes',
       summaryClean: '未发现阻塞问题，改动符合预期。',
     },
     'remote-pr': {
@@ -587,7 +589,7 @@
   let flowId = 0;
   const state = {
     scenario: 'codex-default', open: false, snapshot: null, notice: '', error: '',
-    repoInput: '', repoPath: '', repoIsGit: true, expanded: false, confirmMerge: false,
+    sessionCwd: DEFAULT_SESSION_CWD, repoInput: '', repoPath: '', repoIsGit: true, expanded: false, confirmMerge: false,
     reviewConfig: { engine: 'auto', model: '', reviewModelSelection: { provider: '', model: '', reasoningEffort: '' } },
     configSaved: '', prList: [],
     prDrawerOpen: false, prAutoReview: true, prAutoFix: true,
@@ -603,6 +605,13 @@
   function safeGetRepo() { try { return window.localStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; } }
   function safeSetRepo(value) { try { if (value) window.localStorage.setItem(STORAGE_KEY, value); else window.localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ } }
   function isNonGitPath(value) { return !value || /(?:^|[\\/])(notes|non-git)(?:$|[\\/])/i.test(value); }
+  function defaultRepoInput(stored, cwd) { return String(stored || '').trim() || String(cwd || '').trim(); }
+  function normalizeRepoOverride(typed, cwd) {
+    const value = String(typed || '').trim();
+    const current = String(cwd || '').trim();
+    if (!value || (current && value.toLowerCase() === current.toLowerCase())) return '';
+    return value;
+  }
 
   function baseSnapshot(def) {
     return {
@@ -631,8 +640,9 @@
     const def = SCENARIOS[key] || SCENARIOS['codex-default'];
     state.scenario = SCENARIOS[key] ? key : 'codex-default';
     state.snapshot = def.initialInterrupted ? interruptedSnapshot(def) : null;
-    state.repoPath = def.repoPath || '';
-    state.repoInput = state.repoPath;
+    state.sessionCwd = def.sessionCwd || DEFAULT_SESSION_CWD;
+    state.repoPath = normalizeRepoOverride(def.repoPath, state.sessionCwd);
+    state.repoInput = defaultRepoInput(state.repoPath, state.sessionCwd);
     state.repoIsGit = def.repoIsGit !== false;
     state.notice = def.prNotice || (state.repoIsGit ? '' : NON_GIT_NOTICE);
     state.prList = Array.isArray(def.prList) ? clone(def.prList) : [];
@@ -783,7 +793,7 @@
           <span class="headline" data-testid="headline" title="${esc(headline)}">${esc(headline)}</span>
           <span class="panel-buttons" data-testid="panel-buttons">${buttons.join('')}</span>
         </div>
-        <div class="repo-row"><span class="repo-label">仓库路径</span><input id="repo-input" class="repo-input" data-testid="repo-input" type="text" spellcheck="false" autocomplete="off" value="${esc(state.repoInput)}" placeholder="留空使用当前会话目录，例如 D:\\Projects\\my-app" aria-label="仓库路径" /><button type="button" class="btn" data-action="apply-repo" title="使用填写的仓库路径（留空则使用当前会话目录）">切换</button></div>
+        <div class="repo-row"><span class="repo-label">仓库路径</span><input id="repo-input" class="repo-input" data-testid="repo-input" type="text" spellcheck="false" autocomplete="off" value="${esc(state.repoInput)}" placeholder="默认使用当前会话工作区，可填写其他本地 Git 仓库目录" aria-label="仓库路径" /><button type="button" class="btn" data-action="apply-repo" title="使用填写的仓库路径；清空或填写当前工作区路径可恢复默认">切换</button></div>
         ${modelSettingsHtml}
         ${subline && subline !== headline ? `<div class="subline" data-testid="subline">${esc(subline)}</div>` : ''}
         ${feedbackHtml}
@@ -997,15 +1007,16 @@
   }
 
   function applyRepo() {
-    const next = state.repoInput.trim();
+    const next = normalizeRepoOverride(state.repoInput, state.sessionCwd);
     state.repoPath = next;
     safeSetRepo(next);
+    state.repoInput = defaultRepoInput(next, state.sessionCwd);
     flowId += 1;
     state.snapshot = null;
     state.expanded = false;
     state.confirmMerge = false;
     state.error = '';
-    state.repoIsGit = !isNonGitPath(next);
+    state.repoIsGit = !isNonGitPath(state.repoInput);
     state.notice = state.repoIsGit ? '' : NON_GIT_NOTICE;
     render();
   }
@@ -1125,12 +1136,18 @@
     window.addEventListener('keydown', (event) => { if (event.key === 'Escape' && state.open) closePanel(); });
     loadScenario('codex-default');
     const stored = safeGetRepo();
-    if (stored) { state.repoPath = stored; state.repoInput = stored; state.repoIsGit = !isNonGitPath(stored); state.notice = state.repoIsGit ? '' : NON_GIT_NOTICE; render(); }
+    if (stored) {
+      state.repoPath = normalizeRepoOverride(stored, state.sessionCwd);
+      state.repoInput = defaultRepoInput(state.repoPath, state.sessionCwd);
+      state.repoIsGit = !isNonGitPath(state.repoInput);
+      state.notice = state.repoIsGit ? '' : NON_GIT_NOTICE;
+      render();
+    }
   }
 
   window.CodeReviewPrototype = Object.freeze({
     version: '2.6.0',
-    getState: () => clone({ scenario: state.scenario, open: state.open, snapshot: state.snapshot, notice: state.notice, error: state.error, repoPath: state.repoPath, repoIsGit: state.repoIsGit, expanded: state.expanded, confirmMerge: state.confirmMerge, reviewConfig: state.reviewConfig, configSaved: state.configSaved, prList: state.prList }),
+    getState: () => clone({ scenario: state.scenario, open: state.open, snapshot: state.snapshot, notice: state.notice, error: state.error, sessionCwd: state.sessionCwd, repoPath: state.repoPath, repoIsGit: state.repoIsGit, expanded: state.expanded, confirmMerge: state.confirmMerge, reviewConfig: state.reviewConfig, configSaved: state.configSaved, prList: state.prList }),
     loadScenario,
     setSpeed: (value) => { speed = Math.max(0.01, Number(value) || 1); $('speed-select').value = String(speed); },
     reset: () => loadScenario(state.scenario),

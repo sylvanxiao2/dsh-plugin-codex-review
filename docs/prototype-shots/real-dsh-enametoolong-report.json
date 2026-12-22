@@ -1,0 +1,38 @@
+{
+  "url": "http://127.0.0.1:62900/?token=***",
+  "fixture": "issues_found, autoFix=true, readOnly=false, maxRounds=3, one pushed manual_advisory fix, 2 reviews, 3 issues",
+  "steps": {
+    "loaded": "{\"title\":\"DeepSeek Harness\",\"href\":\"http://127.0.0.1:62900/\",\"hasReviewEntry\":true}",
+    "clickReviewEntry": "clicked",
+    "reviewPage": "{\"hasList\":false,\"inputs\":[\"搜索会话名称\",\"搜索，或粘贴变更请求链接\"]}",
+    "setLink": "https://github.com/sylvanxiao2/strategy/pull/57",
+    "openLink": "clicked",
+    "dismissWelcome": "closed",
+    "dockReady": false,
+    "dock": "{\"statusPending\":true,\"hasReviewRecord\":true,\"hasRound1\":true,\"hasRound3\":true,\"hasSummary\":false,\"hasResolved\":true,\"hasAdvisory\":false,\"hasContinueNoBudget\":true,\"hasRestart\":false,\"hasRefresh\":true,\"continueButton\":null,\"controls\":[\"feat: 审查轮次台账、继续修复、记录排序与 DSH 面板渲染稳定性 dsh-plugin-codex-review #1 · sylvanxiao2 14分钟\",\"审查日志 6\",\"⚙ 模型设置\",\"倒序\",\"正序\",\"刷新状态\"],\"advisoryFixButtons\":0,\"issueDetailSummaries\":0,\"dialog\":false}",
+    "sortDefault": "[{\"text\":\"倒序\",\"pressed\":\"true\"},{\"text\":\"正序\",\"pressed\":\"false\"}]",
+    "clickAsc": "clicked",
+    "sortAsc": "[{\"text\":\"倒序\",\"pressed\":\"false\"},{\"text\":\"正序\",\"pressed\":\"true\"}]",
+    "clickDesc": "clicked",
+    "sortDesc": "[{\"text\":\"倒序\",\"pressed\":\"true\"},{\"text\":\"正序\",\"pressed\":\"false\"}]",
+    "clickLogsTab": "审查日志 6",
+    "logsTab": "{\"modes\":[\"关键事件\",\"含技术输出\"],\"eventCountLabel\":\"6 条事件\",\"hasRound3Group\":false,\"hasRound1Group\":true,\"hasManualFixEvent\":false,\"hasRound3Complete\":false,\"hasFinalizeEvent\":false,\"hasContinueHint\":false,\"technicalPreCount\":0}",
+    "clickTechnicalMode": "clicked",
+    "logsTechnical": "{\"hasRound3Complete\":false,\"technicalPreCount\":1,\"hasMockTechnical\":false}",
+    "clickKeyMode": "clicked",
+    "backToCodeTab": "clicked",
+    "backToCode": "{\"hasTimeline\":true,\"hasLogsToolbar\":false,\"continueButton\":false,\"restart\":false,\"refresh\":true,\"advisoryFixButtons\":0}",
+    "openSettings": "clicked",
+    "settings": "{\"hasSaveButton\":true,\"hasMaxRounds\":true,\"hasEngine\":true,\"didNotSave\":true}"
+  },
+  "exceptions": [],
+  "consoleErrors": [],
+  "consoleWarnings": [],
+  "logErrors": [],
+  "totals": {
+    "exceptions": 0,
+    "consoleErrors": 0,
+    "consoleWarnings": 0,
+    "logErrors": 0
+  }
+}

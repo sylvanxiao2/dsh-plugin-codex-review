@@ -1,0 +1,38 @@
+{
+  "url": "http://127.0.0.1:58121/?token=***",
+  "fixture": "issues_found, autoFix=true, readOnly=false, maxRounds=3, one pushed manual_advisory fix, 2 reviews, 3 issues",
+  "steps": {
+    "loaded": "{\"title\":\"DeepSeek Harness\",\"href\":\"http://127.0.0.1:58121/\",\"hasReviewEntry\":true}",
+    "clickReviewEntry": "clicked",
+    "reviewPage": "{\"hasList\":false,\"inputs\":[\"搜索会话名称\",\"搜索，或粘贴变更请求链接\"]}",
+    "setLink": "https://github.com/sylvanxiao2/strategy/pull/57",
+    "openLink": "clicked",
+    "dismissWelcome": "closed",
+    "dockReady": true,
+    "dock": "{\"statusPending\":true,\"hasReviewRecord\":true,\"hasRound1\":true,\"hasRound3\":true,\"hasSummary\":true,\"hasResolved\":true,\"hasAdvisory\":false,\"hasContinueNoBudget\":true,\"hasRestart\":true,\"hasRefresh\":true,\"continueButton\":{\"text\":\"继续修复\",\"disabled\":false,\"aria\":null,\"dataAction\":\"continue\",\"className\":\"\",\"style\":\"flex: 1 1 100%; appearance: none; border-color: var(--dsw-alias-brand-primary, #2563eb); border-top-style: ; border-top-width: ; border-right-style: ; border-right-width: ; border-bottom-style: ; border-bottom-width: ; border-left-style: ; border-left-width: ; border-image-source: ; border-image-slice: ; border-image-width: ; border-image-outset: ; border-image-repeat: ; background: var(--dsw-alias-brand-primary, #2563eb); color: rgb(255, 255, 255); padding: 7px 0px; border-radius: 6px; font-size: 11.5px; font-weight: 600; line-height: 1.5; cursor: pointer; font-family: inherit; opacity: 1;\"},\"controls\":[\"feat: 审查轮次台账、继续修复、记录排序与 DSH 面板渲染稳定性 dsh-plugin-codex-review #1 · sylvanxiao2 9分钟\",\"审查日志 12\",\"⚙ 模型设置\",\"倒序\",\"正序\",\"继续修复\",\"重新审查\",\"刷新状态\"],\"advisoryFixButtons\":0,\"issueDetailSummaries\":4,\"dialog\":false}",
+    "sortDefault": "[{\"text\":\"倒序\",\"pressed\":\"true\"},{\"text\":\"正序\",\"pressed\":\"false\"}]",
+    "clickAsc": "clicked",
+    "sortAsc": "[{\"text\":\"倒序\",\"pressed\":\"false\"},{\"text\":\"正序\",\"pressed\":\"true\"}]",
+    "clickDesc": "clicked",
+    "sortDesc": "[{\"text\":\"倒序\",\"pressed\":\"true\"},{\"text\":\"正序\",\"pressed\":\"false\"}]",
+    "clickLogsTab": "审查日志 12",
+    "logsTab": "{\"modes\":[\"关键事件\",\"含技术输出\"],\"eventCountLabel\":\"12 条事件\",\"hasRound3Group\":true,\"hasRound1Group\":true,\"hasManualFixEvent\":true,\"hasRound3Complete\":true,\"hasFinalizeEvent\":true,\"hasContinueHint\":true,\"technicalPreCount\":0}",
+    "clickTechnicalMode": "clicked",
+    "logsTechnical": "{\"hasRound3Complete\":true,\"technicalPreCount\":2,\"hasMockTechnical\":true}",
+    "clickKeyMode": "clicked",
+    "backToCodeTab": "clicked",
+    "backToCode": "{\"hasTimeline\":true,\"hasLogsToolbar\":false,\"continueButton\":true,\"restart\":true,\"refresh\":true,\"advisoryFixButtons\":0}",
+    "openSettings": "clicked",
+    "settings": "{\"hasSaveButton\":true,\"hasMaxRounds\":true,\"hasEngine\":true,\"didNotSave\":true}"
+  },
+  "exceptions": [],
+  "consoleErrors": [],
+  "consoleWarnings": [],
+  "logErrors": [],
+  "totals": {
+    "exceptions": 0,
+    "consoleErrors": 0,
+    "consoleWarnings": 0,
+    "logErrors": 0
+  }
+}

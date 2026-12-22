@@ -115,6 +115,15 @@ function readOptionalString(body, key, maxLength = 200) {
   return value || undefined;
 }
 
+function readIssueNo(body) {
+  const value = body.issueNo;
+  if (value === undefined || value === null) throw new ApiError(400, '缺少要修复的建议编号 issueNo。');
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 100000) {
+    throw new ApiError(400, 'issueNo 必须是正整数。');
+  }
+  return value;
+}
+
 function readJobId(body) {
   if (typeof body.jobId !== 'string' || !body.jobId.trim()) {
     throw new ApiError(400, '缺少审查历史记录 ID。');
@@ -205,7 +214,9 @@ function classifyServiceError(error) {
   if (error instanceof ApiError) return error.status;
   if (/已有审查任务在运行/.test(message)) return 409;
   if (/无法暂停|只有已暂停|没有正在运行的 PR 审查/.test(message)) return 409;
-  if (/没有审查记录|没有该审查历史记录/.test(message)) return 404;
+  if (/只有达到最大修复轮次|只有修复已提交但推送失败|无法继续追加|未开启自动修复|本次审查为只读|无法沿用当前审查结论|无法继续修复|无法重新推送|请稍候再继续修复/.test(message)) return 409;
+  if (/只有当前审查已通过|只能修复最新一轮|PR 已有新的提交|该 PR 正在继续审查或修复|仍在发布中|该 PR 正在执行检查修复|检查点不完整|手动修复检查点|状态已变化/.test(message)) return 409;
+  if (/没有审查记录|没有该审查历史记录|没有找到这个 PR|没有找到这条建议/.test(message)) return 404;
   if (/不是 Git 仓库|无法访问|请在 Git 仓库|仓库路径/.test(message)) return 400;
   if (/无效|不支持|缺少|请提供|无法识别|未找到/.test(message)) return 400;
   return 500;
@@ -225,7 +236,7 @@ export function createPrApiHandler(service, io = {}) {
       assertSameOrigin(req);
       const body = await readJsonBody(req);
       const action = typeof body.action === 'string' ? body.action.trim() : '';
-      if (!['auto', 'start', 'state', 'cancel', 'pause', 'resume', 'history', 'history-detail', 'config', 'auto-start', 'auto-pause', 'auto-resume', 'auto-stop'].includes(action)) {
+      if (!['auto', 'start', 'state', 'cancel', 'pause', 'resume', 'continue', 'retry-push', 'fix-advisory', 'history', 'history-detail', 'config', 'auto-start', 'auto-pause', 'auto-resume', 'auto-stop'].includes(action)) {
         throw new ApiError(400, '不支持的 PR 审查操作。');
       }
       if (action === 'config') {
@@ -265,6 +276,15 @@ export function createPrApiHandler(service, io = {}) {
       else if (action === 'state') snapshot = await service.statusPr(url);
       else if (action === 'pause') snapshot = await service.pausePr(url);
       else if (action === 'resume') snapshot = await service.resumePr(url);
+      else if (action === 'continue') snapshot = await service.continuePr(url);
+      else if (action === 'retry-push') snapshot = await service.retryPushPr(url);
+      else if (action === 'fix-advisory') {
+        const issueNo = readIssueNo(body);
+        const jobId = readJobId(body);
+        const issueId = readOptionalString(body, 'issueId');
+        if (!issueId) throw new ApiError(400, '缺少要修复的建议 ID（issueId）。');
+        snapshot = await service.fixAdvisoryPr(url, issueNo, { jobId, issueId });
+      }
       else snapshot = await service.cancelPr(url);
       sendJson(res, 200, {
         ok: true,

@@ -9,6 +9,14 @@
 >
 > **v3.3（2026-12-20）面板主题自适应**：内嵌审查面板的背景、卡片、边框、正文、按钮、日志区、进度条与成功/警告/错误状态色全部改用 DSH 的 `--dsw-alias-*` 主题变量（含 `Canvas` / `CanvasText` 回退），随浅色/深色主题自动切换，不再固定绘制深色面板。模型设置中的选中预设也同步使用品牌色变量。
 >
+> **v3.6.2（2026-12-21）本地审查仓库解析修复**：审查仓库路径改为按会话保存到 `codex-review:repoPath:<sessionId>`，旧版全局 `codex-review:repoPath` 只清理不读取；已保存路径失效时回退到当前会话目录。仓库路径只接受本地 Git 工作副本，不接受 GitHub/GitLab 等远端链接；会话目录不是 Git 仓库但只含一个嵌套本地仓库时自动解析，多个子仓库时提示明确选择。
+>
+> **v3.6.5（2026-12-21）真实 DSH 会话目录解析修复**：修复对话顶部「代码审查」在真实 DSH 中始终提示「当前目录不是 Git 仓库或无法访问」的问题。该 slot（`conversation.session.header.utilities`）是 session 作用域，只注入 `sessionId/useProjection/useSessions/useWorkspaces`，旧实现误读未注入的 `props.session.header.cwd`，导致后端回退到 DSH 宿主 `process.cwd()`（配置目录）。现按 DSH 内置「项目」行的标准来源解析当前会话目录（`workingDirectory` → session `cwd` → workspace `path` → 旧 override），稳定、无条件调用标准 hooks 并传给面板。详见 [测试报告 §25](./docs/TEST_REPORT.md)。
+>
+> **v3.6.6（2026-12-21）检查失败「证据不足」不再直接放弃修复**：当失败分析返回 `insufficient_evidence`（日志只看到断言失败、未直接给出源码位置）时，不再停在「自动修复已停止」。检查修复会从日志证据中提取候选文件并继续检查仓库；未识别到文件时把 PR diff 作为修复上下文。Codex 修复轮提示允许读取仓库、运行本地检查并做最小改动（仍不得自行提交/推送），DSH 引擎按同一规则尝试修复；无法安全修复时不改代码并说明原因。只有 `non_code` 失败仍直接停止。面板的检查修复文案同步为「先定位、再检查仓库并尝试修复」。详见 [测试报告 §26](./docs/TEST_REPORT.md)。
+>
+> **v3.6.7（2026-12-21）审查面板默认显示当前会话工作区目录**：仓库路径输入框现在直接填入当前会话目录，不再让用户误以为必须先填写 Git 仓库路径；只有改成其他本地仓库时才写入按会话保存的覆盖值，清空或填回当前工作区即恢复默认。详见 [测试报告 §30](./docs/TEST_REPORT.md)。
+>
 > PR 详情内的审查面板是挂在 Forge 原生右栏里的普通卡片（`ReactDOM.createPortal`，不是固定浮层，也不再注册独立右栏 tab），随当前 PR 切换自动重载；离开代码审查页即卸载，后台任务不中断。旧标题栏浮层 / 抽屉仅作为回退保留（浏览器 `localStorage` 键 `codex-review:legacyOverlay` 设为 `'1'` 后恢复）。
 
 **引擎自动选择（`engine: auto`，默认）**：本机存在 Codex CLI 时，使用 `codex exec` 完成审查与修复；没有 Codex CLI 时，自动改用当前会话已选择的 DSH 模型完成审查，并由 DSH 模型给出文本替换来修复。插件本身负责 Git 范围、轮次、测试和合并确认；Codex 引擎不是 OpenAI 托管的 Codex Code Review 服务，也不依赖 GitHub/GitLab 集成。
@@ -57,13 +65,13 @@ PR 审查状态保存在 `~/.dsh/codex-review/pr-<hash>/state.json`；每次运�
 
 ## 交互入口
 
-- **标题栏入口与浮层面板**：标题栏右侧的「代码审查」按钮带有状态圆点，点击后打开浮层面板（不再常驻输入框上方）；面板显示状态、轮次、摘要、问题列表、修复提交、日志，展开详情后显示实际使用的引擎（`Codex CLI` 或 `DSH 模型（provider/model）`）；提供开始/取消/暂不合并/确认合并/刷新按钮。点击面板外部或按 Esc 可关闭，关闭后审查任务仍继续运行。面板中的「仓库路径」可填写其他 Git 仓库路径（留空则使用当前会话目录），路径会保存在浏览器本地存储中。
+- **标题栏入口与浮层面板**：标题栏右侧的「代码审查」按钮带有状态圆点，点击后打开浮层面板（不再常驻输入框上方）；面板显示状态、轮次、摘要、问题列表、修复提交、日志，展开详情后显示实际使用的引擎（`Codex CLI` 或 `DSH 模型（provider/model）`）；提供开始/取消/暂不合并/确认合并/刷新按钮。点击面板外部或按 Esc 可关闭，关闭后审查任务仍继续运行。面板中的「仓库路径」默认显示当前会话工作区目录，可改成其他本地 Git 仓库或工作副本目录；只有显式改成其他目录时，路径才按会话保存在浏览器本地存储中，清空或填回当前工作区即恢复默认；不要填写远端链接。
 - **内置文案区分**：DSH 内置 Forge 的侧栏入口和页面标题原本也叫「代码评审」；本插件仅在展示层将这两处改为「代码审查」，不改动 Forge 的托管评审功能，以免和本插件的「代码审查」混淆。
 - **代码审查页 PR 详情内嵌审查面板**：仅在左侧「代码审查」页面的 PR 详情页（`[data-forge-review-detail]`）工作。插件把挂载点追加到该详情原生右栏 `<aside>` 的最后，排在原生合并 / 检查 / 评审卡片下方，随原生右栏高度弹性填充剩余视口空间（不写死像素高度、不覆盖原生控件）。PR 身份来自 Forge 当前详情与内置卡片 URL，切 PR / 切平台时旧面板卸载、新面板按新 PR 重载；每个内置 PR 卡片头部保留状态徽标（未审查/审查中/阻塞/通过）与「用 Codex 审查」动作。面板默认显示代码审查与日志两个 Tab，独立滚动；头部可打开模型设置（引擎、模型、自动修复轮次），运行中提供暂停 / 继续 / 终止，检查失败时显示「修复检查失败」卡片。「审查历史」列出此前归档的 PR 并支持查看详情，不覆盖当前状态。离开代码审查页后不渲染审查操作，后台任务不中断。旧浮窗默认不出现；如需回退旧抽屉行为，设置 `localStorage.codex-review:legacyOverlay='1'` 后重载插件。
 - **工具（默认关闭，配置 `exposeChatControls: true` 才注册）**：`codex_review_start`、`codex_review_status`、`codex_review_cancel`、`codex_review_skip`、`codex_review_merge`，以及 PR 工具 `codex_review_pr_start`（支持 `maxRounds`；模型发起的工具调用始终只读，不会自动修复、提交或推送）、`codex_review_pr_status`、`codex_review_pr_cancel`。
 - **命令（默认关闭，配置 `exposeChatControls: true` 才注册）**：`/codex-review help | start | status | state | cancel | skip | merge`；PR 审查：`/codex-review pr <PR链接>`、`pr-status <PR链接> [waitSeconds]`、`pr-state <PR链接>`、`pr-cancel <PR链接>`。
 
-如果当前会话目录不是 Git 仓库，提示只显示在审查面板中，普通对话不会出现 `codex-review · [代码审查] 当前目录不是 Git 仓库...` 这类工具结果；填写「仓库路径」并点击「切换」，或切换到 Git 仓库后点击「刷新」即可。显式开启聊天控件后，命令行仍支持 `/codex-review <子命令> --repo "<仓库路径>"`。
+仓库路径输入框默认展示当前会话工作区，不改变后端实际审查目录；只有用户显式填写其他本地仓库并点击「切换」时才保存覆盖值。若当前工作区未找到可审查的本地 Git 仓库，提示只显示在审查面板中，普通对话不会出现 `codex-review · [代码审查] 当前目录不是 Git 仓库...` 这类工具结果；填写本地「仓库路径」并点击「切换」，或切换到 Git 仓库后点击「刷新」即可。若外层工作区目录不是仓库、但其下恰好有一个本地仓库（例如工作区里只有一个项目），插件会自动定位到该仓库；有多个子仓库时请填写明确的项目目录。GitHub/GitLab 等远端链接不是本地仓库路径，面板会提示清空路径或填写本地工作副本目录。显式开启聊天控件后，命令行仍支持 `/codex-review <子命令> --repo "<仓库路径>"`。
 
 合并采用两步确认：先看到“审查通过，是否合并到 main？”，用户确认后才调用合并；面板上的“并入 main”也需要二次点击确认。
 
@@ -128,14 +136,16 @@ PR 审查状态保存在 `~/.dsh/codex-review/pr-<hash>/state.json`；每次运�
 
 ## 回归测试
 
-在插件目录执行 `npm test` 会依次运行全部自动化测试（当前 17 个测试文件，覆盖发布包契约、本地审查、PR 审查、API、配置、暂停续审、检查失败修复、原型与面板契约）：
+> **测试门禁（v3.5.1 起强制）**：`npm test` 全绿、`node --check`、原型测试通过都不能替代真实 DSH 渲染冒烟。每次测试（尤其是改动 `client.js`、DSH 升级或发布前）还必须在真实/隔离 DSH 中打开代码审查 PR 详情，确认审查面板实际挂载、控制台无 `Cannot access '...' before initialization` / `slot entry crashed` 等异常，并验证排序、审查日志 Tab、模型设置展开。完整步骤、判定标准与留证要求见 `docs/TEST_CASES.md` 第 17 节 `TC-RENDER-01/02/03` 与 `AGENTS.md`。
+
+在插件目录执行 `npm test` 会依次运行全部自动化测试（当前 23 个测试文件，覆盖发布包契约、本地审查与仓库解析、PR 审查、API、配置、暂停续审、检查失败修复、工作副本占用回退、原型与面板契约）：
 
 - `node test/package.test.mjs`：发布包契约检查，验证公开包名、MIT 许可、bundle patch 名称、默认只读配置，并递归检查 `index.js` 与所有随包发布的运行时模块的相对导入都包含在 `package.json#files` 中，防止发布包漏文件（如 `redact.js`）导致安装后无法加载。
 - `node test/fallback.test.mjs`：无 Codex CLI 时自动回退到 DSH 模型、Codex 模型被账号拒绝或 ChatGPT 额度耗尽时 auto 回退 DSH、显式 codex 保留额度错误、模型文本替换修复后提交并复审通过、显式 `engine: dsh` 的只读审查、存在 Codex 时 auto 优先选择 Codex、路径穿越与 `.git` 元数据写入拦截，以及强制 DSH 模式缺少模型/服务时的明确错误提示。
-- `node test/pr-review.test.mjs`：使用模拟 Forge、模拟 DSH 流和本地编译的假 `codex.exe` 验证 15 个场景，包括 DSH/Codex 引擎选择、只读且永不 bypass 的 Codex 参数、通过 stdin 传递大 prompt、`-o` 输出文件、finding 字段别名、仅非阻塞建议通过、Forge 错误映射、描述读取失败可忽略、差异/描述截断、提示注入边界、输入校验、运行中等待与重复启动拒绝、取消与重新运行、读取阶段取消、状态持久化与中断恢复、`dispose` 清理。测试不调用真实模型或真实托管平台。
+- `node test/pr-review.test.mjs`：使用模拟 Forge、模拟 DSH 流和本地编译的假 `codex.exe` 验证 16 个场景，包括 DSH/Codex 引擎选择、只读且永不 bypass 的 Codex 参数、通过 stdin 传递大 prompt（含 `runCodex` 默认把 `prompt` 经 stdin 传入）、`-o` 输出文件、finding 字段别名、仅非阻塞建议通过、Forge 错误映射、描述读取失败可忽略、差异/描述截断、提示注入边界、输入校验、运行中等待与重复启动拒绝、取消与重新运行、读取阶段取消、状态持久化与中断恢复、`dispose` 清理。测试不调用真实模型或真实托管平台。
 - `node test/pr-api.test.mjs`：用真实本地 HTTP 服务验证自动 PR 审查的 Host API 与任务幂等性，共 14 项：路由注册方式与认证要求、方法/媒体类型/请求体/模型选择校验、32KB 上限、状态查询、自动启动与并发合并、模型选择透传、运行中冲突、终态快照、同一 head 复用结果、head 更新后重新审查、取消后新 head 自动启动新任务、取消与显式重试、Forge 失败不自动死循环、head 检查异常时保留已完成缓存，以及客户端只调用同源 API、不向会话发送命令的静态契约。
 - `node test/pr-autofix.test.mjs`：使用真实本地 bare Git 远端 + 真实 clone/commit/push、模拟 Forge 与模拟 DSH 模型流验证 9 个场景：显式开启自动修复后的闭环（修复、提交、推送、复审通过并发布含总结/修复轮次/问题清单的评论）、评论发布期间状态等待与并发启动复用、手动只读审查仍发布审查说明、评论失败/未知不改变 clean 结论、达到最大修复轮次、推送失败保留本地提交并发布说明、修复无有效改动安全停止、head SHA 不一致在修复前中止、`prComment=false` 跳过发布。
-- `node test/check-fix-service.test.mjs`：真实本地 bare Git 远端 + 隔离 clone + 模拟 Forge / 模型 / 日志适配，验证 7 个检查修复场景：分析后最小改动并推送、新 head 检查通过进入 `passed`；非代码故障不改不推；修复中暂停丢弃未提交改动、继续只重做当前轮；等待中暂停后继续只轮询同一新 head；终止清理未推送改动且保留已推送提交；达到上限恰好执行 N 轮；日志读取失败在任何模型调用前安全阻塞。
+- `node test/check-fix-service.test.mjs`：真实本地 bare Git 远端 + 隔离 clone + 模拟 Forge / 模型 / 日志适配，验证 8 个检查修复场景：分析后最小改动并推送、新 head 检查通过进入 `passed`；非代码故障不改不推；修复中暂停丢弃未提交改动、继续只重做当前轮；等待中暂停后继续只轮询同一新 head；终止清理未推送改动且保留已推送提交；达到上限恰好执行 N 轮；日志读取失败在任何模型调用前安全阻塞；Codex 引擎下约 4 万字符失败日志经 stdin 完成分析、不触发 `spawn ENAMETOOLONG`。
 - `node test/check-fix-api.test.mjs`：验证 PR API 的 `auto-start / auto-pause / auto-resume / auto-stop` 正确映射到检查修复服务，返回 `snapshot + config`，未知动作返回 400 且不调用服务。
 - `node test/review-stepper.test.mjs`：源码级契约测试，确保只有成功终态把四步进度全部标为完成，失败 / 达到上限 / 终止 / 暂停保留未完成或警示状态。
 - `node test/ci-fix-prototype.test.mjs`：无头浏览器冒烟验证检查修复原型（初始、分析中、修复中、等待、通过、第二轮通过、达到上限、非代码故障、修复中/等待中暂停继续、终止、轮次设置及 1920/1440/1366 响应式）。
@@ -143,3 +153,4 @@ PR 审查状态保存在 `~/.dsh/codex-review/pr-<hash>/state.json`；每次运�
 - `node test/prototype.test.mjs`：零依赖 CDP 冒烟测试，用本机 Chrome/Edge 无头打开自包含原型，验证初始视图与 dialog 语义、Codex 闭环与二次确认合并、DSH 自动回退、Codex 模型被拒自动回退、非 Git 提示和仓库切换、取消/关闭以及 390px 窄屏不溢出，并生成原型截图到 `docs/assets/`。未找到浏览器时会明确输出 `PROTOTYPE_TEST_SKIPPED` 并跳过；可用 `CHROME_PATH` 指定浏览器。
 - `node test/review-config.test.mjs`：验证默认配置可见、engine/model/reviewModelSelection 的校验与持久化、两个同源 Host API 的 `config` action、配置模型覆盖临时会话选择，以及两处面板都包含可见的模型设置；共 5 项。
 - `node test/pr-detect.test.mjs`：用 `node:vm` + 假 DOM 验证 PR 链接识别（GitHub `owner/repo #N`、GitLab `owner/repo!N`、完整 URL）与规范化去重、页面激活回退、浮窗内旧链接不会锁死当前 PR、卡片动作与共享状态契约，以及面板历史状态与渲染错误边界；共 15 项。
+- `node test/local-repo-path.test.mjs`：验证会话目录不是 Git 仓库但只有一个嵌套本地仓库时自动解析、明确填写的本地目录与带引号路径、拒绝 GitHub 等远端链接并给出本地目录指引、多个嵌套仓库不猜测、不存在或非 Git 目录返回可读错误、客户端只读取当前会话的仓库路径、清理旧全局键与失效覆盖，以及无历史任务时 `state` 返回 `snapshot:null` 后点击刷新仍保持空态而不是误报「读取状态失败」；共 8 项。

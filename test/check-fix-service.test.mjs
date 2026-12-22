@@ -198,10 +198,10 @@ const logFixture = {
   truncated: false,
 };
 
-function makeHarness(name, { url, remoteUrl, forge, llm, maxRounds = 3, readLogs }) {
+function makeHarness(name, { url, remoteUrl, forge, llm, maxRounds = 3, readLogs, engine = 'dsh' }) {
   const service = new ReviewService({
     config: {
-      engine: 'dsh', enabled: true, maxRounds, prAutoFix: false, prTestCommand: '', model: '',
+      engine, enabled: true, maxRounds, prAutoFix: false, prTestCommand: '', model: '',
       reviewModelSelection: selection,
     },
     forge,
@@ -297,6 +297,66 @@ try {
     assert.equal(llm.calls.filter((call) => call.kind === 'fix').length, 0);
     assert.ok(final.logs.some((line) => line.includes('日志分析结论：non_code')));
     pass('non-code failure is reported as blocked with no edits, commits or pushes');
+  }
+
+  // 2b. Insufficient evidence is not a final refusal: a path mentioned in the
+  // evidence is read and the coding agent still attempts a minimal repair.
+  {
+    const repo = makeRepo('uncertain-evidence');
+    const url = 'https://github.com/acme/demo/pull/311';
+    const forge = makeForge(repo);
+    const uncertain = {
+      category: 'insufficient_evidence',
+      summary: '日志只显示断言失败，未直接给出源码位置。',
+      failedChecks: ['regression'],
+      evidence: ['not ok 27 - regression', 'AssertionError: expected 5 but got -1', 'at src/math.js:2:10'],
+      actionable: false,
+      suggestedFiles: [],
+    };
+    const llm = makeLlm({ analyses: [uncertain], fixes: [goodFix] });
+    const { checkFix } = makeHarness('uncertain-evidence', { url, remoteUrl: repo.bare, forge, llm });
+    await checkFix.start(url);
+    const final = await waitFor(checkFix, url, (snap) => snap.phase === 'passed', 'passed after uncertain analysis');
+    assert.equal(final.analysis.category, 'insufficient_evidence');
+    assert.equal(final.analysis.actionable, true);
+    assert.ok(final.analysis.suggestedFiles.includes('src/math.js'));
+    assert.equal(final.commits.length, 1);
+    assert.match(git(repo.bare, ['show', 'refs/heads/fix/add:src/math.js']), /return a \+ b;/);
+    assert.equal(llm.calls.filter((call) => call.kind === 'fix').length, 1);
+    const fixCall = llm.calls.find((call) => call.kind === 'fix');
+    const fixPrompt = fixCall.request.messages.map((message) => message.content.map((part) => part.text || '').join('')).join('\n');
+    assert.match(fixPrompt, /src\/math\.js/);
+    assert.match(fixPrompt, /return a - b;/);
+    assert.ok(final.logs.some((line) => line.includes('日志证据不足，继续检查仓库并尝试修复')));
+    pass('insufficient evidence still inspects an evidence path, attempts a fix and verifies the new head');
+  }
+
+  // 2c. When evidence names no file, check-fix falls back to the PR diff
+  // instead of blocking before the model can inspect the repository.
+  {
+    const repo = makeRepo('uncertain-diff');
+    const url = 'https://github.com/acme/demo/pull/312';
+    const forge = makeForge(repo);
+    const uncertain = {
+      category: 'insufficient_evidence',
+      summary: '日志被截断，只知道断言失败。',
+      failedChecks: ['regression'],
+      evidence: ['AssertionError: expected 5 but got -1'],
+      actionable: false,
+      suggestedFiles: [],
+    };
+    const llm = makeLlm({ analyses: [uncertain], fixes: [goodFix] });
+    const { checkFix } = makeHarness('uncertain-diff', { url, remoteUrl: repo.bare, forge, llm });
+    await checkFix.start(url);
+    const final = await waitFor(checkFix, url, (snap) => snap.phase === 'passed', 'passed after diff fallback');
+    assert.equal(final.analysis.category, 'insufficient_evidence');
+    assert.deepEqual(final.analysis.suggestedFiles, []);
+    assert.equal(final.commits.length, 1);
+    const fixCall = llm.calls.find((call) => call.kind === 'fix');
+    const fixPrompt = fixCall.request.messages.map((message) => message.content.map((part) => part.text || '').join('')).join('\n');
+    assert.match(fixPrompt, /--- CHANGED CODE \(PR diff\) ---/);
+    assert.match(fixPrompt, /return a - b;/);
+    pass('insufficient evidence with no file path uses the PR diff as repair context');
   }
 
   // 3. Pause while the model is editing: abort -> workspace discarded -> resume redoes this round -> passes.
@@ -457,6 +517,81 @@ try {
     assert.equal(llm.calls.length, 0);
     assert.equal(forge.remoteHead(), repo.headSha);
     pass('log read permission failure is blocked before model calls, with no edits or pushes');
+  }
+
+  // 8. Codex check-fix analysis with a large CI log must send the prompt via stdin.
+  // Regression: previously the prompt became a command-line argument and Windows
+  // spawn failed with ENAMETOOLONG before the analysis model could run.
+  if (process.platform === 'win32') {
+    const repo = makeRepo('codex-large-log');
+    const url = 'https://github.com/acme/demo/pull/308';
+    const forge = makeForge(repo);
+    const fakeDir = path.join(root, 'fake-codex-check-fix');
+    await fs.mkdir(fakeDir, { recursive: true });
+    const capture = path.join(fakeDir, 'capture.txt');
+    const stdinFile = path.join(fakeDir, 'stdin.txt');
+    const source = path.join(fakeDir, 'fake-codex.cs');
+    const exe = path.join(fakeDir, 'codex.exe');
+    const csc = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe';
+    await fs.writeFile(source, [
+      'using System;',
+      'using System.IO;',
+      'using System.Text;',
+      'class Program {',
+      '  static int Main(string[] args) {',
+      '    string input = Console.In.ReadToEnd();',
+      '    File.WriteAllLines(Environment.GetEnvironmentVariable("FAKE_CODEX_CAPTURE"), args, new UTF8Encoding(false));',
+      '    File.WriteAllText(Environment.GetEnvironmentVariable("FAKE_CODEX_STDIN"), input, new UTF8Encoding(false));',
+      '    int index = Array.IndexOf(args, "-o");',
+      '    if (index >= 0 && index + 1 < args.Length) {',
+      '      File.WriteAllText(args[index + 1], "{\\"category\\":\\"non_code\\",\\"summary\\":\\"large log analyzed via stdin\\",\\"failedChecks\\":[\\"regression\\"],\\"evidence\\":[\\"LARGE_LOG_SENTINEL\\"],\\"actionable\\":false,\\"suggestedFiles\\":[]}", new UTF8Encoding(false));',
+      '    }',
+      '    Console.Out.Write("fake codex check analysis\\n");',
+      '    return 0;',
+      '  }',
+      '}',
+      '',
+    ].join('\n'), 'utf8');
+    execFileSync(csc, ['/nologo', `/out:${exe}`, source], { encoding: 'utf8', windowsHide: true });
+    process.env.FAKE_CODEX_CAPTURE = capture;
+    process.env.FAKE_CODEX_STDIN = stdinFile;
+    try {
+      const largeLog = {
+        ok: true,
+        jobs: [{
+          checkName: 'regression',
+          jobUrl: 'https://github.com/acme/demo/actions/runs/101/job/202',
+          excerpt: `LARGE_LOG_SENTINEL\n${'E'.repeat(40000)}`,
+          truncated: false,
+        }],
+        truncated: false,
+      };
+      const llm = makeLlm({ analyses: [], fixes: [] });
+      const { service, checkFix } = makeHarness('codex-large-log', {
+        url, remoteUrl: repo.bare, forge, llm, engine: 'codex', readLogs: async () => largeLog,
+      });
+      service.resolveCodexExecutable = async () => exe;
+      await checkFix.start(url);
+      const final = await waitFor(checkFix, url, (snap) => snap.phase === 'blocked', 'blocked after codex analysis');
+      assert.equal(final.reason.code, 'non_code');
+      assert.match(final.reason.message, /large log analyzed via stdin/);
+      assert.equal(final.analysis.summary, 'large log analyzed via stdin');
+      assert.equal(llm.calls.length, 0);
+      assert.equal(final.commits.length, 0);
+      assert.equal(forge.remoteHead(), repo.headSha);
+      const args = (await fs.readFile(capture, 'utf8')).trim().split(/\r?\n/);
+      const stdin = await fs.readFile(stdinFile, 'utf8');
+      assert.equal(args[0], 'exec');
+      assert.ok(args.includes('--output-schema'));
+      assert.ok(!args.some((arg) => arg.includes('LARGE_LOG_SENTINEL')));
+      assert.ok(!args.some((arg) => arg.includes('E'.repeat(1000))));
+      assert.ok(stdin.includes('LARGE_LOG_SENTINEL'));
+      assert.ok(stdin.length > 32767);
+      pass('Codex check-fix analysis sends large failure logs over stdin without ENAMETOOLONG');
+    } finally {
+      delete process.env.FAKE_CODEX_CAPTURE;
+      delete process.env.FAKE_CODEX_STDIN;
+    }
   }
 
   console.log(`CHECK_FIX_TESTS_PASSED ${passed}`);
