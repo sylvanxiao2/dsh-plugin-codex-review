@@ -126,7 +126,7 @@ try {
   assert.doesNotMatch(client, /localStorage\.getItem\(\s*['"]codex-review:repoPath['"]\s*\)/);
   assert.match(client, /localStorage\.removeItem\(\s*['"]codex-review:repoPath['"]\s*\)/);
   assert.match(client, /useState\(\(\) => defaultRepoInput\(readStoredRepo\(sessionId\), sessionCwd\)\)/);
-  assert.match(client, /if \(repoPath\) \{[\s\S]*?setRepoInput\(sessionCwd\);[\s\S]*?setRepoPath\(''\);[\s\S]*?return;/);
+  assert.match(client, /if \(repoPath && repoSelection\.fromStorage && !switchingRef\.current\) \{[\s\S]*?setRepoInput\(sessionCwdRef\.current\);[\s\S]*?setRepoPath\(''\);[\s\S]*?return;/);
   assert.match(client, /placeholder: '默认使用当前会话工作区，可填写其他本地 Git 仓库目录'/);
   assert.match(client, /key:\s*sessionId,\s*sessionId,/);
   pass('client clears legacy and invalid stored overrides before falling back to session cwd');

@@ -1142,3 +1142,10 @@ npm --prefix codex-review test
 - **独立复核（2026-12-22 21:37 +08:00）**：在核对隔离插件副本 SHA-256 一致后，重新执行 `smoke-fix-blocking.mjs`，退出码 0、`DSH_FIX_BLOCKING_SMOKE_PASSED`，四阶段按钮序列与上文一致，`fix-blocking-console.json`（`checkedAt=2026-12-22T13:37:09.072Z`）的 `consoleErrors: []`、`calls` 中 `fix-blocking` 恰好 1 次，8 张截图齐全。本轮 `sort` 断言改为只校验顺序方向（不硬编码轮次号），避免 ledger decorate 轮次变化导致假失败。
 - **验证边界**：冒烟通过页面内 mock 拦截 `/codex-review/pr-api` 返回台账快照，未触发真实模型、真实推送或服务端 `fixBlockingPr` 执行；服务端「一次修完全部阻塞、只做一轮复审、不追加预算、readOnly 拒绝、并发/远端变化 409 校验」需在真实 PR 上进一步验收，勿将 UI 冒烟通过等同于真实模型端到端通过。
 - 不得凭单测、`node --check` 或原型测试通过放行；真实 DSH 冒烟失败即阻断，需保留原始错误/堆栈/截图并补回归后重跑。
+
+## 48. 本地审查仓库选择与状态回归（v3.7.0，审查第 1 轮）
+
+- `npm test` 退出码为 0，Dock TDZ 检查和 30 项原型检查均通过。受限 Windows 环境使用现有测试启动补丁处理测试子进程终止和无头 Chrome 启动。
+- 隔离 DSH 使用当前插件副本，`client.js` 的 SHA-256 与工作区一致。无头 Chrome 打开「代码审查」页和 PR 详情，确认审查面板挂载，轮次倒序和正序切换正常，并打开「轮次与日志」、返回「代码审查」及展开「模型设置」。CDP 捕获的 `console.error` 和未捕获异常均为 0。隔离环境的 GitHub GraphQL 连接被拒绝，原生 PR 详情显示读取失败，插件面板使用临时右栏容器和只读快照完成验证。
+- 本地审查面板在同一隔离环境中使用模拟会话和可延迟的接口响应验证。工作区路径未就绪时「开始审查」禁用，且没有发送状态或审查请求。旧空状态晚于运行中状态返回时，面板保留运行状态和「取消」。切换工作区后，前一个工作区的迟到响应被忽略。手动输入的路径校验失败时，面板显示具体错误，已选仓库和保存值均保留；校验通过后可恢复使用会话工作区。该用例未调用真实模型。
+- 证据保存在本地测试目录 `.tmp/repo-selection-smoke/`，包括 PR 面板截图 `fallback-dsh-success.png`、DevTools 控制台截图 `round1-devtools.png`、CDP 记录 `fallback-dsh-console.json`、本地路径校验截图 `local-repo-selection.png` 和请求记录 `local-repo-selection-console.json`。

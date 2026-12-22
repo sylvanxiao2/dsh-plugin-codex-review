@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const ReactDOM = require('react-dom');
     const h = React.createElement;
-    const { useState, useEffect, useCallback, useRef } = React;
+    const { useState, useEffect, useLayoutEffect, useCallback, useRef } = React;
 
     const STATUS_META = {
       running: { label: '运行中', color: '#f59e0b' },
@@ -737,9 +737,16 @@ window.__ModuleLoader__.load({
         const [repoInput, setRepoInput] = useState(() => defaultRepoInput(readStoredRepo(sessionId), sessionCwd));
         const [repoSelection, setRepoSelection] = useState(() => ({
           path: normalizeRepoOverride(readStoredRepo(sessionId), sessionCwd),
+          fromStorage: true,
         }));
         const repoPath = repoSelection.path;
+        const effectiveRepoPath = repoPath || sessionCwd;
         const repoSelectionRef = useRef(repoSelection);
+        const repoContextRef = useRef(null);
+        const sessionCwdRef = useRef(sessionCwd);
+        const stateRequestRef = useRef(0);
+        const validatedRepoRef = useRef(null);
+        const switchingRef = useRef(false);
         const [expanded, setExpanded] = useState(false);
         const [confirmMerge, setConfirmMerge] = useState(false);
         const [reviewConfig, setReviewConfig] = useState(REVIEW_CONFIG_DEFAULT);
@@ -749,7 +756,7 @@ window.__ModuleLoader__.load({
         const aliveRef = useRef(true);
         const pollingRef = useRef(false);
 
-        useEffect(() => {
+        useLayoutEffect(() => {
           aliveRef.current = true;
           return () => { aliveRef.current = false; };
         }, []);
@@ -778,6 +785,10 @@ window.__ModuleLoader__.load({
           return () => { stale = true; };
         }, [sessionId, ctx]);
 
+        useLayoutEffect(() => {
+          sessionCwdRef.current = sessionCwd;
+        }, [sessionCwd]);
+
         // 会话目录可能比面板挂载稍晚解析出来；没有显式覆盖时同步默认显示值。
         useEffect(() => {
           if (!repoPath && sessionCwd) setRepoInput(sessionCwd);
@@ -785,20 +796,30 @@ window.__ModuleLoader__.load({
 
         const setRepoPath = useCallback((path) => {
           // Invalidate the previous selection before React renders the new one.
-          const selection = { path };
+          const selection = { path, fromStorage: false };
           repoSelectionRef.current = selection;
           setRepoSelection(selection);
         }, []);
 
+        const getRepoContext = useCallback(() => {
+          const context = repoContextRef.current;
+          if (aliveRef.current && repoSelectionRef.current === repoSelection
+            && context?.sessionId === sessionId && context?.path === effectiveRepoPath) return context;
+          return null;
+        }, [sessionId, effectiveRepoPath, repoSelection]);
+
         const fetchState = useCallback(async (silent) => {
-          if (!sessionId || !aliveRef.current || repoSelectionRef.current !== repoSelection) return;
+          const context = getRepoContext();
+          if (!sessionId || !effectiveRepoPath || !context) return;
+          const request = ++stateRequestRef.current;
+          const isCurrentRequest = () => getRepoContext() === context && stateRequestRef.current === request;
           if (!silent) {
             setError('');
             setNotice('');
           }
           try {
-            const result = await reviewApi('state', { repoPath: repoPath || sessionCwd });
-            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
+            const result = await reviewApi('state', { repoPath: effectiveRepoPath });
+            if (!isCurrentRequest()) return;
             // A successful state response with snapshot=null means this local
             // workspace has no previous review job yet. Refreshing must keep
             // showing the empty state instead of a false "读取状态失败" error.
@@ -809,49 +830,82 @@ window.__ModuleLoader__.load({
               setSnapshot(null);
             }
           } catch (err) {
-            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
+            if (!isCurrentRequest()) return;
             const message = err && err.message ? err.message : String(err);
             if (!silent) setError(message);
             else if (isRepoPathError(message)) {
-              if (repoPath) {
+              if (repoPath && repoSelection.fromStorage && !switchingRef.current) {
                 try {
                   const key = repoStorageKey(sessionId);
                   if (key) window.localStorage.removeItem(key);
                 } catch { /* ignore */ }
-                setRepoInput(sessionCwd);
+                setRepoInput(sessionCwdRef.current);
                 setRepoPath('');
                 return;
               }
-              setNotice('当前会话工作区未找到可审查的本地 Git 仓库。请在「仓库路径」中填写本地 Git 仓库目录，或切换到 Git 仓库后点击「刷新」。');
+              if (repoPath) setError(message);
+              else setNotice('当前会话工作区未找到可审查的本地 Git 仓库。请在「仓库路径」中填写本地 Git 仓库目录，或切换到 Git 仓库后点击「刷新」。');
             }
           } finally {
-            if (aliveRef.current && repoSelectionRef.current === repoSelection) setLoaded(true);
+            if (isCurrentRequest()) setLoaded(true);
           }
-        }, [sessionId, sessionCwd, repoPath, repoSelection, setRepoPath]);
+        }, [sessionId, effectiveRepoPath, repoPath, repoSelection, getRepoContext, setRepoPath]);
 
-        useEffect(() => {
-          setSnapshot(null);
-          setLoaded(false);
+        useLayoutEffect(() => {
+          repoContextRef.current = { sessionId, path: effectiveRepoPath };
+          const validated = validatedRepoRef.current;
+          validatedRepoRef.current = null;
+          const hasValidatedState = validated?.path === effectiveRepoPath;
+          setSnapshot(hasValidatedState ? validated.snapshot : null);
+          setLoaded(hasValidatedState);
           setExpanded(false);
           setConfirmMerge(false);
-          setNotice('');
-          fetchState(true);
-        }, [fetchState]);
-
-        const applyRepo = useCallback(() => {
-          const next = normalizeRepoOverride(repoInput, sessionCwd);
-          const key = repoStorageKey(sessionId);
-          try {
-            if (key && next) window.localStorage.setItem(key, next);
-            else if (key) window.localStorage.removeItem(key);
-          } catch {
-            // localStorage may be unavailable in privacy mode; the input still works for this session.
-          }
           setError('');
-          setRepoInput(next || sessionCwd);
-          if (next === repoPath) fetchState(false);
-          else setRepoPath(next);
-        }, [sessionId, sessionCwd, repoInput, repoPath, fetchState, setRepoPath]);
+          setNotice('');
+          if (!hasValidatedState) fetchState(true);
+          return () => { repoContextRef.current = null; };
+        }, [sessionId, effectiveRepoPath, fetchState]);
+
+        const applyRepo = useCallback(async () => {
+          const context = getRepoContext();
+          if (!sessionId || busy || switchingRef.current || !context) return;
+          const next = normalizeRepoOverride(repoInput, sessionCwd);
+          const candidate = next || sessionCwd;
+          if (!candidate) {
+            setError('会话工作区尚未就绪，请填写本地 Git 仓库目录。');
+            return;
+          }
+          if (next === repoPath) {
+            setRepoInput(candidate);
+            return fetchState(false);
+          }
+          switchingRef.current = true;
+          setBusy(true);
+          setError('');
+          try {
+            const result = await reviewApi('state', { repoPath: candidate });
+            if (getRepoContext() !== context) return;
+            if (!next && sessionCwdRef.current !== candidate) {
+              setError('会话工作区已变更，请重新切换。');
+              return;
+            }
+            try {
+              const key = repoStorageKey(sessionId);
+              if (next) window.localStorage.setItem(key, next);
+              else window.localStorage.removeItem(key);
+            } catch {
+              // The selection still works when localStorage is unavailable.
+            }
+            setRepoInput(candidate);
+            validatedRepoRef.current = { path: candidate, snapshot: result };
+            setRepoPath(next);
+          } catch (err) {
+            if (getRepoContext() === context) setError(err && err.message ? err.message : String(err));
+          } finally {
+            switchingRef.current = false;
+            if (aliveRef.current) setBusy(false);
+          }
+        }, [sessionId, sessionCwd, repoInput, repoPath, busy, fetchState, getRepoContext, setRepoPath]);
 
         const saveReviewConfig = useCallback(async (next) => {
           if (configSaving) return;
@@ -881,12 +935,13 @@ window.__ModuleLoader__.load({
         }, [status, fetchState]);
 
         const act = useCallback(async (action, extra, options) => {
-          if (!sessionId || busy) return;
+          const context = getRepoContext();
+          if (!sessionId || !effectiveRepoPath || busy || switchingRef.current || !context) return;
           setBusy(true);
           setError('');
           setConfirmMerge(false);
           try {
-            const payload = Object.assign({ repoPath: repoPath || sessionCwd }, extra || {});
+            const payload = Object.assign({}, extra || {}, { repoPath: effectiveRepoPath });
             if (action === 'start') {
               const modelSelection = await resolvePanelModelSelection(sessionId);
               if (modelSelection) payload.modelSelection = modelSelection;
@@ -894,19 +949,20 @@ window.__ModuleLoader__.load({
               payload.model = reviewConfig.model;
             }
             if (action === 'merge') payload.confirmed = true;
+            if (getRepoContext() !== context) return;
             const result = await reviewApi(action, payload);
-            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
+            if (getRepoContext() !== context) return;
             if (result) setSnapshot(result);
             if (options && options.expand) setExpanded(true);
             await fetchState(true);
           } catch (err) {
-            if (aliveRef.current && repoSelectionRef.current === repoSelection) {
+            if (getRepoContext() === context) {
               setError(err && err.message ? err.message : String(err));
             }
           } finally {
             if (aliveRef.current) setBusy(false);
           }
-        }, [sessionId, sessionCwd, busy, fetchState, repoPath, repoSelection, reviewConfig]);
+        }, [sessionId, effectiveRepoPath, busy, fetchState, getRepoContext, reviewConfig]);
 
         const meta = STATUS_META[status] || { label: '尚未审查', color: '#9ca3af' };
         useEffect(() => {
@@ -925,7 +981,8 @@ window.__ModuleLoader__.load({
         const target = (snapshot && (snapshot.mergeTarget || snapshot.targetBranch)) || 'main';
 
         let headline;
-        if (!loaded) headline = '正在读取审查状态…';
+        if (!effectiveRepoPath) headline = '正在解析会话工作区…';
+        else if (!loaded) headline = '正在读取审查状态…';
         else if (!snapshot) headline = '尚未运行审查';
         else if (running) {
           headline = `${PHASE_LABEL[snapshot.phase] || snapshot.phase || '处理中'}${snapshot.round ? ' · 第 ' + snapshot.round + '/' + snapshot.maxRounds + ' 轮' : ''}`;
@@ -947,8 +1004,8 @@ window.__ModuleLoader__.load({
         const buttons = [];
         if (!snapshot || (!running && status !== 'awaiting_merge')) {
           buttons.push(h('button', {
-            key: 'start', type: 'button', disabled: busy,
-            style: Object.assign({}, primaryButtonStyle, busy ? { opacity: 0.55, cursor: 'default' } : null),
+            key: 'start', type: 'button', disabled: busy || !effectiveRepoPath,
+            style: Object.assign({}, primaryButtonStyle, (busy || !effectiveRepoPath) ? { opacity: 0.55, cursor: 'default' } : null),
             title: '审查当前工作区的全部改动（未提交、已暂存、未跟踪）',
             onClick: () => act('start'),
           }, busy ? '处理中…' : (snapshot ? '重新审查' : '开始审查')));
@@ -985,8 +1042,8 @@ window.__ModuleLoader__.load({
           }, '再想想'));
         }
         buttons.push(h('button', {
-          key: 'refresh', type: 'button', disabled: busy || running,
-          style: Object.assign({}, ghostButtonStyle(false), (busy || running) ? { opacity: 0.45, cursor: 'default' } : null),
+          key: 'refresh', type: 'button', disabled: busy || running || !effectiveRepoPath,
+          style: Object.assign({}, ghostButtonStyle(false), (busy || running || !effectiveRepoPath) ? { opacity: 0.45, cursor: 'default' } : null),
           title: '刷新状态',
           onClick: () => fetchState(false),
         }, '刷新'));
