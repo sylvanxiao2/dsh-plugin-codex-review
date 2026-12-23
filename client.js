@@ -844,6 +844,7 @@ window.__ModuleLoader__.load({
                 return;
               }
               if (repoPath) setError(message);
+              else if (message.includes('检测到多个子仓库')) setNotice(message);
               else setNotice('当前会话工作区未找到可审查的本地 Git 仓库。请在「仓库路径」中填写本地 Git 仓库目录，或切换到 Git 仓库后点击「刷新」。');
             }
           } finally {
@@ -3512,7 +3513,7 @@ window.__ModuleLoader__.load({
           const note = item.note ? String(item.note) : defaultNote;
           const noteColor = meta.tone === 'green' ? DOCK_C.greenText : meta.tone === 'red' ? DOCK_C.redText : DOCK_C.muted;
           const resolved = statusKey === 'resolved';
-          const canManualFix = item.canFix === true && statusKey === 'advisory';
+          const canManualFix = snapshot?.readOnly !== true && item.canFix === true && statusKey === 'advisory';
           const manualFixDisabled = busy || Boolean(actionBusy) || running
             || (snapshot && (snapshot.commenting === true || snapshot.commentStatus === 'pending'));
           const manualFixLabel = item.fixLabel ? String(item.fixLabel) : '修复此建议';
