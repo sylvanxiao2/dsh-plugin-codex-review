@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // Set CI_PROTO_SCREENSHOTS=1 to refresh the review screenshots in docs/.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const docs = path.resolve(here, '../docs');
-const prototypeUrl = pathToFileURL(path.join(docs, 'PR审查面板双Tab原型.html')).href;
+const prototypeUrl = pathToFileURL(path.join(docs, '原型.html')).href + '?proto=ci';
 const chromeCandidates = [
   process.env.CHROME_PATH,
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -110,7 +110,7 @@ const shot = async (name) => {
 await send('Page.enable');
 await send('Runtime.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1032, deviceScaleFactor: 1, mobile: false });
-await send('Page.navigate', { url: `${prototypeUrl}?pr=57` });
+await send('Page.navigate', { url: prototypeUrl });
 await waitFor(`document.readyState === 'complete' && typeof CI !== 'undefined' && !!document.querySelector('#ciCard')`, 'initial prototype render');
 
 // Initial state: review passed, native check failed, no code changed yet.
@@ -211,7 +211,8 @@ await waitFor(`CI.phase === 'exhausted' && CI.round === 1`, 'single-round budget
 for (const [width, height] of [[1920, 1032], [1440, 900], [1366, 768]]) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   await sleep(180);
-  const fit = await evaluate(`(() => { const dock = document.querySelector('#dock').getBoundingClientRect(); const facts = document.querySelector('#facts').getBoundingClientRect(); const scroller = document.querySelector('.review-scroll'); return { dockBottom: dock.bottom, factsBottom: facts.bottom, innerHeight: window.innerHeight, overflow: scroller.scrollHeight - scroller.clientHeight, pillBad: document.querySelector('#fitPill').classList.contains('bad') }; })()`);
+  const fit = await evaluate(`(() => { const dock = document.querySelector('#dock').getBoundingClientRect(); const facts = document.querySelector('#facts').getBoundingClientRect(); const scroller = document.querySelector('.review-scroll'); const app = document.querySelector('.app'); return { dockBottom: dock.bottom, factsBottom: facts.bottom, innerHeight: window.innerHeight, overflow: scroller.scrollHeight - scroller.clientHeight, pillBad: document.querySelector('#fitPill').classList.contains('bad'), appH: app.getBoundingClientRect().height, appStyleH: getComputedStyle(app).height, bodyH: document.body.getBoundingClientRect().height, styleCount: document.querySelectorAll('style').length, url: location.href.slice(0,40) }; })()`);
+  if (process.env.CI_FIT_DEBUG === '1') console.log('FIT', width + 'x' + height, JSON.stringify(fit));
   assert(fit.dockBottom <= fit.factsBottom + 0.5 && fit.factsBottom <= fit.innerHeight + 0.5 && !fit.pillBad, `rail should fit ${width}x${height}: ${JSON.stringify(fit)}`);
 }
 assert(pageErrors.length === 0, `page errors: ${pageErrors.join('; ')}`);

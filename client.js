@@ -127,7 +127,7 @@ window.__ModuleLoader__.load({
       const value = String(typed || '').trim();
       const cwd = String(sessionCwd || '').trim();
       if (!value) return '';
-      if (value === cwd) return '';
+      if (cwd && value === cwd) return '';
       return value;
     }
 
@@ -330,12 +330,16 @@ window.__ModuleLoader__.load({
           const models = Array.isArray(group.models) ? group.models : [];
           models.forEach((model) => {
             if (!model || typeof model.id !== 'string') return;
-            const label = [group.name || group.id, model.name || model.id].filter(Boolean).join(' / ');
+            const providerLabel = group.name || group.id;
+            const modelLabel = model.name || model.id;
+            const label = [providerLabel, modelLabel].filter(Boolean).join(' / ');
             options.push({
               key: group.id + '\u0000' + model.id,
               provider: group.id,
               model: model.id,
               label,
+              providerLabel,
+              modelLabel,
               reasoningEffort: model.reasoning && typeof model.reasoning.defaultEffort === 'string'
                 ? model.reasoning.defaultEffort
                 : '',
@@ -348,35 +352,89 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // Native select popups are painted by the OS, not by the React tree. DSH's
+    // theme service tells us whether the active palette is light or dark; when
+    // it is unavailable we keep the previous OS-following behaviour.
+    function nativeSelectColorScheme(ctx) {
+      try {
+        const theme = ctx && typeof ctx.get === 'function' ? ctx.get('theme') : null;
+        const snapshot = theme && typeof theme.getTheme === 'function' ? theme.getTheme() : null;
+        const active = snapshot && snapshot.active ? snapshot.active : null;
+        const mode = active && active.colorScheme;
+        if (mode === 'dark' || mode === 'light') return mode;
+      } catch {
+        // Optional service: fall through to the OS-following default.
+      }
+      return 'light dark';
+    }
+
     function ModelSettings(props) {
       const config = normalizeReviewConfig(props.config);
       const options = Array.isArray(props.options) ? props.options : [];
       const saving = Boolean(props.saving);
-      const selection = config.reviewModelSelection || {};
-      const selectedKey = selection.provider && selection.model
-        ? selection.provider + '\u0000' + selection.model
+      const configSelection = config.reviewModelSelection || {};
+      const rawSelection = props.config && props.config.reviewModelSelection && typeof props.config.reviewModelSelection === 'object'
+        ? props.config.reviewModelSelection
+        : {};
+      // Keep the raw provider while the model is being picked: normalizeReviewConfig
+      // intentionally drops a provider that has no model yet, but the cascading
+      // selects need it to filter the model list.
+      const selectedProvider = typeof rawSelection.provider === 'string' ? rawSelection.provider.trim() : (configSelection.provider || '');
+      const selectedModel = typeof rawSelection.model === 'string' ? rawSelection.model.trim() : (configSelection.model || '');
+      const selectedKey = selectedProvider && selectedModel
+        ? selectedProvider + '\u0000' + selectedModel
         : '';
+      const rawCodexModel = props.config && typeof props.config.model === 'string' ? props.config.model : '';
       const engineLabel = config.engine === 'codex'
         ? '仅 Codex CLI'
         : config.engine === 'dsh' ? '仅 DSH 模型' : '自动（Codex 优先）';
-      // Native select popups are painted by the browser/OS, not by the React
-      // tree. Use DSH's theme aliases explicitly on both the control and its
-      // options so option text stays readable in light and dark themes.
+      // Native select popups are painted by the browser/OS. Use explicit opaque
+      // DSH alias backgrounds on the control, options and optgroups so no white
+      // OS popup can hide light text, and follow the active DSH theme palette.
+      const colorScheme = nativeSelectColorScheme(props.ctx);
       const fieldColor = 'var(--dsw-alias-label-primary, CanvasText)';
-      const fieldBackground = 'var(--dsw-alias-bg-layer-2, Canvas)';
+      const fieldBackground = 'var(--dsw-alias-bg-overlay, Canvas)';
       const optionStyle = { color: fieldColor, backgroundColor: fieldBackground };
+      const optgroupStyle = { color: fieldColor, backgroundColor: fieldBackground };
       const selectStyle = {
         flex: '1 1 130px', minWidth: 0, color: fieldColor, fontFamily: 'inherit', fontSize: 11.5,
         lineHeight: '18px', padding: '4px 7px', borderRadius: 8, outline: 'none',
         border: '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 16%, transparent))',
-        background: fieldBackground, colorScheme: 'light dark',
+        background: fieldBackground, backgroundColor: fieldBackground, colorScheme,
       };
       const inputStyle = Object.assign({}, selectStyle, { flex: '1 1 120px' });
       const labelStyle = { fontSize: 11.5, opacity: 0.68, whiteSpace: 'nowrap', flex: 'none' };
       const update = (patch) => props.onChange(Object.assign({}, config, patch));
+      const alertStyle = { fontSize: 11.5, lineHeight: 1.5, color: '#ef4444', wordBreak: 'break-word' };
       const rounds = config.maxRounds;
       const [roundsText, setRoundsText] = useState(String(rounds));
+      const [catalogReady, setCatalogReady] = useState(options.length > 0);
+      const [codexCustom, setCodexCustom] = useState(false);
+      const [localNotice, setLocalNotice] = useState('');
       useEffect(() => { setRoundsText(String(rounds)); }, [rounds]);
+      // No loading flag is passed in: treat a non-empty catalog as ready, and
+      // otherwise degrade from "loading" to an explicit empty/unavailable hint.
+      useEffect(() => {
+        if (options.length > 0) {
+          setCatalogReady(true);
+          return undefined;
+        }
+        const timer = setTimeout(() => setCatalogReady(true), 1200);
+        return () => clearTimeout(timer);
+      }, [options.length]);
+      const groupMap = new Map();
+      options.forEach((option) => {
+        if (!option || typeof option.provider !== 'string') return;
+        const groupLabel = option.providerLabel || option.provider;
+        if (!groupMap.has(groupLabel)) groupMap.set(groupLabel, []);
+        groupMap.get(groupLabel).push(option);
+      });
+      const groupedOptions = Array.from(groupMap.entries()).map(([label, items]) => ({ label, items }));
+      const savedSelectionMissing = Boolean(selectedKey)
+        && !options.some((option) => option && option.key === selectedKey);
+      const codexModelText = rawCodexModel;
+      const codexModelInvalid = codexCustom
+        && (!codexModelText.trim() || /\s/.test(codexModelText.trim()));
       const setRounds = (next) => {
         const value = Math.min(10, Math.max(1, Math.round(Number(next) || rounds)));
         update({ maxRounds: value });
@@ -402,18 +460,30 @@ window.__ModuleLoader__.load({
       const chooseModel = (event) => {
         const key = event.target.value;
         if (!key) {
+          setLocalNotice('已恢复为跟随当前会话模型。');
           update({ reviewModelSelection: { provider: '', model: '', reasoningEffort: '' } });
           return;
         }
+        setLocalNotice('');
         const option = options.find((item) => item.key === key);
-        if (!option) return;
         update({
           reviewModelSelection: {
-            provider: option.provider,
-            model: option.model,
-            ...(option.reasoningEffort ? { reasoningEffort: option.reasoningEffort } : {}),
+            provider: option ? option.provider : selectedProvider,
+            model: option ? option.model : selectedModel,
+            ...(option && option.reasoningEffort ? { reasoningEffort: option.reasoningEffort } : {}),
           },
         });
+      };
+      const chooseCodex = (event) => {
+        const value = event.target.value;
+        if (value === '__custom__') {
+          setCodexCustom(true);
+          setLocalNotice('自定义模型 ID 不能为空，也不能包含空白字符。');
+          return;
+        }
+        setCodexCustom(false);
+        setLocalNotice('');
+        update({ model: value });
       };
       return h('div', {
         style: {
@@ -428,11 +498,11 @@ window.__ModuleLoader__.load({
           h(Chip, { color: '#7c3aed' }, engineLabel),
           h(Chip, {
             color: '#0ea5e9',
-            title: selection.provider && selection.model ? `${selection.provider}/${selection.model}` : '跟随当前会话',
+            title: selectedProvider && selectedModel ? `${selectedProvider}/${selectedModel}` : '跟随当前会话',
             style: { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block' },
-          }, selection.provider && selection.model
-            ? `${selection.provider}/${selection.model}`
-            : '跟随当前会话'),
+          }, selectedProvider && selectedModel
+            ? `${selectedProvider}/${selectedModel}`
+            : selectedProvider ? `${selectedProvider}（待选模型）` : '跟随当前会话'),
         ),
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
           h('label', { style: labelStyle }, '审查引擎'),
@@ -453,25 +523,52 @@ window.__ModuleLoader__.load({
           h('select', {
             'aria-label': '选择 DSH 审查模型',
             value: selectedKey,
-            disabled: saving || !options.length,
+            disabled: saving || (!options.length && !savedSelectionMissing),
             onChange: chooseModel,
             style: selectStyle,
           },
-            h('option', { value: '', style: optionStyle }, options.length ? '跟随当前会话模型' : '读取模型目录中…'),
-            ...options.map((option) => h('option', { key: option.key, value: option.key, style: optionStyle }, option.label)),
+            h('option', { value: '', style: optionStyle }, '跟随当前会话模型'),
+            ...groupedOptions.map((group) => h('optgroup', {
+              key: group.label, label: group.label, style: optgroupStyle,
+            }, ...group.items.map((option) => h('option', {
+              key: option.key, value: option.key, style: optionStyle,
+            }, option.label)))),
+            ...(savedSelectionMissing ? [h('option', {
+              value: selectedKey, style: optionStyle, disabled: true,
+            }, `${selectedProvider}/${selectedModel}（已保存值，不在目录）`)] : []),
           ),
         ),
+        !options.length ? h('div', {
+          role: catalogReady ? undefined : 'status',
+          style: { fontSize: 11, lineHeight: 1.5, opacity: 0.68 },
+        }, catalogReady
+          ? (props.error ? '目录暂不可用（加载失败）' : '目录为空或暂不可用')
+          : '读取模型目录中…') : null,
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
           h('label', { style: labelStyle }, 'Codex 模型'),
-          h('input', {
-            type: 'text',
-            value: config.model || '',
+          h('select', {
+            'aria-label': '选择 Codex 模型',
+            value: codexCustom ? '__custom__' : (config.model || ''),
             disabled: saving,
-            placeholder: '例如 gpt-5.1-codex-max；留空使用 Codex 默认模型',
+            onChange: chooseCodex,
+            style: inputStyle,
+          },
+            h('option', { value: '', style: optionStyle }, '跟随 Codex CLI 默认（不传 -m）'),
+            ...(config.model ? [h('option', {
+              key: 'saved-codex-model', value: config.model, style: optionStyle,
+            }, config.model + '（已保存）')] : []),
+            h('option', { value: '__custom__', style: optionStyle }, '自定义模型 ID…'),
+          ),
+          codexCustom ? h('input', {
+            type: 'text',
+            value: codexModelText,
+            disabled: saving,
+            placeholder: '例如 gpt-5.1-codex-max；不能包含空白字符',
             spellCheck: false,
+            'aria-label': '自定义 Codex 模型 ID',
             onChange: (event) => update({ model: event.target.value }),
             style: inputStyle,
-          }),
+          }) : null,
         ),
         h('div', { style: { height: 1, background: 'color-mix(in srgb, currentColor 12%, transparent)', margin: '2px 0 1px' } }),
         h('div', {
@@ -536,20 +633,22 @@ window.__ModuleLoader__.load({
         h('div', { style: { fontSize: 11, lineHeight: 1.55, opacity: 0.72 } },
           '发现阻塞问题时，每轮自动修复、提交并推送，再复审；达到上限仍有阻塞问题会停止并标记「达到最大轮次」。仅影响自动审查，可设 1–10 轮，默认 3 轮。'),
         h('button', {
-          type: 'button', disabled: saving,
+          type: 'button', disabled: saving || codexModelInvalid,
           'data-codex-review-action': 'save-config',
           style: Object.assign({}, primaryButtonStyle, {
             alignSelf: 'stretch', textAlign: 'center', padding: '5px 11px', borderRadius: 8,
-            fontSize: 11.5, opacity: saving ? 0.55 : 1, cursor: saving ? 'default' : 'pointer',
+            fontSize: 11.5, opacity: saving || codexModelInvalid ? 0.55 : 1, cursor: saving || codexModelInvalid ? 'default' : 'pointer',
           }),
-          onClick: () => { commitRoundsText(); props.onSave(config); },
+          onClick: () => { commitRoundsText(); if (!codexModelInvalid) props.onSave(config); },
         }, saving ? '保存中…' : '保存审查设置'),
+        codexModelInvalid ? h('div', { role: 'alert', style: alertStyle }, 'Codex 模型 ID 不能为空或包含空白字符。') : null,
         h('div', { style: { fontSize: 11, lineHeight: 1.5, opacity: 0.62 } },
           '这里只影响代码审查，不会修改当前聊天使用的模型。DSH 模型来自 DSH 模型目录；Codex 模型通过 CLI 的 -m 参数传给 Codex。',
         ),
+        localNotice ? h('div', { role: 'status', style: { fontSize: 11, lineHeight: 1.5, opacity: 0.72 } }, localNotice) : null,
         props.error ? h('div', {
           role: 'alert',
-          style: { fontSize: 11.5, color: '#ef4444', wordBreak: 'break-word' },
+          style: alertStyle,
         }, props.error) : null,
       );
     }
@@ -643,7 +742,8 @@ window.__ModuleLoader__.load({
         const repoPath = repoSelection.path;
         const effectiveRepoPath = repoPath || sessionCwd;
         const repoSelectionRef = useRef(repoSelection);
-        const repoContextRef = useRef({ effectiveRepoPath, sessionCwd });
+        const repoContextRef = useRef(null);
+        const sessionCwdRef = useRef(sessionCwd);
         const stateRequestRef = useRef(0);
         const validatedRepoRef = useRef(null);
         const switchingRef = useRef(false);
@@ -685,28 +785,34 @@ window.__ModuleLoader__.load({
           return () => { stale = true; };
         }, [sessionId, ctx]);
 
+        useLayoutEffect(() => {
+          sessionCwdRef.current = sessionCwd;
+        }, [sessionCwd]);
+
         // 会话目录可能比面板挂载稍晚解析出来；没有显式覆盖时同步默认显示值。
         useEffect(() => {
           if (!repoPath && sessionCwd) setRepoInput(sessionCwd);
         }, [sessionCwd, repoPath]);
 
-        useLayoutEffect(() => {
-          repoContextRef.current = { effectiveRepoPath, sessionCwd };
-        }, [effectiveRepoPath, sessionCwd]);
-
-        const setRepoPath = useCallback((path, fromStorage = true) => {
+        const setRepoPath = useCallback((path) => {
           // Invalidate the previous selection before React renders the new one.
-          const selection = { path, fromStorage };
+          const selection = { path, fromStorage: false };
           repoSelectionRef.current = selection;
           setRepoSelection(selection);
         }, []);
 
+        const getRepoContext = useCallback(() => {
+          const context = repoContextRef.current;
+          if (aliveRef.current && repoSelectionRef.current === repoSelection
+            && context?.sessionId === sessionId && context?.path === effectiveRepoPath) return context;
+          return null;
+        }, [sessionId, effectiveRepoPath, repoSelection]);
+
         const fetchState = useCallback(async (silent) => {
-          const isCurrentRepo = () => aliveRef.current && repoSelectionRef.current === repoSelection
-            && repoContextRef.current.effectiveRepoPath === effectiveRepoPath;
-          if (!sessionId || !effectiveRepoPath || !isCurrentRepo()) return;
+          const context = getRepoContext();
+          if (!sessionId || !effectiveRepoPath || !context) return;
           const request = ++stateRequestRef.current;
-          const isCurrentRequest = () => isCurrentRepo() && stateRequestRef.current === request;
+          const isCurrentRequest = () => getRepoContext() === context && stateRequestRef.current === request;
           if (!silent) {
             setError('');
             setNotice('');
@@ -733,7 +839,7 @@ window.__ModuleLoader__.load({
                   const key = repoStorageKey(sessionId);
                   if (key) window.localStorage.removeItem(key);
                 } catch { /* ignore */ }
-                setRepoInput(repoContextRef.current.sessionCwd);
+                setRepoInput(sessionCwdRef.current);
                 setRepoPath('');
                 return;
               }
@@ -744,65 +850,63 @@ window.__ModuleLoader__.load({
           } finally {
             if (isCurrentRequest()) setLoaded(true);
           }
-        }, [sessionId, effectiveRepoPath, repoPath, repoSelection, setRepoPath]);
+        }, [sessionId, effectiveRepoPath, repoPath, repoSelection, getRepoContext, setRepoPath]);
 
         useLayoutEffect(() => {
+          repoContextRef.current = { sessionId, path: effectiveRepoPath };
           const validated = validatedRepoRef.current;
           validatedRepoRef.current = null;
-          const hasValidatedState = validated && validated.path === effectiveRepoPath;
+          const hasValidatedState = Boolean(validated) && validated.path === effectiveRepoPath;
           setSnapshot(hasValidatedState ? validated.snapshot : null);
-          setLoaded(Boolean(hasValidatedState));
+          setLoaded(hasValidatedState);
           setExpanded(false);
           setConfirmMerge(false);
           setError('');
           setNotice('');
-          if (!hasValidatedState) {
-            if (!effectiveRepoPath && !repoSelection.fromStorage) {
-              setError('会话工作区尚未就绪，请填写本地 Git 仓库目录。');
-            } else {
-              fetchState(repoSelection.fromStorage);
-            }
-          }
-          return () => { stateRequestRef.current += 1; };
-        }, [effectiveRepoPath, fetchState, repoSelection]);
+          if (!hasValidatedState) fetchState(true);
+          return () => { repoContextRef.current = null; };
+        }, [sessionId, effectiveRepoPath, fetchState]);
 
         const applyRepo = useCallback(async () => {
-          if (busy || switchingRef.current || repoSelectionRef.current !== repoSelection) return;
+          const context = getRepoContext();
+          if (!sessionId || busy || switchingRef.current || !context) return;
           const next = normalizeRepoOverride(repoInput, sessionCwd);
-          if (!next) {
-            try {
-              const key = repoStorageKey(sessionId);
-              if (key) window.localStorage.removeItem(key);
-            } catch { /* ignore */ }
-            setRepoInput(sessionCwd);
-            setRepoPath('', false);
+          const candidate = next || sessionCwd;
+          if (!candidate) {
+            setError('会话工作区尚未就绪，请填写本地 Git 仓库目录。');
             return;
+          }
+          if (next === repoPath) {
+            setRepoInput(candidate);
+            return fetchState(false);
           }
           switchingRef.current = true;
           setBusy(true);
           setError('');
           try {
-            const result = await reviewApi('state', { repoPath: next });
-            if (!aliveRef.current || repoSelectionRef.current !== repoSelection) return;
+            const result = await reviewApi('state', { repoPath: candidate });
+            if (getRepoContext() !== context) return;
+            if (!next && sessionCwdRef.current !== candidate) {
+              setError('会话工作区已变更，请重新切换。');
+              return;
+            }
             try {
               const key = repoStorageKey(sessionId);
-              if (key) window.localStorage.setItem(key, next);
+              if (key && next) window.localStorage.setItem(key, next);
+              else if (key) window.localStorage.removeItem(key);
             } catch {
               // The selection still works when localStorage is unavailable.
             }
-            setRepoInput(next);
-            validatedRepoRef.current = { path: next, snapshot: result };
-            setRepoPath(next, false);
+            setRepoInput(candidate);
+            validatedRepoRef.current = { path: candidate, snapshot: result };
+            setRepoPath(next);
           } catch (err) {
-            if (aliveRef.current && repoSelectionRef.current === repoSelection) {
-              setRepoInput(repoContextRef.current.effectiveRepoPath);
-              setError(err && err.message ? err.message : String(err));
-            }
+            if (getRepoContext() === context) setError(err && err.message ? err.message : String(err));
           } finally {
             switchingRef.current = false;
             if (aliveRef.current) setBusy(false);
           }
-        }, [sessionId, sessionCwd, repoInput, repoSelection, busy, setRepoPath]);
+        }, [sessionId, sessionCwd, repoInput, repoPath, busy, fetchState, getRepoContext, setRepoPath]);
 
         const saveReviewConfig = useCallback(async (next) => {
           if (configSaving) return;
@@ -832,14 +936,13 @@ window.__ModuleLoader__.load({
         }, [status, fetchState]);
 
         const act = useCallback(async (action, extra, options) => {
-          const isCurrentRepo = () => aliveRef.current && repoSelectionRef.current === repoSelection
-            && repoContextRef.current.effectiveRepoPath === effectiveRepoPath;
-          if (!sessionId || !effectiveRepoPath || !loaded || busy || switchingRef.current || !isCurrentRepo()) return;
+          const context = getRepoContext();
+          if (!sessionId || !effectiveRepoPath || busy || switchingRef.current || !context) return;
           setBusy(true);
           setError('');
           setConfirmMerge(false);
           try {
-            const payload = Object.assign({ repoPath: effectiveRepoPath }, extra || {});
+            const payload = Object.assign({}, extra || {}, { repoPath: effectiveRepoPath });
             if (action === 'start') {
               const modelSelection = await resolvePanelModelSelection(sessionId);
               if (modelSelection) payload.modelSelection = modelSelection;
@@ -847,20 +950,20 @@ window.__ModuleLoader__.load({
               payload.model = reviewConfig.model;
             }
             if (action === 'merge') payload.confirmed = true;
-            if (!isCurrentRepo()) return;
+            if (getRepoContext() !== context) return;
             const result = await reviewApi(action, payload);
-            if (!isCurrentRepo()) return;
+            if (getRepoContext() !== context) return;
             if (result) setSnapshot(result);
             if (options && options.expand) setExpanded(true);
             await fetchState(true);
           } catch (err) {
-            if (isCurrentRepo()) {
+            if (getRepoContext() === context) {
               setError(err && err.message ? err.message : String(err));
             }
           } finally {
             if (aliveRef.current) setBusy(false);
           }
-        }, [sessionId, effectiveRepoPath, loaded, busy, fetchState, repoSelection, reviewConfig]);
+        }, [sessionId, effectiveRepoPath, busy, fetchState, getRepoContext, reviewConfig]);
 
         const meta = STATUS_META[status] || { label: '尚未审查', color: '#9ca3af' };
         useEffect(() => {
@@ -879,7 +982,7 @@ window.__ModuleLoader__.load({
         const target = (snapshot && (snapshot.mergeTarget || snapshot.targetBranch)) || 'main';
 
         let headline;
-        if (!effectiveRepoPath) headline = '等待会话工作区…';
+        if (!effectiveRepoPath) headline = '正在解析会话工作区…';
         else if (!loaded) headline = '正在读取审查状态…';
         else if (!snapshot) headline = '尚未运行审查';
         else if (running) {
@@ -902,8 +1005,8 @@ window.__ModuleLoader__.load({
         const buttons = [];
         if (!snapshot || (!running && status !== 'awaiting_merge')) {
           buttons.push(h('button', {
-            key: 'start', type: 'button', disabled: busy || !loaded || !effectiveRepoPath,
-            style: Object.assign({}, primaryButtonStyle, busy ? { opacity: 0.55, cursor: 'default' } : null),
+            key: 'start', type: 'button', disabled: busy || !effectiveRepoPath,
+            style: Object.assign({}, primaryButtonStyle, (busy || !effectiveRepoPath) ? { opacity: 0.55, cursor: 'default' } : null),
             title: '审查当前工作区的全部改动（未提交、已暂存、未跟踪）',
             onClick: () => act('start'),
           }, busy ? '处理中…' : (snapshot ? '重新审查' : '开始审查')));
@@ -941,7 +1044,7 @@ window.__ModuleLoader__.load({
         }
         buttons.push(h('button', {
           key: 'refresh', type: 'button', disabled: busy || running || !effectiveRepoPath,
-          style: Object.assign({}, ghostButtonStyle(false), (busy || running) ? { opacity: 0.45, cursor: 'default' } : null),
+          style: Object.assign({}, ghostButtonStyle(false), (busy || running || !effectiveRepoPath) ? { opacity: 0.45, cursor: 'default' } : null),
           title: '刷新状态',
           onClick: () => fetchState(false),
         }, '刷新'));
@@ -991,7 +1094,6 @@ window.__ModuleLoader__.load({
           h('input', {
             type: 'text',
             value: repoInput,
-            disabled: busy,
             placeholder: '默认使用当前会话工作区，可填写其他本地 Git 仓库目录',
             spellCheck: false,
             'aria-label': '仓库路径',
@@ -1022,6 +1124,7 @@ window.__ModuleLoader__.load({
           options: modelOptions,
           saving: configSaving,
           error: configError,
+          ctx: ctx,
           onChange: setReviewConfig,
           onSave: saveReviewConfig,
         })];
@@ -2655,6 +2758,7 @@ window.__ModuleLoader__.load({
                 options: modelOptions,
                 saving: configSaving,
                 error: configError,
+                ctx: ctx,
                 onChange: setReviewConfig,
                 onSave: saveReviewConfig,
               }),
@@ -3161,6 +3265,22 @@ window.__ModuleLoader__.load({
           }
         };
 
+        const controlFixAllAdvisories = async ({ jobId, issueIds }) => {
+          if (!prUrl || busy || actionBusy) return;
+          setPendingFix(null);
+          setActionBusy('fix-all-advisories');
+          setError('');
+          try {
+            const result = await prApi('fix-all-advisories', prUrl, undefined, { jobId, issueIds });
+            if (!aliveRef.current) return;
+            applySnapshot(result);
+          } catch (err) {
+            if (aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setActionBusy('');
+          }
+        };
+
         const controlCheckFix = async (action) => {
           if (!prUrl || busy || actionBusy) return;
           if (action === 'stop') {
@@ -3309,6 +3429,14 @@ window.__ModuleLoader__.load({
         // original findings and fixRounds keeps every fix attempt, so the timeline is rebuilt
         // from both instead of only rendering the latest findings.
         const ledgerIssues = snapshot && Array.isArray(snapshot.issues) ? snapshot.issues : [];
+        // 最新一轮仍报告、且可手动定向修复的非阻塞建议（与服务端 manualAdvisoryCandidates 对齐）。
+        const latestAdvisoryRound = ledgerIssues.reduce((max, item) => Math.max(max, Number(item?.lastReportedRound) || 0), 0);
+        const fixableAdvisories = status === 'clean'
+          ? ledgerIssues
+            .filter((item) => item && item.status === 'advisory' && latestAdvisoryRound > 0
+              && (Number(item.lastReportedRound) || 0) === latestAdvisoryRound)
+            .sort((a, b) => (Number(a.no) || 0) - (Number(b.no) || 0))
+          : [];
         const hasLedger = Boolean(snapshot && Array.isArray(snapshot.issues));
         const ledgerSummary = snapshot && snapshot.ledgerSummary && typeof snapshot.ledgerSummary === 'object' ? snapshot.ledgerSummary : null;
         const reviewEntries = rounds.map((round, index) => ({
@@ -3343,7 +3471,7 @@ window.__ModuleLoader__.load({
             if (doneStatus) summaryNote = `阻塞问题均已解决${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
             else if (status === 'issues_found') {
               summaryNote = snapshot && snapshot.autoFix === true && snapshot.readOnly !== true
-                ? `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，自动修复已开启，可点击「继续修复」沿用本轮结论直接处理。`
+                ? `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，可点击「修复问题」沿用本轮结论一次处理全部阻塞问题。`
                 : `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，未开启自动修复。`;
             }
             else if (running) summaryNote = '审查进行中…';
@@ -3455,6 +3583,7 @@ window.__ModuleLoader__.load({
           let pillText = '未发现问题';
           if (entry.round > 1) {
             if (blockingCount > 0) { pillTone = 'red'; pillText = `仍有 ${blockingCount} 个阻塞问题`; }
+            else if (roundData.diffTruncated) { pillTone = 'red'; pillText = '差异已截断，复审未完成'; }
             else { pillTone = 'green'; pillText = '复审通过'; }
           } else if (list.length > 0) {
             pillTone = 'red';
@@ -3520,6 +3649,12 @@ window.__ModuleLoader__.load({
           const retryingThisFix = outcome === 'push_failed' && status === 'running'
             && snapshot && snapshot.retryingPush === true && lastFixRound
             && Number(fix.round) === Number(lastFixRound.round);
+          const failedOutcome = outcome === 'failed' || outcome === 'fix_failed';
+          const failedRaw = failedOutcome ? String(fix.error || '').trim() : '';
+          const failedTimedOut = failedRaw.includes('超时');
+          const failedNoChange = !failedRaw || /未产生任何文件改动|没有产生可用的文件改动|未产生可提交的改动/.test(failedRaw);
+          const failedThisFix = failedOutcome && !manualFix && status === 'blocked' && lastFixRound
+            && Number(fix.round) === Number(lastFixRound.round) && lastFixRound.pushed !== true;
           let tone = 'blue';
           let label = '修复中';
           if (retryingThisFix) { tone = 'blue'; label = '重新推送中'; }
@@ -3543,18 +3678,23 @@ window.__ModuleLoader__.load({
           if (manualFix) {
             if (fix.pushed === true || outcome === 'pushed') fact = `已修复建议 ${nosText} 并推送到 PR 分支，等待复审确认`;
             else if (outcome === 'push_failed') fact = `建议 ${nosText} 的修复已提交到本地，但未能推送`;
-            else if (outcome === 'failed' || outcome === 'fix_failed') fact = `本轮手动修复未产生可提交的改动，建议 ${nosText} 仍待修复`;
+            else if (failedOutcome) fact = failedTimedOut
+              ? `本轮手动修复超时，尚未提交或推送；建议 ${nosText} 仍待修复`
+              : (failedNoChange ? `本轮手动修复未产生可提交的改动，建议 ${nosText} 仍待修复` : `本轮手动修复失败，尚未提交或推送；建议 ${nosText} 仍待修复`);
             else if (outcome === 'paused' || outcome === 'interrupted') fact = `建议 ${nosText} 的手动修复已暂停，尚未推送`;
             else if (outcome === 'cancelled') fact = `建议 ${nosText} 的手动修复已取消，尚未推送`;
             else if (outcome === 'running') fact = `正在定向修复建议 ${nosText}`;
           } else if (fix.pushed === true || outcome === 'pushed') fact = nosText ? `已修复阻塞问题 ${nosText}，并推送到 PR 分支` : '已修复阻塞问题并推送到 PR 分支';
           else if (outcome === 'push_failed') fact = nosText ? `阻塞问题 ${nosText} 的修复已提交到本地，但未能推送` : '修复已提交到本地，但未能推送';
-          else if (outcome === 'failed' || outcome === 'fix_failed') fact = '本轮修复未产生可提交的改动';
+          else if (failedOutcome) fact = failedTimedOut
+            ? '本轮修复超时，尚未提交或推送'
+            : (failedNoChange ? '本轮修复未产生可提交的改动' : '本轮修复失败，尚未提交或推送');
           else if (outcome === 'paused' || outcome === 'interrupted') fact = nosText ? `阻塞问题 ${nosText} 的修复已暂停，尚未推送` : '修复已暂停，尚未推送';
           else if (outcome === 'cancelled') fact = '本轮修复已取消，尚未推送';
           else if (outcome === 'running') fact = nosText ? `正在修复阻塞问题 ${nosText}` : '正在修复阻塞问题';
           if (retryingThisFix) fact = nosText ? `正在重新推送阻塞问题 ${nosText} 的修复提交到 PR 分支…` : '正在重新推送修复提交到 PR 分支…';
           const tags = [];
+          if (fix.engine === 'dsh' && !manualFix) tags.push(dockTag('DSH 模型修复', 'blue'));
           if (fix.commitSha) tags.push(dockTag(`提交 ${dockShortSha(fix.commitSha)}`, 'gray', true));
           if (fix.testOk === true) tags.push(dockTag('测试通过', 'green'));
           else if (fix.testOk === false) tags.push(dockTag('测试失败', 'red'));
@@ -3601,10 +3741,20 @@ window.__ModuleLoader__.load({
             const reasonShort = reason.length > 200 ? `${reason.slice(0, 200)}…` : reason;
             const now = outcome === 'push_failed'
               ? `提交 ${dockShortSha(fix.commitSha) || '（未知）'} 已保存在本地工作副本，尚未推送，也还没有经过复审；流程已停止。`
-              : (manualFix ? '建议仍未解决；流程已停止。' : '阻塞问题仍未解决；流程已停止。');
+              : (manualFix
+                ? '建议仍未解决；本轮手动修复已停止。'
+                : failedTimedOut
+                  ? '本轮修复超时终止，尚未提交或推送；阻塞问题仍未解决。'
+                  : failedNoChange
+                    ? '阻塞问题仍未解决；本轮未产生可提交的改动，流程已停止。'
+                    : '本轮修复失败，尚未提交或推送；阻塞问题仍未解决，流程已停止。');
             const next = outcome === 'push_failed'
               ? '请检查分支保护、推送权限或远端状态后，点击「重新推送」重试；本地提交会保留。远端有新提交时会先变基再普通推送，冲突时不会覆盖远端。'
-              : (manualFix ? '请查看问题详情，必要时人工修改后重新审查；也可以再次尝试修复这条建议。' : '请查看问题详情，必要时手动修复后重新审查。');
+              : (manualFix
+                ? '请查看问题详情，必要时人工修改后重新审查；也可以再次尝试修复这条建议。'
+                : failedThisFix
+                  ? '可点击「修复问题」重新执行本轮修复（沿用当前审查结论，不重新审查、不追加预算）；也可先查看问题详情或错误信息，必要时人工修改后重新审查。'
+                  : '请查看问题详情，必要时手动修复后重新审查。');
             failureBox = h('div', {
               'data-codex-review-fix-failure': outcome,
               style: {
@@ -4111,13 +4261,11 @@ window.__ModuleLoader__.load({
                 h('span', { style: { display: 'block', marginTop: 2, color: DOCK_C.muted } }, resumeInfo.meta),
               ),
             ) : null,
-            checkFixCard,
           ),
           (() => {
             if (checkFixActions) {
-              return h('div', {
-                style: { flex: 'none', display: 'flex', gap: 8, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${DOCK_C.lineSoft}` },
-              }, checkFixActions);
+              // 检查修复卡片与操作已归入「轮次与日志」分区；代码审查分区不再重复展示。
+              return null;
             }
             const buttons = [];
             const resumeButton = () => h('button', {
@@ -4147,8 +4295,12 @@ window.__ModuleLoader__.load({
             } else {
               // 修复已提交但推送失败：主按钮改为「重新推送」，保留本地修复提交并续跑复审。
               const lastFix = fixRounds.length ? fixRounds[fixRounds.length - 1] : null;
-              const canRetryPush = status === 'push_failed' && snapshot && snapshot.autoFix === true && snapshot.readOnly !== true
-                && lastFix && lastFix.status === 'push_failed' && lastFix.pushed === false && Boolean(lastFix.commitSha);
+              const manualAdvisoryPushCheckpoint = Boolean(lastFix && lastFix.mode === 'manual_advisory'
+                && lastFix.status === 'push_failed' && lastFix.pushed === false && Boolean(lastFix.commitSha));
+              const canRetryPush = snapshot && snapshot.readOnly !== true
+                && lastFix && lastFix.status === 'push_failed' && lastFix.pushed === false && Boolean(lastFix.commitSha)
+                && (status === 'push_failed' || (status === 'clean' && manualAdvisoryPushCheckpoint))
+                && (snapshot.autoFix === true || manualAdvisoryPushCheckpoint);
               if (canRetryPush) {
                 buttons.push(h('button', {
                   key: 'retry-push', type: 'button',
@@ -4158,30 +4310,38 @@ window.__ModuleLoader__.load({
                   'data-codex-review-action': 'retry-push',
                 }, actionBusy === 'retry-push' ? '正在重新推送…' : '重新推送'));
               }
-              // 仍有待处理阻塞问题且自动修复已开启时可继续：issues_found 直接沿用最新审查结论，
-              // 预算未用尽不追加；max_rounds（或待修复但预算已用尽）按每次 +3、单任务上限 10 轮追加。
-              const canContinueFix = snapshot && snapshot.autoFix === true && snapshot.readOnly !== true
-                && (status === 'max_rounds' || status === 'issues_found');
+              // 只要仍有未解决的阻塞问题，就提供统一的「修复问题」按钮：沿用当前审查结论，
+              // 一次修复全部未解决阻塞项，复审后停下等待再次点击；不受自动修复轮次上限约束。
+              // readOnly 时模型无写权限，无法修复。具体可否修复仍以服务端校验为准。
               const pendingBlocking = ledgerIssues.filter((issue) => issue && (issue.status === 'open' || issue.status === 'still_open'));
-              const autoFixesCompleted = fixRounds.filter((item) => item && item.mode !== 'manual_advisory' && item.pushed === true).length;
-              const continueBudgetExhausted = status === 'max_rounds' || autoFixesCompleted >= maxRounds;
-              const continueAdd = canContinueFix && continueBudgetExhausted
-                ? Math.min(3, Math.max(0, 10 - maxRounds)) : 0;
-              const continuePending = canContinueFix && status === 'issues_found' && pendingBlocking.length > 0
-                && (!continueBudgetExhausted || maxRounds < 10);
-              if (continuePending || continueAdd > 0) {
+              const canFixBlocking = Boolean(snapshot) && snapshot.readOnly !== true && !canRetryPush && pendingBlocking.length > 0;
+              if (canFixBlocking) {
                 buttons.push(h('button', {
-                  key: 'continue', type: 'button',
-                  title: continueAdd > 0
-                    ? `在同一任务内追加 ${continueAdd} 轮自动修复，保留问题编号与已有轮次记录`
-                    : `沿用最新一轮审查结论直接修复 ${pendingBlocking.length} 个待处理阻塞问题，不追加预算、不重新调用审查模型、不新建任务`,
+                  key: 'fix-blocking', type: 'button',
+                  title: `沿用最新一轮审查结论，一次修复全部 ${pendingBlocking.length} 个未解决的阻塞问题，复审后停下等待下一步；不追加预算、不新建任务、不受轮次上限约束`,
                   style: Object.assign(actionStyle('primary', actionDisabled), { flexBasis: '100%' }),
-                  disabled: actionDisabled, onClick: () => controlReview('continue'),
-                  'data-codex-review-action': 'continue',
-                }, actionBusy === 'continue' ? '正在继续…' : continueAdd > 0 ? `继续修复（再给 ${continueAdd} 轮）` : '继续修复'));
+                  disabled: actionDisabled, onClick: () => controlReview('fix-blocking'),
+                  'data-codex-review-action': 'fix-blocking',
+                }, actionBusy === 'fix-blocking' ? '正在修复…' : '修复问题'));
+              }
+              if (!canRetryPush && status === 'clean' && snapshot && snapshot.readOnly !== true && fixableAdvisories.length >= 2) {
+                buttons.push(h('button', {
+                  key: 'fix-all-advisories', type: 'button',
+                  title: `把最新一轮仍报告的 ${fixableAdvisories.length} 条非阻塞建议（${fixableAdvisories.map((item) => `#${item.no}`).join('、')}）交给模型一次修复，只提交一个提交并复审一次`,
+                  style: Object.assign(actionStyle(buttons.length ? 'secondary' : 'primary', actionDisabled), { flexBasis: '100%' }),
+                  disabled: actionDisabled,
+                  onClick: () => setPendingFix({
+                    kind: 'all',
+                    jobId: snapshot.jobId,
+                    issueIds: fixableAdvisories.map((item) => item.id),
+                    nos: fixableAdvisories.map((item) => item.no),
+                    titles: fixableAdvisories.map((item) => item.title ? String(item.title) : '未命名建议'),
+                  }),
+                  'data-codex-review-action': 'fix-all-advisories',
+                }, actionBusy === 'fix-all-advisories' ? '正在开始…' : `✎ 修复全部建议（${fixableAdvisories.length} 条）`));
               }
               buttons.push(h('button', {
-                key: 'restart', type: 'button', style: actionStyle(canRetryPush || continueAdd > 0 || continuePending ? 'secondary' : 'primary', actionDisabled), disabled: actionDisabled,
+                key: 'restart', type: 'button', style: actionStyle(canRetryPush || canFixBlocking ? 'secondary' : 'primary', actionDisabled), disabled: actionDisabled,
                 onClick: startReview, 'data-codex-review-action': 'restart',
               }, busy ? (snapshot ? '处理中…' : '正在审查…') : '重新审查'));
             }
@@ -4290,12 +4450,17 @@ window.__ModuleLoader__.load({
         }
 
         const logsPane = h('div', {
-          role: 'tabpanel', 'aria-label': '审查日志', 'data-codex-review-pane': 'logs',
+          role: 'tabpanel', 'aria-label': '轮次与日志', 'data-codex-review-pane': 'logs',
           style: {
             flex: '1 1 0', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column',
             overflow: 'hidden', padding: 14, boxSizing: 'border-box',
           },
         },
+          checkFixCard,
+          checkFixActions ? h('div', {
+            'data-codex-review-check-fix-actions': 'true',
+            style: { flex: 'none', display: 'flex', gap: 8, marginBottom: 12 },
+          }, checkFixActions) : null,
           h('div', {
             'data-codex-review-log-toolbar': 'true',
             style: { flex: 'none', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 },
@@ -4367,6 +4532,7 @@ window.__ModuleLoader__.load({
             options: modelOptions,
             saving: configSaving,
             error: configError,
+            ctx: ctx,
             onChange: (next) => { setReviewConfig(next); setConfigNotice(''); },
             onSave: saveReviewConfig,
           }),
@@ -4383,6 +4549,15 @@ window.__ModuleLoader__.load({
         if (settingsOpen) pane = settingsPane;
         else if (activeTab === 'logs') pane = logsPane;
 
+        const fixAll = Boolean(pendingFix && pendingFix.kind === 'all');
+        const fixDialogTitle = pendingFix
+          ? (fixAll ? `修复全部非阻塞建议（${pendingFix.nos.length} 条）` : `修复建议 #${pendingFix.no}`)
+          : '';
+        const fixDialogBody = pendingFix
+          ? (fixAll
+            ? `一次修复 ${pendingFix.nos.map((no) => `#${no}`).join('、')}：${pendingFix.titles.join('；')}`
+            : `仅修复这一条非阻塞建议：${pendingFix.title}`)
+          : '';
         const fixDialog = pendingFix ? h('div', {
           'data-codex-review-fix-modal': 'true',
           style: {
@@ -4401,10 +4576,12 @@ window.__ModuleLoader__.load({
               border: `1px solid ${DOCK_C.line}`, boxShadow: '0 12px 32px rgba(15, 23, 42, 0.26)',
             },
           },
-            h('div', { id: 'codex-review-fix-dialog-title', style: { fontSize: 13, fontWeight: 700, color: DOCK_C.text } }, `修复建议 #${pendingFix.no}`),
-            h('div', { style: { marginTop: 8, fontSize: 11.5, lineHeight: 1.6, color: DOCK_C.text, wordBreak: 'break-word' } }, `仅修复这一条非阻塞建议：${pendingFix.title}`),
+            h('div', { id: 'codex-review-fix-dialog-title', style: { fontSize: 13, fontWeight: 700, color: DOCK_C.text } }, fixDialogTitle),
+            h('div', { style: { marginTop: 8, fontSize: 11.5, lineHeight: 1.6, color: DOCK_C.text, wordBreak: 'break-word' } }, fixDialogBody),
             h('div', { style: { marginTop: 8, fontSize: 11, lineHeight: 1.65, color: DOCK_C.muted } }, '模型修改代码 → 运行已配置的测试命令 → 提交并推送到 PR 源分支 → 自动复审'),
-            h('div', { style: { marginTop: 6, fontSize: 10.5, lineHeight: 1.6, color: DOCK_C.muted } }, '不会自动合并 PR，也不会改动其他未选中的建议。'),
+            h('div', { style: { marginTop: 6, fontSize: 10.5, lineHeight: 1.6, color: DOCK_C.muted } }, fixAll
+              ? '不会自动合并 PR；一次修复只产生一个提交与一轮复审，部分建议未解决时仍保持非阻塞，不影响合并。'
+              : '不会自动合并 PR，也不会改动其他未选中的建议。'),
             h('div', { style: { marginTop: 12, display: 'flex', justifyContent: 'flex-end', gap: 8 } },
               h('button', {
                 type: 'button', 'data-codex-review-action': 'fix-advisory-cancel',
@@ -4415,17 +4592,17 @@ window.__ModuleLoader__.load({
                 },
               }, '取消'),
               h('button', {
-                type: 'button', 'data-codex-review-action': 'fix-advisory-confirm',
+                type: 'button', 'data-codex-review-action': fixAll ? 'fix-all-advisories-confirm' : 'fix-advisory-confirm',
                 disabled: Boolean(actionBusy),
-                onClick: () => controlFixAdvisory(pendingFix),
+                onClick: () => (fixAll ? controlFixAllAdvisories(pendingFix) : controlFixAdvisory(pendingFix)),
                 style: {
                   padding: '5px 12px', borderRadius: 6, border: `1px solid ${DOCK_C.accent}`, background: DOCK_C.accent,
                   color: '#ffffff', fontSize: 11.5, fontWeight: 650, fontFamily: 'inherit',
                   cursor: actionBusy ? 'not-allowed' : 'pointer', opacity: actionBusy ? 0.6 : 1,
                 },
-              }, actionBusy === `fix-advisory:${pendingFix.no}`
+              }, (fixAll ? actionBusy === 'fix-all-advisories' : actionBusy === `fix-advisory:${pendingFix.no}`)
                 ? '正在开始…'
-                : (pendingFix.label === '再次修复' ? '再次修复' : '开始修复'))
+                : (fixAll ? '开始批量修复' : (pendingFix.label === '再次修复' ? '再次修复' : '开始修复')))
             )
           )
         ) : null;
@@ -4445,7 +4622,7 @@ window.__ModuleLoader__.load({
             },
           },
             tabButton('review', '代码审查'),
-            tabButton('logs', '审查日志', logCount),
+            tabButton('logs', '轮次与日志', logCount),
             h('button', {
               type: 'button',
               onClick: () => { setSettingsOpen((open) => !open); setConfigNotice(''); },

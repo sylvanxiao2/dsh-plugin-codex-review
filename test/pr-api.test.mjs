@@ -463,6 +463,55 @@ try {
     }
   }
 
+  // 7c. 「修复全部建议」动作：校验 issueIds，分发 fix-all-advisories，并映射 409/404。
+  {
+    const calls = [];
+    const fake = {
+      async fixAllAdvisoriesPr(url, target) {
+        calls.push({ url, ...target });
+        return { jobId: 'pr-same', status: 'running', phase: 'preparing' };
+      },
+      getReviewConfig() { return { maxRounds: 3 }; },
+    };
+    const { server, base } = await listen(createPrApiHandler(fake));
+    try {
+      const url = 'https://github.com/acme/demo/pull/152';
+      const request = { action: 'fix-all-advisories', url, jobId: 'pr-same', issueIds: ['i1', 'i2'] };
+      const ok = await call(base, { body: request });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json.ok, true);
+      assert.equal(ok.json.snapshot.status, 'running');
+      assert.deepEqual(calls, [{ url, jobId: 'pr-same', issueIds: ['i1', 'i2'] }]);
+
+      for (const bad of [undefined, null, [], 'i1', ['i1', 2], ['i1', ''], ['i1', 'x'.repeat(161)]]) {
+        const invalid = await call(base, { body: { ...request, issueIds: bad } });
+        assert.equal(invalid.status, 400, `issueIds=${JSON.stringify(bad)} must be rejected`);
+        assert.equal(invalid.json.error.code, 'invalid_request');
+      }
+      for (const bad of [undefined, '', 42]) {
+        const invalid = await call(base, { body: { ...request, jobId: bad } });
+        assert.equal(invalid.status, 400, `jobId=${String(bad)} must be rejected`);
+      }
+      assert.equal(calls.length, 1, 'invalid targets must not reach the service');
+
+      fake.fixAllAdvisoriesPr = async () => {
+        throw new Error('只有当前审查已通过、没有待处理阻塞问题时，才能手动修复非阻塞建议。');
+      };
+      const conflict = await call(base, { body: request });
+      assert.equal(conflict.status, 409);
+      assert.equal(conflict.json.error.code, 'conflict');
+
+      fake.fixAllAdvisoriesPr = async () => {
+        throw new Error('没有找到这条建议：它可能不是非阻塞建议，或已被解决。');
+      };
+      const missing = await call(base, { body: request });
+      assert.equal(missing.status, 404);
+      pass('fix-all-advisories validates issueIds, dispatches to fixAllAdvisoriesPr and maps 409/404');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
   // 8. Static client contract: automatic entry uses the API, not slash commands, and never blocks with a backdrop.
   {
     const client = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');

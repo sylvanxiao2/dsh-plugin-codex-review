@@ -222,6 +222,83 @@ assert.match(patchText, /model: ''/);
 assert.doesNotMatch(patchText, /glm-5\.3/);
 console.log('PASS Codex preset leaves model to local CLI configuration');
 
+// Local auto-fix: Codex exits cleanly without touching files; auto mode must let DSH retry
+// in the same round instead of stopping with “no file changes”.
+{
+  let localFixCalls = 0;
+  let localReviewCalls = 0;
+  const localFallbackLlm = {
+    async *stream(request) {
+      let value;
+      if (request.system.includes('propose precise text replacements')) {
+        localFixCalls += 1;
+        value = JSON.stringify({
+          summary: '把减法改回加法',
+          edits: [{ file: 'math.js', oldText: '  return a - b;', newText: '  return a + b;' }],
+        });
+      } else {
+        localReviewCalls += 1;
+        value = JSON.stringify({ verdict: 'clean', summary: 'DSH 回退修复后复审通过。', findings: [] });
+      }
+      yield { type: 'text-delta', index: 0, text: value };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+  const service7 = new ReviewService({
+    config: { engine: 'auto' }, llm: localFallbackLlm, stateRoot: path.join(root, 'state8'),
+    logger: { warn() {}, error: console.error },
+  });
+  service7.resolveCodexExecutable = async () => 'C:/fake/codex.exe';
+  service7.runReview = async () => ({
+    verdict: 'issues', summary: 'Codex 发现阻塞问题。',
+    findings: [{ severity: 'high', title: 'add 返回了差值', file: 'math.js', line: 2, description: 'add(3,2) 返回 1 而不是 5。', suggestion: '改为 a + b。' }],
+  });
+  service7.runCodex = async () => ({ code: 0, stdout: '无需改动', stderr: '', timedOut: false, aborted: false });
+  try {
+    const started7 = await service7.start({
+      repoPath: repo, scope: 'uncommitted', targetBranch: 'main', autoFix: true, maxRounds: 3,
+      modelSelection: { provider: 'fake-provider', model: 'fake-model' },
+    });
+    assert.equal(started7.engine, 'codex');
+    const final7 = await service7.status(repo, { waitSeconds: 15 });
+    assert.equal(final7.status, 'clean', JSON.stringify({ status: final7.status, error: final7.error, logs: final7.logs.slice(-6) }));
+    assert.equal(final7.engine, 'dsh');
+    assert.equal(final7.lastEngineFallback?.kind, 'runtime');
+    assert.match(final7.lastEngineFallback?.reason || '', /Codex 修复轮次未产生任何文件改动/);
+    assert.equal(final7.commits.length, 0);
+    assert.equal(localFixCalls, 1);
+    // 修复把工作区恢复成与 HEAD 一致，因此无需提交也无需再调用审查模型。
+    assert.equal(localReviewCalls, 0);
+    assert.match(await fs.readFile(path.join(repo, 'math.js'), 'utf8'), /return a \+ b;/);
+    assert.ok(final7.logs.some((line) => /Codex 修复轮次未产生任何文件改动.*自动回退 DSH 模型/.test(line)));
+    console.log('PASS local auto-fix falls back to DSH after Codex made no file changes');
+  } finally {
+    service7.dispose();
+  }
+}
+
+// A partial Codex edit may already exist, so DSH must explicitly confirm it is complete.
+{
+  const responseService = new ReviewService({ stateRoot: path.join(root, 'state9') });
+  const job = { repoPath: repo, logs: [] };
+  const partialWork = { resumingPartialWork: true };
+  for (const response of [{ summary: 'Cannot finish' }, { edits: 'invalid' }, { edits: null }]) {
+    responseService.callDshModel = async () => JSON.stringify(response);
+    await assert.rejects(responseService.runDshFix(job, 1, [], partialWork), /edits 数组/);
+  }
+  for (const confirmation of [undefined, false, 'true']) {
+    responseService.callDshModel = async () => JSON.stringify({ edits: [], existingFixComplete: confirmation });
+    await assert.rejects(responseService.runDshFix(job, 1, [], partialWork), /未提出可应用的代码修改/);
+  }
+  responseService.callDshModel = async () => JSON.stringify({
+    edits: [], existingFixComplete: true, summary: 'All targeted findings are resolved',
+  });
+  assert.equal(await responseService.runDshFix(job, 1, [], partialWork), 'All targeted findings are resolved');
+  await assert.rejects(responseService.runDshFix(job, 1, []), /未提出可应用的代码修改/);
+  responseService.dispose();
+  console.log('PASS DSH fallback requires explicit confirmation before accepting empty edits');
+}
+
 service.dispose();
 service2.dispose();
 service3.dispose();

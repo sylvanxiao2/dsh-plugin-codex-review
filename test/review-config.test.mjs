@@ -226,6 +226,10 @@ try {
     assert.match(client, /'data-codex-review-rounds-preset': String\(n\)/);
     assert.match(client, /saved\.maxRounds/);
     assert.doesNotMatch(client, /选择审查模型并同步修改当前对话模型/);
+    assert.ok(client.includes('跟随当前会话'), 'chip still exposes the follow-session state');
+    assert.ok(client.includes('selectedProvider}/${selectedModel}'), 'chip still shows the saved DSH selection');
+    assert.ok(client.includes('props.onSave(config)'), 'only the save button writes the Host config');
+    assert.ok(client.includes("const update = (patch) => props.onChange(Object.assign({}, config, patch));"), 'draft changes never auto-save');
     pass('client exposes model settings in both panels');
   }
 
@@ -235,19 +239,36 @@ try {
     const client = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
     assert.match(client, /binding\.props\.sessionId/);
     assert.match(client, /loadReviewModelOptions\(ctx, sessionId\)/);
+    assert.ok(client.includes('providerLabel,'), 'directory options carry the group label');
+    assert.ok(client.includes('modelLabel,'), 'directory options carry the model label');
     pass('PR drawer resolves session id from uiSession props');
   }
 
-  // 7. Native select popups must use DSH theme aliases on both the control and
-  // its options; otherwise light text is painted on the OS default white menu.
+  // 7. Native select popups must be opaque, theme-aware and never fall back to
+  // the OS white menu. Codex uses a real select with an opt-in custom model ID.
   {
     const client = await fs.readFile(new URL('../client.js', import.meta.url), 'utf8');
     assert.match(client, /--dsw-alias-label-primary, CanvasText/);
-    assert.match(client, /--dsw-alias-bg-layer-2, Canvas/);
-    assert.match(client, /h\('option', \{ value: 'auto', style: optionStyle \}/);
-    assert.match(client, /h\('option', \{ value: '', style: optionStyle \}/);
-    assert.match(client, /value: option\.key, style: optionStyle/);
-    pass('model pickers use theme-aware select and option styles');
+    assert.match(client, /--dsw-alias-bg-overlay, Canvas/);
+    assert.ok(client.includes('background: fieldBackground, backgroundColor: fieldBackground, colorScheme,'), 'select itself is opaque');
+    assert.ok(client.includes("'aria-label': '选择 DSH 审查模型'"), 'DSH keeps one combined provider/model select');
+    assert.ok(client.includes("h('option', { value: '', style: optionStyle }, '跟随当前会话模型')"), 'follow-session option is preserved');
+    assert.ok(client.includes('style: optgroupStyle'), 'optgroups use the same explicit opaque styling');
+    assert.ok(client.includes('value: option.key, style: optionStyle'), 'catalog options use the same explicit opaque styling');
+    assert.ok(client.includes('已保存值，不在目录'), 'saved values missing from the catalog remain readable');
+    assert.ok(client.includes('目录为空或暂不可用'), 'empty catalog has an explicit hint');
+    assert.ok(client.includes('读取模型目录中…'), 'loading state is still distinguishable');
+    assert.ok(client.includes('目录暂不可用（加载失败）'), 'failed catalog load is distinguishable');
+    assert.ok(client.includes('function nativeSelectColorScheme(ctx)'), 'color scheme is derived from DSH');
+    assert.ok(client.includes("ctx.get('theme')"), 'theme service is optional');
+    assert.ok(client.includes('getTheme()'), 'theme snapshot is read safely');
+    assert.ok(client.includes("return 'light dark';"), 'OS fallback stays only for missing theme data');
+    assert.ok(client.includes("'aria-label': '选择 Codex 模型'"), 'Codex model is a select by default');
+    assert.ok(client.includes("'跟随 Codex CLI 默认（不传 -m）'"), 'empty Codex option matches the CLI default');
+    assert.ok(client.includes("'自定义模型 ID…'"), 'custom ID is opt-in');
+    assert.ok(client.includes("codexCustom ? h('input'"), 'custom input only appears after opt-in');
+    assert.ok(client.includes('codexModelInvalid'), 'custom ID whitespace validation is preserved');
+    pass('model pickers use opaque theme-aware options and Codex select');
   }
 } catch (error) {
   console.error(error);

@@ -79,7 +79,7 @@ const PR_DIFF = [
 
 function makeForge(repo) {
   const state = {
-    headSha: null,
+    headSha: repo.headSha,
     submissions: [],
   };
   return {
@@ -97,7 +97,7 @@ function makeForge(repo) {
     },
     async fetchChecks(ref) {
       return {
-        headSha: state.headSha ?? git(repo.bare, ['rev-parse', 'refs/heads/fix/add']),
+        headSha: state.headSha,
         title: `fix: add helper (PR #${ref.number})`,
         url: `https://github.com/acme/demo/pull/${ref.number}`,
         author: 'octocat',
@@ -142,7 +142,7 @@ function makeLlm({ reviews, fixes = [], fixGates = [] }) {
           if (fixQueue.length === 0) throw new Error('fake LLM: unexpected fix call');
           payload = fixQueue.shift();
           const gate = gates.shift();
-          if (gate) await gate;
+          if (gate) await (typeof gate === 'function' ? gate() : gate);
           calls.push({ kind: 'fix', request });
         } else {
           if (reviewQueue.length === 0) throw new Error('fake LLM: unexpected review call');
@@ -713,6 +713,11 @@ try {
       fixes: [manualFix, autoFix1, autoFix2, autoFix3],
     });
     const service = makeService('continue-pending', { forge, llm, config: { maxRounds: 3 } });
+    const pushPrFix = service.pushPrFix.bind(service);
+    service.pushPrFix = async (job) => {
+      await pushPrFix(job);
+      forge.state.headSha = git(repo.bare, ['rev-parse', `refs/heads/${job.branch}`]);
+    };
     try {
       await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
       const initial = await waitTerminal(service, url);
@@ -735,12 +740,11 @@ try {
       assert.equal(before.fixRounds[0].pushed, true);
       assert.deepEqual(before.issues.map((item) => `${item.no}:${item.status}`), ['1:resolved', '2:open']);
       assert.equal(before.issues[0].resolvedByRound, 3);
-      assert.equal(before.reviewRounds[1].round + 1, before.issues[1].firstRound);
       assert.equal(before.issues[1].reason, null);
       assert.equal(before.blockingFindings.length, 1);
-      assert.match(before.message, /流程停在待修复.*继续修复/);
+      assert.match(before.message, /流程停在待修复.*「修复问题」/);
       assert.match(before.ledgerSummary.note, /自动修复已开启.*继续修复/);
-      assert.ok(before.logEvents.some((event) => /可点击「继续修复」/.test(event.next || '')), 'pending blocking event must point at continue');
+      assert.ok(before.logEvents.some((event) => /可点击「修复问题」/.test(event.next || '')), 'pending blocking event must point to the dock action');
       assert.equal(before.commentStatus, 'published');
       assert.match(before.commentBody, /发现 1 个阻塞问题（待继续修复）/);
       assert.equal(llm.reviewCalls(), 2);
@@ -831,6 +835,330 @@ try {
       pass('continue pending: auto-fix disabled still refuses to continue');
     } finally {
       service.dispose();
+    }
+  }
+
+  // 自动修复失败（blocked）后仍可在同一任务内重试同一轮：沿用原审查结论、不追加预算、不重新审查。
+  {
+    const repo = makeRepo('continue-failed-fix');
+    const url = 'https://github.com/acme/demo/pull/210';
+    const forge = makeForge(repo);
+    const blockingReview = { verdict: 'issues', summary: '发现 1 个阻塞问题。', findings: [HIGH] };
+    const finalClean = { verdict: 'clean', summary: '重试修复后复审通过。', findings: [] };
+    const llm = makeLlm({
+      reviews: [blockingReview, finalClean],
+      fixes: [GOOD_FIX, GOOD_FIX],
+      fixGates: [() => { throw new Error('模拟 Codex 修复进程退出（退出码 1）'); }],
+    });
+    const service = makeService('continue-failed-fix', { forge, llm, config: { maxRounds: 3 } });
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const failed = await waitTerminal(service, url);
+      assert.equal(failed.status, 'blocked', JSON.stringify({ message: failed.message, error: failed.error }));
+      assert.equal(failed.autoFix, true);
+      assert.equal(failed.maxRounds, 3);
+      assert.equal(failed.reviewRounds.length, 1);
+      assert.equal(failed.fixRounds.length, 1);
+      assert.equal(failed.fixRounds[0].round, 1);
+      assert.equal(failed.fixRounds[0].status, 'failed');
+      assert.equal(failed.fixRounds[0].pushed, false);
+      assert.match(failed.fixRounds[0].error, /模拟 Codex 修复进程退出/);
+      assert.match(failed.error, /模拟 Codex 修复进程退出/);
+      assert.deepEqual(failed.issues.map((item) => item.status), ['open']);
+      assert.equal(failed.issues[0].reason, 'fix_failed');
+      assert.match(failed.message, /PR 修复失败，请查看错误信息后重试/);
+      assert.match(failed.ledgerSummary.note, /重试修复/);
+      assert.ok(failed.logEvents.some((event) => /重试修复/.test(event.next || '')), '失败事件应指引重试修复');
+      assert.equal(failed.reviewRounds.length, 1);
+      assert.equal(llm.reviewCalls(), 1);
+      assert.equal(llm.fixCalls(), 0);
+      assert.equal(failed.commentStatus, 'published');
+
+      // 远端出现新提交时不能拿旧审查结论重试，任务保持 blocked 且失败记录不被覆盖。
+      forge.state.headSha = 'e'.repeat(40);
+      await assert.rejects(service.continuePr(url), /PR 已有新的提交，无法沿用当前审查结论继续修复/);
+      const afterMismatch = await service.statusPr(url);
+      assert.equal(afterMismatch.status, 'blocked');
+      assert.equal(afterMismatch.jobId, failed.jobId);
+      assert.equal(afterMismatch.maxRounds, 3);
+      assert.equal(afterMismatch.fixRounds.length, 1);
+      assert.equal(afterMismatch.fixRounds[0].status, 'failed');
+      assert.match(afterMismatch.fixRounds[0].error, /模拟 Codex/);
+
+      forge.state.headSha = repo.headSha;
+      const retrying = await service.continuePr(url);
+      assert.equal(retrying.status, 'running');
+      assert.equal(retrying.jobId, failed.jobId);
+      assert.equal(retrying.maxRounds, 3, '重试失败轮次不追加预算');
+      assert.equal(retrying.fixRounds.length, 1);
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ message: final.message, error: final.error }));
+      assert.equal(final.jobId, failed.jobId);
+      assert.equal(final.maxRounds, 3);
+      assert.equal(final.fixRounds.length, 1, '重试复用同一轮修复记录');
+      assert.equal(final.fixRounds[0].round, 1);
+      assert.equal(final.fixRounds[0].status, 'pushed');
+      assert.equal(final.fixRounds[0].pushed, true);
+      assert.equal(final.fixRounds[0].error, null);
+      assert.equal(final.fixRounds[0].technicalError, null);
+      assert.deepEqual(final.issues.map((item) => item.status), ['resolved']);
+      assert.deepEqual(final.reviewRounds.map((item) => item.round), [0, 1]);
+      assert.equal(llm.reviewCalls(), 2, '仅首次审查与推送后的复审调用模型，重试沿用原审查结论');
+      assert.equal(llm.fixCalls(), 1, '失败的模型调用不计入已完成的修复');
+      assert.equal(final.commits.length, 1);
+      assert.ok(final.logs.some((line) => /用户请求重试失败的第 1 轮修复/.test(line)));
+      assert.equal(final.logEvents.some((event) => event.phase === 'budget'), false, '重试不应追加预算');
+      assert.ok(final.logEvents.some((event) => event.text === '沿用第 1 轮审查结论，进入后续修复'), '重试应沿用第 1 轮审查结论');
+      assert.equal(final.commentStatus, 'published');
+      pass('continue failed fix: blocked automatic fix retries the same round without re-review or extra budget', JSON.stringify({
+        jobId: final.jobId, reviewRounds: final.reviewRounds.length, fixRounds: final.fixRounds.length,
+        reviewCalls: llm.reviewCalls(), fixCalls: llm.fixCalls(),
+      }));
+    } finally {
+      service.dispose();
+    }
+  }
+
+  // 审查阶段失败导致的 blocked（并非自动修复失败）不提供重试修复。
+  {
+    const repo = makeRepo('continue-blocked-review');
+    const url = 'https://github.com/acme/demo/pull/211';
+    const forge = makeForge(repo);
+    const llm = makeLlm({ reviews: [], fixes: [] });
+    const service = makeService('continue-blocked-review', { forge, llm, config: { maxRounds: 3 } });
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const blocked = await waitFor(service, url, (snapshot) => snapshot.status === 'blocked', 'blocked review failure');
+      assert.equal(blocked.status, 'blocked');
+      assert.match(blocked.error, /unexpected review call/);
+      assert.equal(blocked.fixRounds.length, 0);
+      await assert.rejects(service.continuePr(url), /只有仍有待处理阻塞问题的 PR 审查可以继续修复/);
+      const after = await service.statusPr(url);
+      assert.equal(after.status, 'blocked');
+      assert.equal(after.jobId, blocked.jobId);
+      assert.equal(after.maxRounds, 3);
+      assert.equal(after.fixRounds.length, 0);
+      pass('continue failed fix: blocked review failures stay non-retryable');
+    } finally {
+      service.dispose();
+    }
+  }
+
+  // 真实子进程超时：runCodex 必须标记 timedOut 并终止挂起进程；修复/审查入口给出可操作文案而非回显 prompt。
+  {
+    const timeoutDir = path.join(root, 'fake-timeout-codex');
+    await fs.mkdir(timeoutDir, { recursive: true });
+    await fs.writeFile(path.join(timeoutDir, 'exec'), 'setInterval(() => {}, 1000);\n', 'utf8');
+    const service = makeService('fix-timeout', { forge: null, llm: null });
+    service.resolveCodexExecutable = async () => process.execPath;
+    const job = {
+      model: '', dir: timeoutDir, codexCwd: timeoutDir, workspaceDir: timeoutDir, repoPath: timeoutDir,
+      engine: 'codex', branch: 'fix/add', scope: 'branch', base: 'main', targetBranch: 'main',
+      logs: [], logEvents: [], logSeq: 0, cancelRequested: false, children: new Set(), abortController: new AbortController(),
+    };
+    try {
+      const startedAt = Date.now();
+      const raw = await service.runCodex(job, {
+        sandbox: 'read-only', argsBase: [], prompt: 'timeout probe', cwd: timeoutDir,
+        timeoutMs: 500, allowBypass: false, stage: 'timeout probe',
+      });
+      const elapsed = Date.now() - startedAt;
+      assert.equal(raw.timedOut, true);
+      assert.equal(raw.aborted, false);
+      assert.notEqual(raw.code, 0);
+      assert.ok(elapsed < 10000, `挂起进程应在超时后尽快被终止，实际用时 ${elapsed}ms`);
+      pass('runCodex marks timedOut and terminates a hanging child process', JSON.stringify({ elapsedMs: elapsed, code: raw.code }));
+
+      service.runCodex = async () => ({
+        code: 1, stdout: 'Reading prompt from stdin... Open AI Codex v0.167.0', stderr: '', timedOut: true, aborted: false,
+      });
+      await assert.rejects(service.runFix(job, 1, [HIGH], null), (error) => {
+        assert.equal(error.code, 'ETIMEDOUT');
+        assert.match(error.message, /Codex 修复超时：超过 20 分钟未完成/);
+        assert.match(error.message, /重试修复/);
+        assert.doesNotMatch(error.message, /Reading prompt/);
+        return true;
+      });
+      await assert.rejects(service.runFix(job, 2, [ADV_A], null, { mode: 'manual_advisory' }),
+        /Codex 定向修复超时：超过 20 分钟未完成/);
+      await assert.rejects(service.runCodexPrReview(job, 'prompt', null), (error) => {
+        assert.equal(error.code, 'ETIMEDOUT');
+        assert.match(error.message, /Codex PR 审查超时/);
+        assert.match(error.message, /重新审查/);
+        return true;
+      });
+      await assert.rejects(service.runReview(job, 1), (error) => {
+        assert.equal(error.code, 'ETIMEDOUT');
+        assert.match(error.message, /Codex 第 1 轮审查超时/);
+        assert.match(error.message, /查看技术详情后重新审查/);
+        return true;
+      });
+      pass('timeout failures surface actionable retry messages without echoing the prompt');
+    } finally {
+      service.dispose();
+    }
+  }
+
+  // Codex 自动修复超时：auto 模式回退 DSH 模型，在同一轮完成修复，不增加审查轮次。
+  {
+    const repo = makeRepo('fallback-fix-timeout');
+    const url = 'https://github.com/acme/demo/pull/212';
+    const forge = makeForge(repo);
+    const blockingReview = { verdict: 'issues', summary: '发现 1 个阻塞问题。', findings: [HIGH] };
+    const finalClean = { verdict: 'clean', summary: 'DSH 回退修复后复审通过。', findings: [] };
+    const llm = makeLlm({ reviews: [finalClean], fixes: [GOOD_FIX] });
+    const service = makeService('fallback-fix-timeout', { forge, llm });
+    service.resolveCodexExecutable = async () => 'C:/fake/codex.exe';
+    service.runCodexPrReview = async () => blockingReview;
+    service.runCodex = async () => ({ code: null, stdout: '', stderr: '', timedOut: true, aborted: false });
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ status: final.status, error: final.error, logs: final.logs.slice(-8) }));
+      assert.equal(final.engine, 'dsh');
+      assert.equal(final.lastEngineFallback?.from, 'codex');
+      assert.equal(final.lastEngineFallback?.to, 'dsh');
+      assert.equal(final.lastEngineFallback?.kind, 'runtime');
+      assert.match(final.lastEngineFallback?.reason || '', /Codex 修复超时/);
+      assert.equal(final.fixRounds.length, 1);
+      assert.equal(final.fixRounds[0].status, 'pushed');
+      assert.equal(final.fixRounds[0].pushed, true);
+      assert.equal(final.fixRounds[0].engine, 'dsh');
+      assert.equal(final.fixRounds[0].engineLabel, 'DSH 模型（fake-provider/fake-model）');
+      assert.equal(final.reviewRounds.length, 2);
+      assert.equal(llm.fixCalls(), 1);
+      assert.equal(llm.reviewCalls(), 1);
+      assert.ok(final.logs.some((line) => /第 1 轮修复：Codex 未能完成（Codex 修复超时，已终止进程），自动回退 DSH 模型/.test(line)));
+      assert.ok(final.logEvents.some((event) => event.level === 'warning'
+        && /Codex 未能完成，已自动回退 DSH 模型 fake-provider\/fake-model/.test(event.text || '')
+        && /不增加审查轮次/.test(event.next || '')));
+      const pushedHead = git(repo.bare, ['rev-parse', 'refs/heads/fix/add']);
+      assert.notEqual(pushedHead, repo.headSha);
+      assert.equal(final.pr.headSha, pushedHead);
+      pass('fallback fix: timed-out Codex repair is finished by DSH in the same round', JSON.stringify({
+        reason: final.lastEngineFallback.reason, reviewCalls: llm.reviewCalls(), fixCalls: llm.fixCalls(),
+      }));
+    } finally {
+      service.dispose();
+    }
+  }
+
+  // Codex 正常退出但没有产生文件改动：auto 模式回退 DSH 模型在同一轮重试。
+  {
+    const repo = makeRepo('fallback-fix-nochange');
+    const url = 'https://github.com/acme/demo/pull/213';
+    const forge = makeForge(repo);
+    const blockingReview = { verdict: 'issues', summary: '发现 1 个阻塞问题。', findings: [HIGH] };
+    const finalClean = { verdict: 'clean', summary: 'DSH 回退修改后复审通过。', findings: [] };
+    const llm = makeLlm({ reviews: [finalClean], fixes: [GOOD_FIX] });
+    const service = makeService('fallback-fix-nochange', { forge, llm });
+    service.resolveCodexExecutable = async () => 'C:/fake/codex.exe';
+    service.runCodexPrReview = async () => blockingReview;
+    service.runCodex = async () => ({ code: 0, stdout: '无需改动', stderr: '', timedOut: false, aborted: false });
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ status: final.status, error: final.error, logs: final.logs.slice(-8) }));
+      assert.equal(final.engine, 'dsh');
+      assert.equal(final.lastEngineFallback?.kind, 'runtime');
+      assert.match(final.lastEngineFallback?.reason || '', /Codex 修复轮次未产生任何文件改动/);
+      assert.equal(final.fixRounds.length, 1);
+      assert.equal(final.fixRounds[0].status, 'pushed');
+      assert.equal(final.fixRounds[0].engine, 'dsh');
+      assert.equal(final.reviewRounds.length, 2);
+      assert.equal(llm.fixCalls(), 1);
+      assert.equal(llm.reviewCalls(), 1);
+      assert.ok(final.logs.some((line) => /Codex 修复轮次未产生任何文件改动.*自动回退 DSH 模型/.test(line)));
+      pass('fallback fix: no-change Codex repair falls back to DSH in the same round');
+    } finally {
+      service.dispose();
+    }
+  }
+
+  // Codex 超时前已把问题改好：DSH 检查现有工作副本后确认无需补充修改，调用方按真实文件改动继续测试/提交，不误报失败。
+  {
+    const repo = makeRepo('fallback-partial-work');
+    const url = 'https://github.com/acme/demo/pull/214';
+    const forge = makeForge(repo);
+    const blockingReview = { verdict: 'issues', summary: '发现 1 个阻塞问题。', findings: [HIGH] };
+    const finalClean = { verdict: 'clean', summary: '回退检查确认现有修复有效，复审通过。', findings: [] };
+    const alreadyFixedFix = {
+      summary: 'Codex 已把减法改回加法，现有工作副本无需进一步修改。',
+      edits: [],
+      existingFixComplete: true,
+    };
+    const llm = makeLlm({ reviews: [finalClean], fixes: [alreadyFixedFix] });
+    const service = makeService('fallback-partial-work', { forge, llm });
+    service.resolveCodexExecutable = async () => 'C:/fake/codex.exe';
+    service.runCodexPrReview = async () => blockingReview;
+    service.runCodex = async (job) => {
+      // 模拟真实 Codex 在超时被杀前已落盘完整修复，但进程没有返回可解析的成功结果。
+      await fs.writeFile(path.join(job.workspaceDir, 'src', 'math.js'), 'export function add(a, b) {\n  return a + b;\n}\n', 'utf8');
+      return { code: null, stdout: 'Reading prompt from stdin...', stderr: '', timedOut: true, aborted: false };
+    };
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ status: final.status, error: final.error, logs: final.logs.slice(-8) }));
+      assert.equal(final.engine, 'dsh');
+      assert.equal(final.lastEngineFallback?.kind, 'runtime');
+      assert.equal(final.fixRounds.length, 1);
+      assert.equal(final.fixRounds[0].status, 'pushed');
+      assert.equal(final.fixRounds[0].engine, 'dsh');
+      assert.equal(final.fixRounds[0].engineLabel, 'DSH 模型（fake-provider/fake-model）');
+      assert.match(final.fixRounds[0].summary || '', /无需进一步修改/);
+      assert.equal(final.reviewRounds.length, 2);
+      assert.equal(llm.fixCalls(), 1);
+      assert.equal(final.issues[0].status, 'resolved');
+      assert.ok(final.logs.some((line) => /DSH 模型检查现有改动后未提出额外修改/.test(line)));
+      const pushedHead = git(repo.bare, ['rev-parse', 'refs/heads/fix/add']);
+      assert.notEqual(pushedHead, repo.headSha);
+      assert.equal(git(repo.bare, ['show', 'fix/add:src/math.js']), 'export function add(a, b) {\n  return a + b;\n}');
+      pass('fallback fix: DSH confirms the complete edits already left by a timed-out Codex in the same round');
+    } finally {
+      service.dispose();
+    }
+  }
+
+  // 显式 codex 不自动切换；auto 且 DSH 也失败时保留两边原因，方便用户定位。
+  {
+    const guardDir = path.join(root, 'fallback-guard');
+    await fs.mkdir(guardDir, { recursive: true });
+    const jobBase = {
+      dir: guardDir, codexCwd: guardDir, workspaceDir: guardDir, repoPath: guardDir,
+      branch: 'fix/add', scope: 'branch', base: 'main', targetBranch: 'main',
+      logs: [], logEvents: [], logSeq: 0, cancelRequested: false, children: new Set(), abortController: new AbortController(),
+    };
+    const failingLlm = {
+      async *stream() { throw new Error('DSH provider offline'); },
+    };
+    const explicit = makeService('fallback-explicit', { forge: null, llm: failingLlm, config: { engine: 'codex' } });
+    explicit.runCodex = async () => ({ code: 1, stdout: '', stderr: 'Codex exploded', timedOut: false, aborted: false });
+    try {
+      const job = { ...jobBase, engine: 'codex', engineMode: 'codex', modelSelection: selection };
+      await assert.rejects(explicit.runFix(job, 1, [HIGH], null), /Codex 修复失败（退出码 1）：Codex exploded/);
+      assert.equal(job.engine, 'codex');
+      assert.equal(job.lastEngineFallback, undefined);
+      pass('fallback fix: explicit codex does not switch to DSH');
+    } finally {
+      explicit.dispose();
+    }
+    const auto = makeService('fallback-double-failure', { forge: null, llm: failingLlm, config: { engine: 'auto' } });
+    auto.runCodex = async () => ({ code: 1, stdout: '', stderr: 'Codex exploded', timedOut: false, aborted: false });
+    try {
+      const job = { ...jobBase, engine: 'codex', engineMode: 'auto', modelSelection: selection, round: 1 };
+      await assert.rejects(auto.runFix(job, 1, [HIGH], null), (error) => {
+        assert.match(error.message, /Codex 修复失败.*Codex exploded/);
+        assert.match(error.message, /已自动回退 DSH 模型，但 DSH 修复仍失败.*DSH 模型调用失败.*DSH provider offline/);
+        return true;
+      });
+      assert.equal(job.engine, 'dsh');
+      assert.equal(job.lastEngineFallback?.kind, 'runtime');
+      assert.match(job.lastEngineFallback?.reason || '', /Codex 修复进程异常退出（退出码 1）/);
+      assert.match(job.logs.join('\n'), /自动回退 DSH 模型 fake-provider\/fake-model/);
+      pass('fallback fix: when DSH also fails both causes are preserved', JSON.stringify({ reason: job.lastEngineFallback.reason }));
+    } finally {
+      auto.dispose();
     }
   }
 

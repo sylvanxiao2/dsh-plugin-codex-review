@@ -29,8 +29,22 @@
   - 新增/调整 `client.js` 渲染代码后，除静态 TDZ 测试外，必须真实 DSH 渲染复验。
   - 不能用“静态检查通过/模拟单测通过/原型通过”替代真实运行时验证；凡是 React/DSH 客户端渲染相关改动，测试结论必须包含真实 DSH 挂载与控制台检查结果。
 
+## 同类教训（2026-12-22 `pendingFix.no` 空指针事故）
+
+- **现象**：手动定向修复上线后，PR 详情页右侧审查面板再次整体消失；`npm test`、TDZ 静态门禁、会话内冒烟仍全部通过。
+- **根因**：`CodexReviewDockPanel` 在 `pendingFix ? ... : null` 弹窗守卫之前无条件计算 `fixDialogTitle`/`fixDialogBody`，初始 `pendingFix === null` 时直接读 `pendingFix.no` 抛 `TypeError`，DSH 捕获后移除 `shell.overlay` slot。
+- **规则**：
+  - 组件体内任何可能为 `null`/`undefined` 的状态（`pendingFix`、`snapshot`、选中项等），其属性读取必须位于空值守卫内；文案、样式、辅助数据也适用，不能因为“只在弹窗里用”就放在守卫外提前计算。
+  - 静态门禁只能覆盖已知模式（如 TDZ）；新增渲染分支时，同步补一个以真实空值运行的回归用例（例如 `new Function` 执行守卫前表达式），不能只加源码正则断言。
+  - 面板消失 ≠ TDZ：先看真实 DSH 控制台的异常文本与 slot 崩溃日志，再决定修补方式；`node --check` 和原型测试永远不能作为放行依据。
+- **bug 与需求变更的边界**：修 bug 时若顺带改变了用户可见行为（例如把「重新推送」从自动修复扩展到手动定向修复、成功后只做单轮定向复审），必须同时同步 `docs/PRD.md`、原型与 `docs/TEST_CASES.md`；先定性再动手，不要只改代码。
+
+## 工程环境注意
+
+- 工作区位于 `D:\BaiduSyncdisk\project\DSH插件\代码审查`，外部同步进程会改写工作区文件（曾导致 CI 原型布局用例偶发失败、文档被带入未预期的版本段落），且该目录不是 Git 仓库。改动前后核对文件时间戳与内容，区分自己的编辑与外部同步带入的变化；不要仅凭“我在编辑器里写过”认定文件仍是最后版本。
+
 ## 对应文档
 
 - `docs/TEST_CASES.md` 第 17 节（`TC-RENDER-01/02/03`）与 `TC-E2E-06`、顶部「每次测试必跑门禁」。
-- `docs/TEST_REPORT.md` §10（事故复盘、修复、真实 DSH 复验证据与限制）。
+- `docs/TEST_REPORT.md` §10（v3.5.1 TDZ 事故复盘）、§43（`pendingFix.no` 空指针事故复盘与真实 DSH 复验证据）。
 - `docs/PRD.md` v3.5.1 FR-01 / §9 / §10 验收项 18。

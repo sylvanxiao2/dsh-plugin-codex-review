@@ -1,0 +1,91 @@
+{
+  "checkedAt": "2026-12-22T03:30:40.046Z",
+  "consoleErrors": [],
+  "sorted": [
+    "3",
+    "2"
+  ],
+  "logRowCount": 3,
+  "initial": {
+    "retryText": "重试修复",
+    "retryTitle": "重新执行上一轮失败的第 3 轮自动修复，沿用当前审查结论直接修复 1 个待处理阻塞问题，不追加预算、不重新调用审查模型、不新建任务",
+    "buttons": [
+      "⚙ 模型设置",
+      "重试修复",
+      "重新审查",
+      "刷新状态"
+    ],
+    "fixCards": [
+      "第 3 轮\n自动修复\n失败\n本轮修复超时，尚未提交或推送\n修复失败：Codex 修复超时：超过 20 分钟未完成，已终止本轮修复；未提交、未推送。可点击「重试修复」重新执行本轮修复，沿用当前审查结论，无需重新审查。\n本轮修复超时终止，尚未提交或推送；阻塞问题仍未解决。\n可点击「重试修复」重新执行本轮修复（沿用当前审查结论，不重新审查、不追加预算）；也可先查看问题详情或错误信息，必要时人工修改后重新审查。"
+    ],
+    "ledgerNote": "流程已中止：PR 修复失败，请查看错误信息后重试。第 3 轮自动修复未完成，可点击「重试修复」沿用当前审查结论重新执行，不重新审查、不追加预算；也可人工处理后重新审查。"
+  },
+  "retrying": {
+    "buttons": [
+      "⚙ 模型设置",
+      "暂停审查",
+      "终止审查",
+      "刷新状态"
+    ],
+    "calls": [
+      "state",
+      "state",
+      "continue",
+      "state"
+    ]
+  },
+  "success": {
+    "buttons": [
+      "⚙ 模型设置",
+      "重新审查",
+      "刷新状态"
+    ],
+    "calls": [
+      "state",
+      "state",
+      "continue",
+      "state",
+      "state"
+    ]
+  },
+  "nativeDetail": "隐藏列表\n\n变更请求不存在或没有访问权限\n\nCould not resolve to a Repository with the name 'example/dock-smoke'.\n\n重试\n在 GitHub 中打开",
+  "requests": [
+    "/",
+    "/plugins/",
+    "/assets/index-DhwETCdw.js",
+    "/assets/index-B-Ft6Qw2.css",
+    "/manifest.webmanifest",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.react.js",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.react-jsx-runtime.js",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.react-dom.js",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.react-dom-client.js",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.react-virtual.js",
+    "/plugins/@deepseek-ai/dsh-client-ui-react/client.rolldown-runtime.js",
+    "/api/settings/describe",
+    "/api/dynamicCordisRunner/syncInspectManifest",
+    "/api/dynamicCordisRunner/inventory",
+    "/api/pluginInventory/list",
+    "/api/models/catalog",
+    "/open-in-app/apps",
+    "/api/credentials/describe",
+    "/api/web/listProviders",
+    "/api/agentPresets/list",
+    "/icon-192.png",
+    "/api/deviceHub/reportBrowserDetails",
+    "/api/remoteConnection/status",
+    "/api/session/list",
+    "/api/permissionPresets/catalog",
+    "/api/cuaAccess/systemInputConfiguration",
+    "/api/cuaAccess/previewAvailable",
+    "/api/cuaAccess/animationsAvailable",
+    "/api/cuaAccess/systemStatus",
+    "/api/cuaAccess/applications",
+    "/api/cuaAccess/applicationIcons",
+    "/api/deviceHub/reportRecognition",
+    "/api/schedule/catalog",
+    "/codex-review/api",
+    "/api/commands/list",
+    "/api/skills/list",
+    "/api/forgePanel/reviewDescription"
+  ]
+}

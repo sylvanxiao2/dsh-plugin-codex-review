@@ -516,6 +516,28 @@ try {
     }
   }
 
+  {
+    const service = makeService('codex-blocking-batch', { forge: {}, llm: {} });
+    try {
+      const findings = Array.from({ length: 21 }, (_, i) => ({
+        ...issue,
+        title: `Blocking finding ${i + 1}`,
+        line: i + 1,
+      }));
+      service.runCodex = async (job, { prompt }) => {
+        const serialized = prompt.match(/Blocking findings \(JSON\):\n(\[[\s\S]*?\n\])/)?.[1];
+        assert.ok(serialized, 'Codex prompt must include blocking findings');
+        assert.deepEqual(JSON.parse(serialized), findings);
+        return { code: 0, stdout: 'Applied all blocking fixes' };
+      };
+      const summary = await service.runCodexFix({ repoPath: root, branch: 'fix/add' }, 1, findings);
+      assert.equal(summary, 'Applied all blocking fixes');
+      pass('Codex receives every blocking finding in a 21-item repair');
+    } finally {
+      service.dispose();
+    }
+  }
+
   console.log(`PR_AUTOFIX_TESTS_PASSED ${passed}`);
 } finally {
   await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
