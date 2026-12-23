@@ -892,8 +892,8 @@ window.__ModuleLoader__.load({
             }
             try {
               const key = repoStorageKey(sessionId);
-              if (next) window.localStorage.setItem(key, next);
-              else window.localStorage.removeItem(key);
+              if (key && next) window.localStorage.setItem(key, next);
+              else if (key) window.localStorage.removeItem(key);
             } catch {
               // The selection still works when localStorage is unavailable.
             }
