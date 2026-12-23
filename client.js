@@ -127,7 +127,7 @@ window.__ModuleLoader__.load({
       const value = String(typed || '').trim();
       const cwd = String(sessionCwd || '').trim();
       if (!value) return '';
-      if (cwd && value.toLowerCase() === cwd.toLowerCase()) return '';
+      if (cwd && value === cwd) return '';
       return value;
     }
 
