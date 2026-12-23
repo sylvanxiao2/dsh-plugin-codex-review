@@ -855,7 +855,7 @@ window.__ModuleLoader__.load({
           repoContextRef.current = { sessionId, path: effectiveRepoPath };
           const validated = validatedRepoRef.current;
           validatedRepoRef.current = null;
-          const hasValidatedState = validated?.path === effectiveRepoPath;
+          const hasValidatedState = Boolean(validated) && validated.path === effectiveRepoPath;
           setSnapshot(hasValidatedState ? validated.snapshot : null);
           setLoaded(hasValidatedState);
           setExpanded(false);
