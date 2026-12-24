@@ -3104,6 +3104,7 @@ window.__ModuleLoader__.load({
           setBusy(false);
           setRefreshing(false);
           setActionBusy('');
+          setActionNotice('');
           setError('');
           setActiveTab('review');
           setSettingsOpen(false);
@@ -4709,7 +4710,7 @@ window.__ModuleLoader__.load({
               borderColor: dockTint(DOCK_C.red, 42, DOCK_C.line), color: DOCK_C.redText,
             }),
           }, '打开 PR 页面') : null)
-          : (dockCanUpdateBranch && (activeTab !== 'review' || checkFixActions) ? h('button', {
+          : (dockCanUpdateBranch && activeTab !== 'review' ? h('button', {
             type: 'button',
             'data-codex-review-action': 'update-branch',
             title: '调用 DSH Forge 原生「更新分支」把 base 合入 PR 源分支；成功后需点击「重新审查」',
