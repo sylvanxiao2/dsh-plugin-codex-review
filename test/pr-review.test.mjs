@@ -163,7 +163,8 @@ try {
     assert.ok(prompt.includes('<<<UNTRUSTED_PR_DESCRIPTION_END>>>'));
     assert.ok(prompt.includes('<<<UNTRUSTED_PR_DIFF_BEGIN>>>'));
     assert.ok(prompt.includes('+  return a - b;'));
-    assert.equal(forge.calls.checks.length, 1);
+    // 第二次 fetchChecks 来自 statusPr 的轻量冲突状态刷新（不改 headSha、不重跑审查）。
+    assert.equal(forge.calls.checks.length, 2);
     assert.equal(forge.calls.diff.length, 1);
     assert.equal(forge.calls.diff[0].headSha, 'abc123def4567890');
     const formatted = formatPrStatus(final);

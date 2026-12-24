@@ -100,6 +100,20 @@ button{font-family:inherit}
 .modal-note{font-size:10.5px;line-height:1.6;color:var(--text-3)}
 .modal-actions{display:flex;gap:8px;margin-top:12px}
 .modal-actions .btn{height:32px}
+/* v3.8.0 方案A：冲突态与更新分支 */
+.conflict-banner{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--red-bd);background:var(--red-bg);color:var(--red-fg);border-radius:9px;padding:9px 10px;margin-bottom:11px;font-size:11.5px;line-height:1.55}
+.conflict-banner .cb-ico{font-weight:700;flex:none}
+.conflict-banner .cb-title{font-weight:700;margin-bottom:2px}
+.conflict-banner .cb-body{color:var(--text-2)}
+.conflict-banner .cb-meta{font-family:var(--mono);font-size:10px;color:var(--text-3);margin-top:4px;word-break:break-all}
+.conflict-banner.warn{border-color:var(--amber-bd);background:var(--amber-bg);color:var(--amber-fg)}
+.conflict-banner.ok{border-color:var(--green-bd);background:var(--green-bg);color:var(--green-fg)}
+.branch-methods{display:flex;flex-direction:column;gap:6px;margin:8px 0 4px}
+.branch-method{display:flex;align-items:flex-start;gap:7px;padding:8px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface);cursor:pointer;font-size:11.5px;line-height:1.5}
+.branch-method.active{border-color:var(--accent);background:var(--blue-bg)}
+.branch-method input{margin:2px 0 0;accent-color:var(--accent)}
+.branch-method b{display:block;font-size:11.5px}
+.branch-method small{display:block;font-size:10.5px;color:var(--text-3);line-height:1.45}
 
 /* ============ review pane ============ */
 .pr-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
@@ -142,6 +156,7 @@ button{font-family:inherit}
 .chip.wait{background:var(--indigo-bg);color:var(--indigo-fg)}
 .chip.bad{background:var(--red-bg);color:var(--red-fg)}
 .chip.adv{background:var(--gray-bg);color:var(--gray-fg)}
+.chip.warn{background:#fff1e5;color:#b45309;border-color:#f6c894}
 .chip .spin{width:8px;height:8px}
 .ledger-note{margin-top:8px;font-size:11px;line-height:1.5;color:var(--text-2);display:flex;gap:5px;align-items:flex-start}
 .ledger-note .nd{width:5px;height:5px;border-radius:50%;background:var(--text-3);flex:none;margin-top:5px}
@@ -179,6 +194,7 @@ button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;t
 .inum{font-family:var(--mono);font-weight:700;color:var(--accent);flex:none}
 .ititle{flex:1;min-width:0}
 .issue.resolved .ititle{color:var(--text-2)}
+.issue.nofix .ititle{color:var(--text-2)}
 .issue.still .ititle,.issue.unresolved .ititle{color:var(--text)}
 .issue-meta{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;margin-top:5px}
 .sev{font-size:10px;font-weight:600;line-height:1;padding:3px 5px;border-radius:4px;border:1px solid var(--gray-bd);background:var(--gray-bg);color:var(--gray-fg);flex:none}
@@ -323,6 +339,23 @@ button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;t
           </div>
         </div>
       </div>
+      <div class="modal-mask hidden" id="branchModal" role="dialog" aria-modal="true" aria-labelledby="branchModalTitle">
+        <div class="modal">
+          <div class="modal-kicker">v3.8.0 方案A · 调用 Forge 原生「更新分支」（需二次确认）</div>
+          <div class="modal-title" id="branchModalTitle">更新分支 · 同步 base</div>
+          <div class="modal-issue"><span class="inum">ref</span><span id="branchModalRef">feature/acceptance-filter → main</span></div>
+          <p class="modal-body">当前快照 <code id="branchModalSha">headSha 8c41e2d</code> 将用于校验新鲜度；若远端 head 已漂移会拒绝更新并提示刷新。</p>
+          <div class="branch-methods" role="radiogroup" aria-label="更新分支方式">
+            <label class="branch-method active"><input type="radio" name="branchMethod" value="merge" checked><span><b>merge（合并 base）</b><small>将 base 最新提交合并到 PR 分支，保留各自提交历史。</small></span></label>
+            <label class="branch-method"><input type="radio" name="branchMethod" value="rebase"><span><b>rebase（变基到 base）</b><small>将 PR 分支提交变基到 base 最新提交，形成线性历史。</small></span></label>
+          </div>
+          <div class="modal-note">复用 ctx.forge.updateBranch(ref, {method, headSha})。不自动解冲突内容、不 force push、不自动合并 PR；若 Forge 自动合并失败（真冲突），需人工解决后再更新/重新审查。</div>
+          <div class="modal-actions">
+            <button class="btn" type="button" data-branch-modal="cancel">取消</button>
+            <button class="btn primary" type="button" data-branch-modal="confirm" id="branchModalConfirm">确认更新分支</button>
+          </div>
+        </div>
+      </div>
     </div>
     <div class="side" id="side"></div>
   </div>
@@ -345,7 +378,9 @@ const ST = {
   resolved:  { cls:'ok',   label:'已解决', ico:'✓' },
   unresolved:{ cls:'bad',  label:'未解决', ico:'✕' },
   still:     { cls:'bad',  label:'仍存在', ico:'✕' },
-  advisory:  { cls:'adv',  label:'建议 · 非阻塞', ico:'•' }
+  advisory:  { cls:'adv',  label:'建议 · 非阻塞', ico:'•' },
+  stale:     { cls:'open', label:'已过期', ico:'⚠' },
+  nofix:     { cls:'ok',   label:'已确认无需修改', ico:'✓' }
 };
 
 function r1ReviewLogs(){
@@ -1418,6 +1453,38 @@ DATA.advisory_batch = {
   ]
 };
 
+DATA.advisory_stale = {
+  label:'过期建议 · 禁止定向修复',
+  name:'建议目标文件不存在 · 自动过期',
+  desc:'重新打开旧审查台账时，服务层核对每条建议的目标文件；文件已不存在的建议自动标记为「已过期」，并禁止逐条或批量定向修复，只能重新审查刷新台账。',
+  allowAdvisoryFix:true,
+  fixableAdvisories:1,
+  badge:{ tone:'green', text:'审查通过' },
+  steps:['done','done','done','done'],
+  ledgerSub:'1 轮审查 · 0 轮修复',
+  chips:[ {tone:'ok',label:'已解决 1'}, {tone:'adv',label:'建议 1'}, {tone:'warn',label:'已过期 1'} ],
+  note:{ tone:'warn', text:'最近一次审查报告 2 条建议，其中 #1 的目标文件 src/review-service.js 在当前仓库不存在，已自动标记为过期，禁止定向修复。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'green',text:'审查通过 · 2 条建议'}, meta:'提交 b6268ef · 22:40:12', sub:'0 项阻塞 · 1 条建议 · 1 条已过期',
+      items:[
+        { id:'#2', title:'现存文件建议：完善说明', sev:'中', sevCls:'mid', st:'advisory', note:'review-service.js:2886 · 建议 · 未纳入自动修复' },
+        { id:'#1', title:'旧路径建议：review-service.js 基线恢复', sev:'中', sevCls:'mid', st:'stale', note:'src/review-service.js:2075 · 建议目标文件不存在 · 已过期，请重新审查' }
+      ],
+      foot:{ tone:'warn', text:'⚠ 已过期 1 条建议：目标文件不存在，不能发起手动定向修复；点击「重新审查」刷新台账。' } }
+  ],
+  buttons:[ {label:'重新审查',cls:''}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:40:02 – 22:40:12', events:[
+      { level:'ok', time:'22:40:02', text:'开始审查 PR dock-smoke #1', detail:'分支 fix/dock-smoke → main · 提交 b6268ef' },
+      { level:'warn', time:'22:40:12', text:'建议 #1 的目标文件不存在，已标记为过期', detail:'src/review-service.js 不在当前工作区；禁止对 #1 发起手动定向修复，建议重新审查刷新台账。' }
+    ] }
+  ],
+  points:[
+    '自动过期仅作用于有目标文件的非阻塞建议；阻塞项不因文件缺失被静默关闭，文件读取失败时也不误标。',
+    '单条修复与一键批量修复统一前置拒绝过期建议，提示点击「重新审查」刷新台账；底部标准按钮保持不变。'
+  ]
+};
+
 DATA.advisory_batch_fixing = {
   label:'批量修复进行中',
   name:'一次修复建议 #1、#2 · 修复中',
@@ -1468,6 +1535,401 @@ DATA.advisory_batch_fixing = {
   ]
 };
 
+/* ================= v3.8.0 方案A：面板冲突感知与更新分支（追加场景） ================= */
+function branchBaseScenario(){
+  return {
+    allowAdvisoryFix:false,
+    badge:{ tone:'red', text:'与 base 有冲突' },
+    steps:['done','done','ended','todo'],
+    ledgerSub:'2 轮审查 · 1 轮修复',
+    chips:[ {tone:'bad',label:'阻塞 1'}, {tone:'adv',label:'建议 1'} ],
+    note:{ tone:'red', text:'当前 PR 与 main 存在冲突，基于旧 base 的审查结论与自动修复无法继续。' },
+    timeline:[
+      { type:'review', round:1, verdict:{tone:'red',text:'发现 3 个问题'}, meta:'提交 a1b2c3d · 22:01:48', sub:'1 项阻塞 · 2 条建议',
+        items:[
+          { id:'#3', title:T.A, sev:'高', sevCls:'high', st:'resolved', note:'第 2 轮复审未再报告' },
+          { id:'#2', title:T.B, sev:'中', sevCls:'mid', st:'resolved', note:'第 2 轮复审未再报告' },
+          { id:'#1', title:T.C, sev:'中', sevCls:'mid', st:'advisory', note:'第 2 轮复审仍报告 · 不阻塞合并' }
+        ] },
+      { type:'fix', round:1, state:{tone:'green',text:'已推送'}, summary:'已修复阻塞问题 #3，并推送到 PR 分支',
+        meta:[ {text:'提交 8c41e2d'}, {text:'测试通过',tone:'ok'}, {text:'已推送',tone:'ok'} ] },
+      { type:'review', round:2, verdict:{tone:'amber',text:'待更新分支'}, meta:'提交 8c41e2d · 22:03:02', sub:'base 已有新提交 · 冲突',
+        items:[
+          { id:'#4', title:T.D, sev:'高', sevCls:'high', st:'open', note:'base 已变更，需先同步分支再复审' }
+        ],
+        foot:{ tone:'warn', text:'! 当前 PR 与 main 冲突：请先经二次确认调用 Forge「更新分支」同步 base，再重新审查。' } }
+    ],
+    buttons:[ {label:'刷新状态',cls:'',action:'refresh-status'}, {label:'重新审查',cls:''} ],
+    logs:[
+      { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:48', events:r1ReviewLogs() },
+      { title:'第 2 轮 · 冲突感知', time:'22:03:02 – 22:03:06', events:[
+        { level:'warn', text:'Forge 返回 mergeability=conflicting，branchUpdates 非空', detail:'base=main 落后 3 个提交 · headSha=8c41e2d', time:'22:03:02' },
+        { level:'info', text:'展示冲突横幅与「更新分支」入口，等待用户二次确认', detail:'不自动解冲突内容、不 force push、不自动合并 PR', time:'22:03:06' }
+      ] }
+    ],
+    points:[
+      '面板读取 Forge 的 mergeability 与 branchUpdates；仅 branchUpdates 非空且非 running、非 readOnly 时显示「更新分支」按钮。conflicting 且 branchUpdates 为空表示真内容冲突，平台不支持自动更新分支，改为引导人工解决。',
+      '点击「更新分支」弹出二次确认框，展示 ref 与 headSha，由用户选择 merge / rebase，再复用 ctx.forge.updateBranch(ref, {method, headSha})。',
+      'stale / head 漂移提示刷新；Forge 自动合并失败（真冲突）提示人工解决；成功后引导「重新审查」。',
+      '不自动解冲突内容、不 force push、不自动合并 PR；自动修复循环 10 轮预算与 v3.7.0「修复问题」按钮语义不变。'
+    ]
+  };
+}
+
+DATA.branch_conflict = Object.assign(branchBaseScenario(), {
+  label:'冲突 · 更新分支',
+  name:'PR 与 main 冲突 · 更新分支（v3.8.0）',
+  desc:'mergeability=conflicting 且 branchUpdates 非空：显示冲突横幅与「更新分支」按钮；点击后经二次确认选择 merge/rebase 并带 headSha 调用 Forge 更新分支。',
+  mergeability:'conflicting',
+  branchUpdates:[ { base:'main', behind:3 } ],
+  headSha:'8c41e2d',
+  ref:'feature/acceptance-filter → main',
+  readOnly:false,
+  running:false,
+  conflict:{ tone:'red', title:'当前 PR 与 main 存在冲突，无法继续自动修复',
+    body:'base 已有新提交（落后 3 个提交）。点击「更新分支」，经二次确认后调用 Forge 原生能力同步 base；不自动解冲突内容、不 force push、不自动合并 PR。',
+    meta:'mergeability: conflicting · branchUpdates: 1 · headSha: 8c41e2d' }
+});
+
+DATA.branch_stale = Object.assign(branchBaseScenario(), {
+  label:'更新分支 · stale',
+  name:'更新分支失败 · 快照过期 / head 漂移（v3.8.0）',
+  desc:'headSha 校验发现快照已过期或远端 head 已漂移，更新被拒绝并提示先刷新状态。',
+  mergeability:'conflicting',
+  branchUpdates:[ { base:'main', behind:3 } ],
+  headSha:'8c41e2d',
+  ref:'feature/acceptance-filter → main',
+  readOnly:false,
+  running:false,
+  conflict:{ tone:'warn', title:'分支更新失败：快照已过期 / head 已漂移',
+    body:'headSha 校验未通过（当前快照 8c41e2d，远端已到 f3a91c0）。请先点击「刷新状态」获取最新快照，再重新发起更新分支；未 force push，未改写冲突内容。',
+    meta:'ctx.forge.updateBranch → stale · headSha 8c41e2d' }
+});
+
+DATA.branch_true_conflict = Object.assign(branchBaseScenario(), {
+  label:'更新分支 · 真冲突',
+  name:'Forge 自动合并失败 · 需人工解决（v3.8.0）',
+  desc:'Forge 更新分支时自动合并失败（真冲突），引导人工解决冲突内容后再更新/重新审查。',
+  mergeability:'conflicting',
+  branchUpdates:[ { base:'main', behind:3 } ],
+  headSha:'8c41e2d',
+  ref:'feature/acceptance-filter → main',
+  readOnly:false,
+  running:false,
+  conflict:{ tone:'warn', title:'Forge 自动合并失败：存在真冲突',
+    body:'同步 base 时遇到无法自动合并的文件冲突。请在本地或 Forge 人工解决冲突内容并推送后，再点击「刷新状态」与「重新审查」；插件不会自动改写冲突文件、不会 force push、不会自动合并 PR。',
+  meta:'ctx.forge.updateBranch → auto-merge failed (true conflict)' }
+});
+
+DATA.branch_manual_conflict = Object.assign(branchBaseScenario(), {
+  label:'真冲突 · 人工解决',
+  name:'与 main 有内容冲突 · 平台不支持自动更新（v3.8.6）',
+  desc:'mergeability=conflicting 且 branchUpdates 为空：Forge 明确无法自动更新分支；不显示「更新分支」，改为「打开 PR 页面」引导人工解决冲突后刷新状态。',
+  mergeability:'conflicting',
+  branchUpdates:[],
+  headSha:'8c41e2d',
+  ref:'feature/acceptance-filter → main',
+  readOnly:false,
+  running:false,
+  conflict:{ tone:'warn', title:'⚠ 与 main 有内容冲突',
+    body:'当前平台未提供自动更新分支方式，请到 PR 页面或本地人工解决冲突，完成后点「刷新状态」。面板不显示无效的「更新分支」按钮。',
+    meta:'mergeability: conflicting · branchUpdates: [] · 不支持自动更新分支' },
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:'',action:'refresh-status'} ]
+});
+
+DATA.branch_conflict_resolved = Object.assign({}, DATA.branch_manual_conflict, {
+  label:'真冲突 · 刷新后已解决',
+  name:'人工解决冲突后刷新状态 · 横幅消失（v3.8.6 补强）',
+  desc:'人工解决冲突后点击「刷新状态」：即使 PR head 未变（8c41e2d），服务层也重新同步 Forge 的 mergeability/branchUpdates，红底冲突横幅收起，审查结论与台账不变。',
+  badge:{ tone:'green', text:'审查通过 · 无冲突' },
+  note:{ tone:'green', text:'Forge 显示当前 PR 与 main 已无冲突；审查结论与自动修复 10 轮预算未变化，未重跑模型。' },
+  chips:[ {tone:'ok',label:'已解决 1'}, {tone:'adv',label:'建议 1'} ],
+  mergeability:'mergeable',
+  branchUpdates:[],
+  conflict:null,
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:'',action:'refresh-status'} ],
+  points:[
+    '「审查通过」只代表代码审查结论，不等于 Git 合并状态；冲突是否解除以 Forge 的 mergeability 为准。',
+    '人工解决冲突后点「刷新状态」，即使 head 未变也会重新读取并更新 mergeability / branchUpdates，红底冲突横幅随之收起。',
+    '不重新触发模型审查、不重置台账与自动修复 10 轮预算；平台仍未提供自动更新分支方式时不显示「更新分支」。'
+  ]
+});
+
+DATA.branch_updated = Object.assign(branchBaseScenario(), {
+  label:'更新分支 · 成功',
+  name:'分支同步完成 · 引导重新审查（v3.8.0）',
+  desc:'Forge 更新分支成功，提示并引导「重新审查」，让审查结论基于新的 base/head。',
+  badge:{ tone:'blue', text:'已同步 base' },
+  note:{ tone:'blue', text:'已同步 base 最新提交；旧审查结论基于旧 headSha，请点击「重新审查」重新生成结论。' },
+  mergeability:'mergeable',
+  branchUpdates:[],
+  headSha:'d4e7b02',
+  ref:'feature/acceptance-filter → main',
+  readOnly:false,
+  running:false,
+  conflict:{ tone:'ok', title:'分支已更新，建议点击「重新审查」',
+    body:'已通过 ctx.forge.updateBranch(ref, {method, headSha}) 同步 base 最新提交；不自动触发新一轮审查或模型修复，请手动点击「重新审查」基于新 headSha 复审。',
+    meta:'mergeability: mergeable · headSha: d4e7b02 · 更新成功' },
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:'',action:'refresh-status'} ]
+});
+
+DATA.branch_readonly = Object.assign(branchBaseScenario(), {
+  label:'冲突 · 只读无按钮',
+  name:'冲突态 · 只读（不显示更新分支按钮）',
+  desc:'readOnly=true 时仅展示冲突提示与人工处理建议，不显示「更新分支」按钮。',
+  mergeability:'conflicting',
+  branchUpdates:[ { base:'main', behind:3 } ],
+  headSha:'8c41e2d',
+  ref:'feature/acceptance-filter → main',
+  readOnly:true,
+  running:false,
+  conflict:{ tone:'red', title:'当前 PR 与 main 存在冲突（只读模式）',
+    body:'当前会话为只读（readOnly），不显示「更新分支」按钮；请在有写权限的环境人工同步 base，或点击「重新审查」。',
+    meta:'mergeability: conflicting · readOnly: true · 不显示更新分支按钮' }
+});
+
+DATA.branch_legacy = Object.assign(branchBaseScenario(), {
+  label:'旧快照 · 无字段',
+  name:'旧快照无 mergeability / branchUpdates 字段',
+  desc:'旧快照不含冲突字段时优雅降级：不显示「更新分支」按钮，不影响「重新审查」与既有修复入口。',
+  badge:{ tone:'green', text:'审查通过' },
+  note:{ tone:'ok', text:'旧快照不含 mergeability / branchUpdates 字段，按钮不显示、不报错；既有入口保持原样。' },
+  steps:['done','done','done','done'],
+  chips:[ {tone:'ok',label:'已解决 2'}, {tone:'adv',label:'建议 1'} ],
+  conflict:null,
+  timeline:DATA.passed.timeline,
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:'',action:'refresh-status'} ]
+});
+
+/* ================= v3.8.4：修复问题确认无需修改时的正常收口（追加场景） ================= */
+DATA.no_fix_needed = {
+  label:'已确认无需修改 · clean',
+  name:'修复模型确认无需修改 · 全部收口 clean',
+  desc:'用户点击「修复问题」后，修复模型发现原阻塞问题在当前文件中已解决/属误报，返回空 edits + noFixNeeded:true + resolvedFindings + 证据摘要；系统按证据收口，不再抛「DSH 模型未提出可应用的代码修改」。',
+  badge:{ tone:'green', text:'审查通过' },
+  steps:['done','done','done','done'],
+  ledgerSub:'1 轮审查 · 1 轮修复（无需修改） · 其中 1 项经模型确认无需修改',
+  chips:[ {tone:'ok',label:'已解决 1'}, {tone:'ok',label:'无需修改 1'} ],
+  note:{ tone:'ok', text:'第 2 轮「修复问题」确认 #1 在当前文件中已解决，无需修改；fixRecord.status=no_fix_needed、pushed=false、job.status=clean、error=null，不推送、不追加复审、无红色错误横幅，正常发布审查说明。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'green',text:'审查通过 · 1 条阻塞'}, meta:'提交 a1b2c3d · 22:01:12', sub:'1 条阻塞 · 当前状态已确认无需修改',
+      items:[
+        { id:'#1', title:'difControls 在 hidden 状态下仍可见', sev:'高', sevCls:'high', st:'nofix', note:'已确认无需修改：全局 [hidden] { display: none !important; } 已覆盖 .difControls，原阻塞问题在当前文件中已解决（第 2 轮证据）' }
+      ],
+      foot:{ tone:'ok', text:'✓ #1 已按修复模型证据收口为 resolved（lastFixMode=no_fix_needed、noFixReason=summary、resolvedByRound=2）。' } },
+    { type:'fix', round:2, kind:'修复问题',
+      state:{ tone:'green', text:'已确认无需修改' },
+      summary:'已确认无需修改：全局 [hidden] { display: none !important; } 已覆盖 .difControls，原问题在当前文件中已解决。修复模型返回空 edits + noFixNeeded:true + resolvedFindings:[1] + 证据摘要，按证据正常收口。',
+      meta:[
+        {tone:'ok',text:'fixRecord.status=no_fix_needed'},
+        {tone:'ok',text:'无需推送'},
+        {tone:'',text:'pushed=false'},
+        {tone:'ok',text:'job.status=clean'},
+        {tone:'',text:'error=null'},
+        {tone:'',text:'无红色错误横幅'}
+      ],
+      checklist:[
+        {s:'done',t:'runDshFix 识别 noFixNeeded:true，不再抛「DSH 模型未提出可应用的代码修改」'},
+        {s:'done',t:'runPrJob 在 noFixNeededResult 跳过指纹与 Codex 回退检查'},
+        {s:'done',t:'按证据将 #1 收口为 resolved，说明显示「已确认无需修改：全局 [hidden] { display: none !important; } 已覆盖 .difControls」'},
+        {s:'done',t:'不推送、不追加复审、不显示红色错误横幅，正常发布 PR 审查说明'}
+      ] }
+  ],
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:'',action:'refresh-status'} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:12', events:[
+      { level:'ok', time:'22:01:02', text:'开始审查 PR strategy #57', detail:'分支 feature/acceptance-filter → main · 提交 a1b2c3d' },
+      { level:'err', time:'22:01:12', text:'发现 1 条阻塞问题：#1 difControls 在 hidden 状态下仍可见', detail:'severity: high · src/difControls.js:42' }
+    ] },
+    { title:'第 2 轮 · 修复问题（确认无需修改）', time:'22:06:20 – 22:06:34', events:[
+      { level:'info', time:'22:06:20', text:'用户点击「修复问题」，沿用当前审查结论（不新建任务、不追加预算）' },
+      { level:'ok', time:'22:06:31', text:'修复模型返回 noFixNeeded:true，确认 #1 在当前文件中已解决', detail:'{"edits":[],"noFixNeeded":true,"resolvedFindings":[1],"summary":"全局 [hidden] { display: none !important; } 已覆盖 .difControls，原问题在当前文件中已解决"}' },
+      { level:'ok', time:'22:06:34', text:'#1 收口为 resolved；fixRecord.status=no_fix_needed、job.status=clean、error=null', detail:'不推送、不追加复审、无红色错误横幅；按既有链路发布 PR 审查说明。' }
+    ] }
+  ],
+  points:[
+    '仅空 edits + noFixNeeded:true + resolvedFindings + 证据摘要才按证据收口；仍有真实缺陷但无法安全修复时空 edits 不带 noFixNeeded，继续报错并停在 blocked。',
+    '全部确认时 client.js 对 fixRounds[].status=no_fix_needed 显示绿色「已确认无需修改」状态卡与「无需推送」标签，修复卡与审查卡均展示「已确认无需修改：<证据摘要>」，审查记录摘要显示「其中 N 项经模型确认无需修改」；fixRecord.status=no_fix_needed、pushed=false、job.status=clean、error=null，无红色错误横幅、不显示「修复问题」按钮并正常发布审查说明。',
+    'Codex 回退 resumingPartialWork + existingFixComplete:true 仍走原有指纹/提交流程避免丢部分改动；check-fix-service.js 检查失败修复流程暂未引入该语义。'
+  ]
+};
+
+DATA.no_fix_needed_partial = {
+  label:'已确认无需修改 · 部分确认',
+  name:'仅部分确认无需修改 · 其余问题回到 open 并收口 blocked',
+  desc:'修复模型只确认了部分阻塞问题在当前文件中已解决；已确认项按证据收口为 resolved，其余问题回到 open 并收口 blocked，明确提示哪些仍需处理。',
+  badge:{ tone:'red', text:'待修复' },
+  steps:['done','done','done','done'],
+  ledgerSub:'1 轮审查 · 1 轮修复（部分确认） · 其中 1 项经模型确认无需修改',
+  chips:[ {tone:'ok',label:'已确认无需修改 1'}, {tone:'red',label:'待修复 1'} ],
+  note:{ tone:'warn', text:'第 2 轮「修复问题」仅确认 #1 无需修改；#2 仍有真实缺陷，回到 open 并收口 blocked，请针对 #2 继续处理或人工修复。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'red',text:'发现 2 条阻塞'}, meta:'提交 a1b2c3d · 22:01:12', sub:'2 条阻塞 · 1 条已确认无需修改 · 1 条待修复',
+      items:[
+        { id:'#1', title:'difControls 在 hidden 状态下仍可见', sev:'高', sevCls:'high', st:'nofix', note:'已确认无需修改：全局 [hidden] { display: none !important; } 已覆盖 .difControls（第 2 轮证据）' },
+        { id:'#2', title:'筛选条件变更后的评分重算缺失', sev:'高', sevCls:'high', st:'open', note:'src/scoring.js:118 · 修复模型未确认已解决，仍回到 open（blocked）' }
+      ],
+      foot:{ tone:'warn', text:'⚠ 部分确认：#1 已按证据收口，#2 仍需处理；任务收口 blocked 并给出明确提示。' } },
+    { type:'fix', round:2, kind:'修复问题',
+      state:{ tone:'red', text:'部分确认 · 待修复' },
+      summary:'修复模型仅确认 #1 在当前文件中已解决（noFixNeeded:true、resolvedFindings:[1]）；#2 未确认，不伪造提交或推送，其余问题回到 open 并收口 blocked。',
+      meta:[
+        {tone:'ok',text:'#1 resolved · no_fix_needed'},
+        {tone:'bad',text:'#2 open · blocked'},
+        {tone:'',text:'pushed=false'}
+      ],
+      checklist:[
+        {s:'done',t:'#1 收口为 resolved，说明显示「已确认无需修改：<证据摘要>」'},
+        {s:'',t:'#2 保持未解决并回到 open，任务收口 blocked，明确提示仍需处理'}
+      ] }
+  ],
+  buttons:[ {label:'修复问题',cls:'primary'}, {label:'重新审查',cls:''}, {label:'刷新状态',cls:'',action:'refresh-status'} ],
+  logs:[
+    { title:'第 1 轮 · 代码审查', time:'22:01:02 – 22:01:12', events:[
+      { level:'ok', time:'22:01:02', text:'开始审查 PR strategy #57', detail:'分支 feature/acceptance-filter → main · 提交 a1b2c3d' },
+      { level:'err', time:'22:01:12', text:'发现 2 条阻塞问题：#1、#2', detail:'severity: high · src/difControls.js:42, src/scoring.js:118' }
+    ] },
+    { title:'第 2 轮 · 修复问题（部分确认）', time:'22:06:20 – 22:06:34', events:[
+      { level:'info', time:'22:06:20', text:'用户点击「修复问题」' },
+      { level:'ok', time:'22:06:31', text:'修复模型确认 #1 无需修改，未确认 #2', detail:'{"edits":[],"noFixNeeded":true,"resolvedFindings":[1],"summary":"全局 [hidden] { display: none !important; } 已覆盖 .difControls"}' },
+      { level:'warn', time:'22:06:34', text:'#1 收口为 resolved；#2 回到 open，任务收口 blocked', detail:'不把未确认问题标为已解决，不推送、不伪造提交；界面明确提示哪些已确认、哪些仍需处理。' }
+    ] }
+  ],
+  points:[
+    '部分确认时只收口 resolvedFindings 中按证据确认的问题，其余阻塞回到 open 并收口 blocked，给出明确提示。',
+    '不误报全部通过、不伪造提交或推送；底部「修复问题」按钮仍可用于处理剩余阻塞。'
+  ]
+};
+
+/* ================= v3.8.5：手动修复建议复审失败（model_busy）→ 重试复审 ================= */
+DATA.manual_review_busy = {
+  label:'复审失败 · 模型繁忙',
+  name:'已推送复审失败（model_busy）· 重试复审',
+  desc:'手动修复建议 #4、#5 已推送成功，但第 8 轮复审撞上 DSH 模型繁忙（model_busy / 429 code 14003）。修复已落库不撤销，建议保持非阻塞；底部提供「重试复审」，沿用已推送提交只重跑一轮复审，不重跑修复、不新建审查任务、不消耗轮次预算。',
+  badge:{ tone:'red', text:'复审失败 · 可重试' },
+  steps:['done','done','done','done'],
+  ledgerSub:'3 轮审查 · 4 轮修复',
+  chips:[ {tone:'ok',label:'已解决 3'}, {tone:'adv',label:'建议 · 非阻塞 2'}, {tone:'run',label:'待复审 2'} ],
+  note:{ tone:'red', text:'手动修复建议 #4、#5 已推送，但复审失败：DSH 模型繁忙（model_busy）。建议保持非阻塞，点击「重试复审」沿用已推送提交只重跑一轮复审；也可等待约 1 分钟或切换低负载模型后重试。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'green',text:'审查通过 · 1 条阻塞'}, meta:'提交 a1b2c3d · 21:40:12', sub:'1 条阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:'筛选条件变更后的评分重算缺失', sev:'高', sevCls:'high', st:'resolved', note:'第 3 轮复审未再报告' },
+        { id:'#4', title:'Result-only access replaces published score components with zero', sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 非阻塞；已随第 7 轮手动修复推送，待复审确认' },
+        { id:'#5', title:'Partial acceptance creates a handoff task before scoring completes', sev:'中', sevCls:'mid', st:'advisory', note:'建议 · 非阻塞；已随第 7 轮手动修复推送，待复审确认' }
+      ] },
+    { type:'fix', round:7, manual:true, state:{tone:'red',text:'复审失败'},
+      summary:'已手动修复建议 #4、#5 并推送到 PR 分支（提交 7b3e9d1）；第 8 轮复审调用 DSH 模型失败，建议 #4、#5 保持非阻塞、不标为已解决。',
+      meta:[
+        {text:'仅针对建议 #4、#5'},
+        {text:'已推送 7b3e9d1',tone:'ok'},
+        {text:'建议保持非阻塞',tone:'adv'},
+        {text:'待复审 2',tone:'bad'},
+        {text:'不重跑修复'}
+      ],
+      fail:{
+        title:'手动修复建议 #4、#5 后的复审失败：DSH 模型调用失败: x429 {"message":"模型繁忙，请换模型或稍后重试。当前负载 14003，code 14003，request_id 5d20-912f-4526-8384-df2f4e15525e"}，这不是模型限流，也与积分、余额无关——同一配额下同一模型可能正常失败；插件不会为此切换账号，因为该失败会使所有使用当前账号的调用都自动失败，请等待约 1 分钟后重试，或切换到负载较低的模型，type:"model_busy",code:"model_busy"',
+        body:'失败发生在已推送提交 7b3e9d1 的复审阶段：修复提交已保留在 PR 分支，未回滚、未新建任务、未消耗自动修复轮次预算；建议 #4、#5 仍为「建议 · 非阻塞」，0 项待修复。这不是积分、余额或模型限流问题，插件不会为此切换账号。',
+        next:'点击底部「重试复审」沿用已推送提交 7b3e9d1 只重跑一轮复审，不重跑修复、不新建任务、不消耗轮次预算；如仍繁忙，可等待约 1 分钟或切换低负载模型后再试，也可人工核对后点击「重新审查」。'
+      } }
+  ],
+  buttons:[ {label:'重试复审',cls:'primary wide',action:'retry-review'}, {label:'重新审查',cls:''}, {label:'刷新状态',cls:'',action:'refresh-status'} ],
+  logs:[
+    { title:'第 7 轮 · 手动修复建议 #4、#5', time:'15:02:10 – 15:03:42', events:[
+      { level:'ok', time:'15:02:10', text:'用户手动发起修复：仅针对建议 #4、#5', detail:'沿用当前审查结论，不进入自动修复循环' },
+      { level:'ok', time:'15:03:18', text:'修复提交 7b3e9d1 已推送到 PR 分支', detail:'仅重跑定向检查，测试通过；等待第 8 轮复审确认' },
+      { level:'err', time:'15:03:42', text:'第 8 轮复审失败：DSH 模型调用失败（model_busy / 429 code 14003）', detail:'手动修复建议 #4、#5 已推送，但复审失败；建议保持非阻塞',
+        next:'点击「重试复审」沿用已推送提交只重跑一轮复审，不重跑修复、不新建任务、不消耗轮次预算；等待约 1 分钟或切换低负载模型后重试。',
+        tech:'x429 {"message":"模型繁忙，请换模型或稍后重试。当前负载 14003，code 14003，request_id 5d20-912f-4526-8384-df2f4e15525e","type":"model_busy","code":"model_busy"}' }
+    ] }
+  ],
+  points:[
+    '识别 model_busy（含「模型繁忙，请换模型或稍后重试」/ 429 code 14003）：这是服务端瞬时负载高，不是积分、余额或模型限流；插件不会为此切换账号。',
+    '修复已推送、复审失败时不撤销提交、不把建议改成未解决、不新建审查任务，也不消耗 10 轮自动修复预算；底部提供「重试复审」主按钮，与「重新审查」「刷新状态」并列。',
+    '点击「重试复审」沿用已推送提交 7b3e9d1 与既有任务/问题编号，只重跑一轮复审；仍繁忙时按钮继续可用，可等待约 1 分钟或切换低负载模型后再次点击；只读状态不显示该按钮。'
+  ]
+};
+
+DATA.manual_review_retrying = {
+  label:'重试复审 · 进行中',
+  name:'沿用已推送提交 7b3e9d1 重试第 8 轮复审',
+  desc:'点击「重试复审」后，沿用同一任务、问题编号与已推送提交 7b3e9d1，只重跑第 8 轮复审；不重跑修复模型与测试，不新建任务，不消耗自动修复轮次预算。',
+  badge:{ tone:'blue', text:'复审中 · 建议 #4、#5', spin:true },
+  steps:['done','done','done','active'],
+  ledgerSub:'3 轮审查 · 4 轮修复 · 重试复审中',
+  chips:[ {tone:'ok',label:'已解决 3'}, {tone:'adv',label:'建议 · 非阻塞 2'}, {tone:'run',label:'待复审 2'} ],
+  note:{ tone:'blue', text:'正在沿用已推送提交 7b3e9d1 重试第 8 轮复审；建议 #4、#5 为「待复审」，只有基于该提交的复审未再报告才会标为已解决。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'green',text:'审查通过 · 1 条阻塞'}, meta:'提交 a1b2c3d · 21:40:12', sub:'1 条阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:'筛选条件变更后的评分重算缺失', sev:'高', sevCls:'high', st:'resolved', note:'第 3 轮复审未再报告' },
+        { id:'#4', title:'Result-only access replaces published score components with zero', sev:'中', sevCls:'mid', st:'pending', note:'已推送 7b3e9d1，第 8 轮复审中' },
+        { id:'#5', title:'Partial acceptance creates a handoff task before scoring completes', sev:'中', sevCls:'mid', st:'pending', note:'已推送 7b3e9d1，第 8 轮复审中' }
+      ] },
+    { type:'fix', round:7, manual:true, state:{tone:'green',text:'已推送'},
+      summary:'沿用已推送提交 7b3e9d1 重试复审：已修复建议 #4、#5 并推送到 PR 分支，未重跑修复模型与测试。',
+      meta:[ {text:'仅针对建议 #4、#5'}, {text:'已推送 7b3e9d1',tone:'ok'}, {text:'不重跑修复'}, {text:'不追加预算'} ] },
+    { type:'review', round:8, verdict:{tone:'blue',text:'复审中',spin:true}, meta:'提交 7b3e9d1 · 进行中', sub:'仅复审建议 #4、#5',
+      items:[
+        { id:'#4', title:'Result-only access replaces published score components with zero', sev:'中', sevCls:'mid', st:'pending', note:'等待第 8 轮复审结果' },
+        { id:'#5', title:'Partial acceptance creates a handoff task before scoring completes', sev:'中', sevCls:'mid', st:'pending', note:'等待第 8 轮复审结果' }
+      ] }
+  ],
+  buttons:[ {label:'暂停审查',cls:'primary'}, {label:'终止审查',cls:'danger'}, {label:'刷新状态',cls:''} ],
+  logs:[
+    { title:'第 7 轮 · 手动修复建议 #4、#5', time:'15:02:10 – 15:03:42', events:[
+      { level:'ok', time:'15:03:18', text:'修复提交 7b3e9d1 已推送到 PR 分支' },
+      { level:'err', time:'15:03:42', text:'第 8 轮复审失败：DSH 模型繁忙（model_busy / 429 code 14003）' }
+    ] },
+    { title:'第 8 轮 · 重试复审（进行中）', time:'15:05:10 – 进行中', events:[
+      { level:'run', time:'15:05:10', text:'用户点击「重试复审」，沿用已推送提交 7b3e9d1 只重跑一轮复审', detail:'同一任务、同一问题编号；不重跑修复模型与测试、不新建任务、不消耗轮次预算' }
+    ] }
+  ],
+  points:[
+    '「重试复审」只重跑一轮复审，沿用既有任务、问题台账与已推送提交；如果远端 head 已变化，先提示刷新，不盲目基于旧提交复审。',
+    '建议 #4、#5 在复审完成前为「待复审」，不提前标绿；复审仍失败（含再次 model_busy）回到可再次重试的失败态。'
+  ]
+};
+
+DATA.manual_review_retry_passed = {
+  label:'重试复审 · 通过',
+  name:'第 8 轮重试复审通过 · #4、#5 已解决',
+  desc:'沿用已推送提交 7b3e9d1 重跑第 8 轮复审，未再报告建议 #4、#5，收口为审查通过。同一任务、沿用已推送提交、不重跑修复、不新建任务、不消耗自动修复轮次预算。',
+  badge:{ tone:'green', text:'审查通过' },
+  steps:['done','done','done','done'],
+  ledgerSub:'4 轮审查 · 4 轮修复',
+  chips:[ {tone:'ok',label:'已解决 5'} ],
+  note:{ tone:'ok', text:'第 8 轮重试复审未再报告建议 #4、#5，已标为已解决；全部问题已收口，未自动合并 PR。' },
+  timeline:[
+    { type:'review', round:1, verdict:{tone:'green',text:'审查通过 · 1 条阻塞'}, meta:'提交 a1b2c3d · 21:40:12', sub:'1 条阻塞 · 2 条建议',
+      items:[
+        { id:'#3', title:'筛选条件变更后的评分重算缺失', sev:'高', sevCls:'high', st:'resolved', note:'第 3 轮复审未再报告' },
+        { id:'#4', title:'Result-only access replaces published score components with zero', sev:'中', sevCls:'mid', st:'resolved', note:'第 8 轮复审未再报告' },
+        { id:'#5', title:'Partial acceptance creates a handoff task before scoring completes', sev:'中', sevCls:'mid', st:'resolved', note:'第 8 轮复审未再报告' }
+      ] },
+    { type:'fix', round:7, manual:true, state:{tone:'green',text:'已推送'},
+      summary:'已手动修复建议 #4、#5 并推送到 PR 分支（提交 7b3e9d1）；首次复审因 model_busy 失败，沿用同一提交重试复审。',
+      meta:[ {text:'仅针对建议 #4、#5'}, {text:'已推送 7b3e9d1',tone:'ok'}, {text:'不重跑修复'}, {text:'不追加预算'} ] },
+    { type:'review', round:8, verdict:{tone:'green',text:'复审通过'}, meta:'提交 7b3e9d1 · 15:06:22', sub:'0 项阻塞 · 0 条建议', items:[],
+      foot:{ tone:'ok', text:'✓ 建议 #4、#5 未再报告，已解决；同一任务收口审查通过，未自动合并 PR。' } }
+  ],
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:'',action:'refresh-status'} ],
+  logs:[
+    { title:'第 7 轮 · 手动修复建议 #4、#5', time:'15:02:10 – 15:03:42', events:[
+      { level:'ok', time:'15:03:18', text:'修复提交 7b3e9d1 已推送到 PR 分支' },
+      { level:'err', time:'15:03:42', text:'第 8 轮复审失败：DSH 模型繁忙（model_busy / 429 code 14003）' }
+    ] },
+    { title:'第 8 轮 · 重试复审', time:'15:05:10 – 15:06:24', events:[
+      { level:'info', time:'15:05:10', text:'用户点击「重试复审」，沿用已推送提交 7b3e9d1' },
+      { level:'ok', time:'15:06:22', text:'第 8 轮复审通过：建议 #4、#5 未再报告', detail:'标为已解决；同一任务收口 clean，未重跑修复、未新建任务、未消耗自动修复轮次预算' }
+    ] }
+  ],
+  points:[
+    '重试成功后闭环：修复已推送 → 复审遇 model_busy → 点击「重试复审」→ 同一提交重跑一轮复审通过，历史失败日志完整保留。',
+    '问题编号、历史轮次与审查记录保持连续；若再次 model_busy，失败态的「重试复审」按钮继续可用，不新建任务也不消耗轮次预算。'
+  ]
+};
+
 /* ================= 状态 ================= */
 const params = new URLSearchParams(location.search);
 const state = {
@@ -1477,7 +1939,8 @@ const state = {
   showAll: params.get('all') === '1',
   openTech: new Set(),
   collapsed: new Set(),
-  pendingFix: null
+  pendingFix: null,
+  branchMethod: 'merge'
 };
 
 const dockEl = document.getElementById('dock');
@@ -1488,6 +1951,7 @@ const barEl = document.getElementById('scenarioBar');
 const toastEl = document.getElementById('toast');
 const themeBtn = document.getElementById('themeBtn');
 const fixModal = document.getElementById('fixModal');
+const branchModal = document.getElementById('branchModal');
 
 function esc(s){
   return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -1521,6 +1985,22 @@ function closeFixModal(){
   fixModal.classList.add('hidden');
   state.pendingFix = null;
 }
+function openBranchModal(d){
+  document.getElementById('branchModalRef').textContent = d.ref || 'feature/acceptance-filter → main';
+  document.getElementById('branchModalSha').textContent = 'headSha ' + (d.headSha || '8c41e2d');
+  state.branchMethod = 'merge';
+  const radios = branchModal.querySelectorAll('input[name="branchMethod"]');
+  radios.forEach(function(input){ input.checked = input.value === 'merge'; });
+  branchModal.querySelectorAll('.branch-method').forEach(function(el){
+    el.classList.toggle('active', el.querySelector('input').checked);
+  });
+  branchModal.classList.remove('hidden');
+  const confirmBtn = document.getElementById('branchModalConfirm');
+  if (confirmBtn && confirmBtn.focus) confirmBtn.focus();
+}
+function closeBranchModal(){
+  branchModal.classList.add('hidden');
+}
 
 /* ================= 渲染：代码审查 ================= */
 function issueHtml(it, d){
@@ -1530,7 +2010,7 @@ function issueHtml(it, d){
   const fixLabel = d && d.allowAdvisoryFix && it.st === 'advisory'
     ? (d.advisoryFixAttempted ? '再次修复' : '修复此建议')
     : '';
-  return '<li class="issue ' + it.st + '">' +
+  return '<li class="issue ' + it.st + '" data-stale="' + (it.st === 'stale' ? 'true' : 'false') + '">' +
     '<div class="issue-title"><span class="inum">' + esc(it.id) + '</span><span class="ititle">' + esc(it.title) + '</span></div>' +
     '<div class="issue-meta"><span class="sev ' + it.sevCls + '">' + esc(it.sev) + '</span>' +
     '<span class="status ' + s.cls + '">' + icon + esc(s.label) + '</span></div>' +
@@ -1556,7 +2036,7 @@ function reviewCardHtml(c, idx, d){
 function fixCardHtml(c){
   const st = c.state;
   return '<section class="card fix ' + st.tone + '">' +
-    '<div class="card-head"><span class="rbadge">第 ' + c.round + ' 轮</span><span class="kind">' + (c.manual ? '手动修复' : '自动修复') + '</span>' +
+    '<div class="card-head"><span class="rbadge">第 ' + c.round + ' 轮</span><span class="kind">' + (c.kind || (c.manual ? '手动修复' : '自动修复')) + '</span>' +
       '<span class="pill ' + st.tone + '">' + (st.spin ? '<span class="spin"></span>' : '') + esc(st.text) + '</span></div>' +
     '<div class="fix-summary">' + esc(c.summary) + '</div>' +
     (c.meta ? '<div class="fix-meta">' + c.meta.map(function(m){ return '<span class="meta-tag ' + (m.tone || '') + '">' + esc(m.text) + '</span>'; }).join('') + '</div>' : '') +
@@ -1578,6 +2058,14 @@ function renderReview(d){
   html += '<div class="pr-row"><div class="pr-left">当前 PR:<span class="pr-name">strategy #57</span></div>' +
           '<span class="badge ' + d.badge.tone + '">' + (d.badge.spin ? '<span class="spin"></span>' : '<span class="bdot"></span>') + esc(d.badge.text) + '</span></div>';
   html += '<div class="source-box"><div class="s1">来源：当前页面 PR · 随 PR 切换自动重载</div><div class="s2">' + esc(PR_URL) + '</div></div>';
+  if (d.conflict) {
+    const c = d.conflict;
+    html += '<div class="conflict-banner ' + (c.tone || 'red') + '" role="alert">' +
+      '<span class="cb-ico">' + (c.tone === 'ok' ? '✓' : c.tone === 'warn' ? '!' : '✕') + '</span>' +
+      '<div><div class="cb-title">' + esc(c.title) + '</div>' +
+      '<div class="cb-body">' + esc(c.body) + '</div>' +
+      (c.meta ? '<div class="cb-meta">' + esc(c.meta) + '</div>' : '') + '</div></div>';
+  }
   const stepNames = ['等待','检查中','修复中','完成'];
   html += '<div class="steps">' + stepNames.map(function(n, i){
     return '<div class="step ' + d.steps[i] + '"><div class="bar"></div><div class="lbl">' + n + '</div></div>';
@@ -1655,6 +2143,9 @@ function renderSide(d){
       '<li><b>手动修复建议</b>：只处理选中的一条非阻塞建议，无论从哪一轮卡片点击，都是针对同一问题编号的当前状态、基于最新提交；同一任务与历史继续。状态 建议 → 修复中 → 待复审 → 复审未再报告则已解决，仍报告则回到「建议」并注明「已尝试手动修复」，此时各轮卡片都显示「再次修复」。任务正在自动修复或等待复审时不显示按钮，避免并发操作；默认不会自动修所有建议，也不会自动合并 PR。</li>' +
       '<li><b>一键修复全部建议</b>：当审查通过、没有待处理阻塞问题且最新一轮有至少 2 条可修复的非阻塞建议时，底部提供「修复全部建议（N 条）」。确认框列出全部目标编号与标题；确认后一次修复、一次测试、一次提交推送、只做一轮复审，同一任务与问题编号继续。若部分建议仍被报告，仅这些建议回到「建议 · 非阻塞」并可再次修复；推送失败或复审未完成不会标为已解决。</li>' +
       '<li><b>修复问题（v3.7.0 需求变更）</b>：只要存在未解决的阻塞问题（台账 open/still_open 的阻塞项）且非只读，底部就显示主按钮「修复问题」，不再受自动修复轮次预算或单任务 10 轮上限约束。点击后沿用最新一轮审查结论，一次修复全部未解决阻塞问题，推送后做一轮复审，复审后无论结果如何都停下等待用户再次点击——修好了停在「审查通过」，仍有阻塞则停在「待修复」且按钮继续可用。不重新调用审查模型、不新建任务、不追加预算，问题编号与历史轮次保持不变；只读时不显示。自动修复循环的单任务 10 轮预算规则仍保留，但不再限制用户手动点击「修复问题」。</li>' +
+      '<li><b>冲突感知与更新分支（v3.8.0 方案A，v3.8.6 修正）</b>：仅当 Forge 的 branchUpdates 非空、且非 running、非 readOnly 时显示「更新分支」按钮；点击后经二次确认选择 merge / rebase，复用 ctx.forge.updateBranch(ref, {method, headSha}) 同步 base。mergeability=conflicting 且 branchUpdates 为空表示真内容冲突，平台不支持自动更新分支，此时不显示「更新分支」，改为「打开 PR 页面」引导人工解决后「刷新状态」。headSha 校验过期/远端漂移时提示刷新；Forge 自动合并失败（真冲突）引导人工解决；成功后引导「重新审查」。不自动解冲突内容、不 force push、不自动合并 PR；自动修复循环 10 轮预算与 v3.7.0「修复问题」语义不变。只读或旧快照无字段时不显示按钮。「审查通过」只代表代码审查结论，不等于 Git 合并状态；人工解决冲突后点「刷新状态」，即使 head 未变也必须重新同步 Forge 的 mergeability / branchUpdates 并收起过期冲突横幅，不重跑模型审查、不重置 10 轮预算（v3.8.6 补强，场景「真冲突 · 刷新后已解决」）。</li>' +
+      '<li><b>已确认无需修改（v3.8.4 缺陷修复）</b>：修复模型发现原阻塞问题在当前文件中已解决/属误报并返回空 edits + noFixNeeded:true + resolvedFindings + 证据摘要时，runDshFix 不再抛「DSH 模型未提出可应用的代码修改」；runPrJob 按证据把确认的问题收口为 resolved（lastFixMode=no_fix_needed、noFixReason=summary、resolvedByRound=本轮），修复卡与审查卡均显示「已确认无需修改：<证据摘要>」，审查记录摘要显示「其中 N 项经模型确认无需修改」。全部确认时 client.js 对 fixRounds[].status=no_fix_needed 显示绿色「已确认无需修改」状态卡与「无需推送」标签，fixRecord.status=no_fix_needed、pushed=false、job.status=clean、error=null，不推送、不追加复审、无红色错误横幅、不显示「修复问题」按钮，正常发布审查说明；部分确认时其余问题回到 open 并收口 blocked 且给出明确提示；普通空 edits（不带 noFixNeeded）仍按真实缺陷报错；check-fix-service.js 检查失败修复流程暂不适用。</li>' +
+      '<li><b>重试复审（v3.8.5 手动修复复审 model_busy）</b>：手动修复已推送但复审因 DSH 模型繁忙（model_busy / 429 code 14003）失败时，修复提交保留、建议保持非阻塞、不新建任务、不消耗自动修复轮次预算；底部显示「重试复审」主按钮，沿用已推送提交只重跑一轮复审，仍繁忙时按钮继续可用，可等待约 1 分钟或切换低负载模型后重试；只读状态不显示。</li>' +
       '<li><b>重新推送（v3.6.11 需求调整）</b>：当①自动修复因推送失败停止（`push_failed`），或②手动定向修复推送失败但任务保持 `clean`、最近一轮有未推送的本地修复检查点（`mode:manual_advisory` + `status:push_failed` + `pushed:false` + `commitSha`）时，底部提供主按钮「重新推送」。点击后在同一任务内继续，复用保留的本地提交，不重新调用模型、测试或重新克隆：先获取远端最新提交，若远端领先则把本地修复提交变基到远端最新，再用普通推送（不使用 force）推送；成功后自动修复进入下一轮复审，手动定向修复仅执行一轮定向复审、不进入自动修复循环、不改动其他建议。变基冲突或再次推送失败时，自动中止变基并恢复本地修复提交，自动修复保持「推送失败」、手动修复保持 `clean` 与非阻塞建议，均允许再次重试。推送或复审期间禁用主按钮，防止重复触发；「重新审查」仍保留为次按钮（会丢弃本地未推送提交，需二次确认）。</li>' +
       '<li><b>默认密度</b>：全部轮次默认展开，单张卡片可折叠（仅本次前端会话）；修复卡只展示事实摘要与提交/测试/推送标签，不展开模型原文。</li>' +
       '<li><b>日志入口</b>：默认「关键事件」；可切「含技术输出」展开全部并隐藏单事件按钮，也可单条展开「技术详情」。</li>' +
@@ -1693,7 +2184,12 @@ function render(){
     const batchBtn = d.fixableAdvisories >= 2
       ? '<button class="btn primary wide" type="button" data-action="fix-all">✎ 修复全部建议（' + d.fixableAdvisories + ' 条）</button>'
       : '';
-    footEl.innerHTML = batchBtn + d.buttons.map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '"' + (b.disabled ? ' disabled aria-disabled="true"' : '') + '>' + esc(b.label) + '</button>'; }).join('');
+    const canAutoUpdate = Array.isArray(d.branchUpdates) && d.branchUpdates.length > 0;
+    const trueConflict = d.mergeability === 'conflicting' && !canAutoUpdate;
+    const branchBtn = canAutoUpdate && !d.readOnly && !d.running
+      ? '<button class="btn primary wide" type="button" data-action="update-branch">↻ 更新分支</button>'
+      : (trueConflict ? '<button class="btn wide" type="button" data-action="open-pr-conflict">↗ 打开 PR 页面</button>' : '');
+    footEl.innerHTML = batchBtn + branchBtn + d.buttons.map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '"' + (b.disabled ? ' disabled aria-disabled="true"' : '') + '>' + esc(b.label) + '</button>'; }).join('');
   } else {
     paneEl.innerHTML = renderLogs(d);
     footEl.classList.add('hidden');
@@ -1720,7 +2216,8 @@ function showToast(msg){
 
 document.addEventListener('click', function(e){
   if (e.target === fixModal) { closeFixModal(); return; }
-  const t = e.target.closest ? e.target.closest('[data-sc],[data-tab],[data-card],[data-tech],[data-all],[data-sort],[data-action],[data-fix],[data-modal],#themeBtn') : null;
+  if (e.target === branchModal) { closeBranchModal(); return; }
+  const t = e.target.closest ? e.target.closest('[data-sc],[data-tab],[data-card],[data-tech],[data-all],[data-sort],[data-action],[data-fix],[data-modal],[data-branch-modal],#themeBtn') : null;
   if (!t) return;
   const d = DATA[state.cur];
   if (t.id === 'themeBtn') {
@@ -1729,8 +2226,8 @@ document.addEventListener('click', function(e){
     themeBtn.textContent = dark ? '深色预览' : '浅色预览';
     return;
   }
-  if (t.dataset.sc) { closeFixModal(); clearRetryTimers(); state.cur = t.dataset.sc; state.openTech.clear(); state.collapsed.clear(); render(); return; }
-  if (t.dataset.tab) { closeFixModal(); clearRetryTimers(); state.tab = t.dataset.tab; render(); return; }
+  if (t.dataset.sc) { closeFixModal(); closeBranchModal(); clearRetryTimers(); state.cur = t.dataset.sc; state.openTech.clear(); state.collapsed.clear(); render(); return; }
+  if (t.dataset.tab) { closeFixModal(); closeBranchModal(); clearRetryTimers(); state.tab = t.dataset.tab; render(); return; }
   if (t.dataset.card) {
     const k = t.dataset.card;
     if (state.collapsed.has(k)) state.collapsed.delete(k); else state.collapsed.add(k);
@@ -1827,12 +2324,61 @@ document.addEventListener('click', function(e){
     showToast(retry ? '原型演示：再次发起修复，仅针对建议 ' + pending.id : '已手动发起修复：仅针对建议 ' + pending.id + '，其他建议不受影响');
     return;
   }
+  if (t.dataset.action === 'update-branch') { openBranchModal(d); return; }
+  if (t.dataset.action === 'open-pr-conflict') {
+    state.cur = 'branch_conflict_resolved'; state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+    render();
+    showToast('原型演示：在 PR 页面人工解决冲突后点「刷新状态」，即使 head 未变也同步最新 mergeability，红底横幅收起');
+    return;
+  }
+  if (t.dataset.action === 'refresh-status') {
+    if (state.cur === 'branch_manual_conflict') {
+      state.cur = 'branch_conflict_resolved'; state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+      render();
+      showToast('原型演示：已人工解决冲突并点「刷新状态」；head 未变（8c41e2d）也同步 Forge 最新 mergeability / branchUpdates，横幅消失，审查结论不变');
+    } else {
+      showToast('原型演示：已刷新 Forge 状态（mergeability / branchUpdates / headSha）');
+    }
+    return;
+  }
+  if (t.dataset.action === 'retry-review') {
+    clearRetryTimers();
+    state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+    state.cur = 'manual_review_retrying'; render();
+    showToast('沿用已推送提交 7b3e9d1 重试第 8 轮复审：不重跑修复、不新建任务、不追加预算');
+    retryTimers.push(setTimeout(function(){
+      if (state.cur !== 'manual_review_retrying') return;
+      state.cur = 'manual_review_retry_passed'; render();
+      showToast('第 8 轮复审通过：建议 #4、#5 已解决');
+    }, 1800));
+    return;
+  }
+  if (t.dataset.branchModal === 'cancel') { closeBranchModal(); return; }
+  if (t.dataset.branchModal === 'confirm') {
+    const method = state.branchMethod;
+    const sha = d.headSha || '8c41e2d';
+    closeBranchModal();
+    state.cur = 'branch_updated'; state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+    render();
+    showToast('原型演示：ctx.forge.updateBranch(ref, {method:' + method + ', headSha:' + sha + '}) 成功，请点击「重新审查」');
+    return;
+  }
   if (t.dataset.action === 'demo') { showToast('原型演示：按钮不执行真实操作'); return; }
   if (t.dataset.action === 'settings') { showToast('原型演示：模型设置沿用现有面板'); return; }
 });
 
+document.addEventListener('change', function(e){
+  if (e.target && e.target.name === 'branchMethod') {
+    state.branchMethod = e.target.value;
+    branchModal.querySelectorAll('.branch-method').forEach(function(el){
+      el.classList.toggle('active', el.querySelector('input').checked);
+    });
+  }
+});
+
 document.addEventListener('keydown', function(e){
   if (e.key === 'Escape' && !fixModal.classList.contains('hidden')) closeFixModal();
+  if (e.key === 'Escape' && !branchModal.classList.contains('hidden')) closeBranchModal();
 });
 
 /* 初始化 */

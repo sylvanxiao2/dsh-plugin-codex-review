@@ -39,12 +39,22 @@
   - 面板消失 ≠ TDZ：先看真实 DSH 控制台的异常文本与 slot 崩溃日志，再决定修补方式；`node --check` 和原型测试永远不能作为放行依据。
 - **bug 与需求变更的边界**：修 bug 时若顺带改变了用户可见行为（例如把「重新推送」从自动修复扩展到手动定向修复、成功后只做单轮定向复审），必须同时同步 `docs/PRD.md`、原型与 `docs/TEST_CASES.md`；先定性再动手，不要只改代码。
 
+## 同类教训（2026-12-23 `checkFixActions` 早退误删底部按钮）
+
+- **现象**：真实 DSH 中 PR 详情出现「检查 1 项失败 / Submission gate」时，「代码审查」分区底部按钮（重新审查、刷新状态等）整块消失；面板仍挂载、控制台零异常。
+- **根因**：`client.js` 底部标准操作区 IIFE 内写了 `if (checkFixActions) return null`，本意是避免检查修复操作在「代码审查」分区重复渲染，却把同一 IIFE 里的标准底部按钮一并跳过；v3.6.16 引入，与 PRD「检查修复归入轮次与日志、代码审查保留底部标准操作」冲突。
+- **规则**：
+  - 控制「不重复显示某组控件」的早退/守卫必须限定在最小渲染单元内，不得放在包含其他独立入口的公共容器外层；拆分「功能归属」与「公共操作区」的渲染分支。
+  - 回归用例要覆盖「守卫条件为真」时的**其他入口仍可见**，而不只断言被移动控件已消失；视觉/结构断言之外，还要在真实 DSH 里构造该状态（如 `checkFix.phase='failed'`）复验。
+  - 状态相关按钮集合随阶段变化（运行中显示「暂停审查/终止审查」，非运行显示「重新审查」），断言前先确认目标状态，避免把正确行为误判为失败。
+
 ## 工程环境注意
 
 - 工作区位于 `D:\BaiduSyncdisk\project\DSH插件\代码审查`，外部同步进程会改写工作区文件（曾导致 CI 原型布局用例偶发失败、文档被带入未预期的版本段落），且该目录不是 Git 仓库。改动前后核对文件时间戳与内容，区分自己的编辑与外部同步带入的变化；不要仅凭“我在编辑器里写过”认定文件仍是最后版本。
+- 排查真实 DSH 行为前先确认它加载的是哪份 `client.js`：桌面 profile 的 `C:\Users\a\.dsh\profiles\desktop\node_modules\dsh-plugin-codex-review` 是指向工作区的 junction，而隔离冒烟环境读取 `.tmp/retry-push-dsh/profiles/web/node_modules/dsh-plugin-codex-review/client.js` 副本。修改工作区后必须先同步副本再跑冒烟，并用 SHA-256 对比确认，否则会测到旧代码并得到假失败/假通过。
 
 ## 对应文档
 
 - `docs/TEST_CASES.md` 第 17 节（`TC-RENDER-01/02/03`）与 `TC-E2E-06`、顶部「每次测试必跑门禁」。
-- `docs/TEST_REPORT.md` §10（v3.5.1 TDZ 事故复盘）、§43（`pendingFix.no` 空指针事故复盘与真实 DSH 复验证据）。
+- `docs/TEST_REPORT.md` §10（v3.5.1 TDZ 事故复盘）、§43（`pendingFix.no` 空指针事故复盘）、§50（`checkFixActions` 早退误删底部按钮复盘与真实 DSH 复验证据）。
 - `docs/PRD.md` v3.5.1 FR-01 / §9 / §10 验收项 18。

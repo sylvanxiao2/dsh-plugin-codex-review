@@ -22,9 +22,12 @@ import {
   finalizeLedger,
   issueNote,
   manualAdvisoryCandidates,
+  markStaleIssuesByExistingFiles,
+  normalizeIssueFile,
   pruneLogEvents,
   pushedFixCommitsFromSnapshot,
   recordReview,
+  resolveFindingsNoFixNeeded,
   sortLogEvents,
   summarizeLedger,
 } from './review-ledger.js';
@@ -131,6 +134,48 @@ function nowIso() {
 function truncate(text, max = 1200) {
   const value = redactSensitiveText(text);
   return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+export function excerptFileForFix(raw, lines, maxChars = 24000) {
+  if (raw.length <= maxChars) return raw;
+  const lineStarts = [0];
+  for (let i = 0; i < raw.length; i++) if (raw[i] === '\n') lineStarts.push(i + 1);
+  const windows = [[0, Math.min(raw.length, 4000)]];
+  const radius = 6000;
+  for (const line of lines) {
+    const n = Number(line);
+    if (!Number.isFinite(n) || n < 1) continue;
+    const start = lineStarts[Math.min(lineStarts.length - 1, n - 1)] ?? 0;
+    windows.push([Math.max(0, start - radius), Math.min(raw.length, start + radius)]);
+  }
+  windows.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const window of windows) {
+    const last = merged[merged.length - 1];
+    if (last && window[0] <= last[1]) last[1] = Math.max(last[1], window[1]);
+    else merged.push([...window]);
+  }
+  let budget = maxChars;
+  let cursor = 0;
+  const parts = [];
+  for (const [start, end] of merged) {
+    const clippedEnd = Math.min(end, start + budget);
+    if (clippedEnd <= start) break;
+    if (start > cursor) parts.push('\n/* ... omitted ... */\n');
+    parts.push(raw.slice(start, clippedEnd));
+    budget -= clippedEnd - start;
+    cursor = clippedEnd;
+    if (budget <= 0) break;
+  }
+  return parts.join('');
+}
+
+export function findingSnippetVerified(content, description) {
+  const normalized = String(content || '').replace(/\r\n/g, '\n');
+  const spans = [...String(description || '').matchAll(/`([^`\n]{12,})`/g)].map((m) => m[1].replace(/\r\n/g, '\n').trim());
+  if (spans.length === 0) return true;
+  const span = spans[0];
+  return normalized.includes(span) || normalized.includes(span.replace(/^\/|\/$/g, ''));
 }
 
 function stripAnsi(text) {
@@ -306,6 +351,17 @@ function parseJsonLoose(raw) {
     }
   }
   return null;
+}
+
+// 模型有时在 summary 里明确写明「无需修改 / 已是误报 / 当前文件已解决」，却漏写 noFixNeeded 布尔字段。
+// 仅在 edits 为空且摘要不含「仍为真实缺陷、无法安全修复」等相反表述时，按证据识别为无需修改，避免误报失败。
+function summaryConfirmsNoFixNeeded(summary) {
+  const text = String(summary || '').trim().toLowerCase();
+  if (!text) return false;
+  if (/(still (?:is |a )?(?:a )?real (?:defect|bug|issue|problem)|cannot (?:be )?(?:safely )?(?:fix|edit|change)|unable to (?:fix|propose)|needs? (?:a |to be )?(?:code )?(?:fix|change|edit)|should be fixed|requires? (?:a |code )?(?:change|fix|edit)|manual (?:fix|change|intervention) (?:is )?required|not safe to (?:fix|edit)|无法安全修复|仍(?:然)?(?:是|存在)(?:真实)?(?:缺陷|问题)|需要(?:人工|手动)(?:修复|修改))/.test(text)) {
+    return false;
+  }
+  return /(?:no (?:code |further )?(?:edit|edits|change|changes|modification|modifications|fix|fixes)(?:\s+(?:is|are|was|were))?\s*(?:needed|required|necessary)|nothing (?:needs? to |to )?(?:be )?(?:changed|edited|modified|fixed)|(?:finding|issue|problem|report|advisory) is stale|already (?:resolved|fixed|addressed|hidden|covered|handled|present|contains)|false positive|does not (?:need|require) (?:a |any )?(?:code )?(?:fix|change|edit|modification)|无需(?:任何)?(?:代码|进一步)?(?:修改|改动|修复|变更)|不需要(?:任何)?(?:代码|进一步)?(?:修改|改动|修复|变更)|属于误报|是误报|已被.{0,60}(?:解决|修复|覆盖|隐藏)|已(?:经)?(?:解决|修复))/.test(text);
 }
 
 function normalizeSeverity(value) {
@@ -690,7 +746,10 @@ const DSH_FIX_SYSTEM_PROMPT = [
   '- oldText must be copied verbatim from the current file and must occur exactly once. Include enough surrounding lines to make it unique.',
   '- newText is the complete replacement for oldText. Keep edits minimal and focused on the selected findings.',
   '- Do not rename files, delete files, edit .git, or modify unrelated code.',
-  '- If no safe fix can be proposed, return an empty edits array and explain why in summary.',
+  '- If no safe fix can be proposed and the finding is still a real defect, return an empty edits array WITHOUT noFixNeeded and explain why in summary.',
+  '- If the listed findings are already resolved in the current files or are confirmed false positives with concrete evidence (e.g. a stronger CSS/author rule already overriding the reported rule), return "edits": [], "noFixNeeded": true, "resolvedFindings": [finding numbers], and cite the exact evidence in summary. Do not invent edits for a non-existent issue.',
+  '- Even when you conclude no edit is needed, you MUST still emit "noFixNeeded": true and "resolvedFindings" in the JSON; never put "no edit is needed" only in summary.',
+  '- You may include "skippedFindings": [numbers] for findings that are stale or do not exist in the current files.',
   '- When checking a previous attempt, add "existingFixComplete": true only if its changes already fully resolve all listed findings and no further edits are needed.',
 ].join('\n');
 
@@ -836,7 +895,7 @@ export class ReviewService {
   snapshot(job) {
     if (!job) return null;
     const {
-      promise, abortController, cancelRequested, pauseRequested, stopRequested, disposing, child, children, dir, codexCwd, ...rest
+      promise, abortController, cancelRequested, pauseRequested, stopRequested, disposing, child, children, dir, codexCwd, mergeabilityCheckedAt, ...rest
     } = job;
     const snapshot = JSON.parse(JSON.stringify(rest));
     if (job.kind === 'pr') {
@@ -991,6 +1050,48 @@ export class ReviewService {
     if (!Array.isArray(job.logEvents)) job.logEvents = [];
     if (!Number.isFinite(Number(job.logSeq))) job.logSeq = 0;
     return job;
+  }
+
+  async advisoryFileExists(job, issue) {
+    const file = normalizeIssueFile(issue?.file);
+    if (!file) return true;
+    if (!job?.workspaceDir) return true;
+    try {
+      const { real } = await resolveRepoFile(job.workspaceDir, file);
+      return (await fs.stat(real)).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  /** 目标文件已不存在（删除、重命名或路径失效）的非阻塞建议自动标记为过期，禁止定向修复。 */
+  async reconcileStaleAdvisories(job) {
+    if (!job || job.kind !== 'pr' || job.status === 'running') return false;
+    if (!job.workspaceDir) return false;
+    const ledger = this.ledgerOf(job);
+    const files = [...new Set((ledger.issues || [])
+      .filter((item) => item.status === ISSUE_STATUS.ADVISORY)
+      .map((item) => normalizeIssueFile(item.file))
+      .filter(Boolean))];
+    if (files.length === 0) return false;
+    try {
+      if (!(await fs.stat(job.workspaceDir)).isDirectory()) return false;
+    } catch {
+      return false;
+    }
+    const existing = new Set();
+    for (const file of files) {
+      if (await this.advisoryFileExists(job, { file })) existing.add(file);
+    }
+    const updated = markStaleIssuesByExistingFiles(ledger, existing);
+    const changed = (updated.issues || []).some((issue, index) => {
+      const previous = (ledger.issues || [])[index];
+      return previous && (previous.status !== issue.status || previous.staleReason !== issue.staleReason);
+    });
+    if (!changed) return false;
+    Object.assign(job, this.ledgerPatch(updated));
+    await this.save(job);
+    return true;
   }
 
   logEvent(job, input) {
@@ -1287,7 +1388,10 @@ export class ReviewService {
         const { real } = await resolveRepoFile(repoRoot, rel);
         const raw = await fs.readFile(real, 'utf8');
         if (raw.includes('\0')) continue;
-        parts.push(`--- FILE: ${rel} ---\n${truncate(raw, 24000)}\n--- END FILE: ${rel} ---`);
+        const lines = blocking
+          .filter((item) => String(item.file || '').replace(/\\/g, '/').trim() === rel)
+          .map((item) => item.line);
+        parts.push(`--- FILE: ${rel} ---\n${excerptFileForFix(raw, lines, 24000)}\n--- END FILE: ${rel} ---`);
       } catch {
         // A finding may reference a deleted or renamed file; the diff below still supplies context.
       }
@@ -1318,10 +1422,11 @@ export class ReviewService {
     return parts.join('\n\n');
   }
 
-  async applyModelEdits(job, edits) {
+  async applyModelEdits(job, edits, options = {}) {
     const repoRoot = this.fixRoot(job);
     const pending = new Map();
     const appliedFiles = [];
+    const skipped = [];
     for (const edit of edits.slice(0, 40)) {
       if (!edit || typeof edit !== 'object') continue;
       const rel = String(edit.file ?? edit.path ?? '').replace(/\\/g, '/').trim();
@@ -1334,21 +1439,32 @@ export class ReviewService {
       let nextContent;
       if (idx >= 0) {
         if (content.indexOf(oldText, idx + oldText.length) >= 0) {
-          throw new Error(`无法应用修复：${rel} 中的 oldText 出现多次，无法确定替换位置。`);
+          skipped.push(`${rel} 中的 oldText 出现多次，无法确定替换位置`);
+          continue;
         }
         nextContent = content.slice(0, idx) + newText + content.slice(idx + oldText.length);
       } else {
         const normalizedContent = content.replace(/\r\n/g, '\n');
         const normalizedOld = oldText.replace(/\r\n/g, '\n');
         const nIdx = normalizedContent.indexOf(normalizedOld);
-        if (nIdx < 0) throw new Error(`无法应用修复：在 ${rel} 中找不到模型给出的 oldText。`);
+        if (nIdx < 0) {
+          skipped.push(`在 ${rel} 中找不到模型给出的 oldText`);
+          continue;
+        }
         if (normalizedContent.indexOf(normalizedOld, nIdx + normalizedOld.length) >= 0) {
-          throw new Error(`无法应用修复：${rel} 中的 oldText 出现多次，无法确定替换位置。`);
+          skipped.push(`${rel} 中的 oldText 出现多次，无法确定替换位置`);
+          continue;
         }
         nextContent = normalizedContent.slice(0, nIdx) + newText.replace(/\r\n/g, '\n') + normalizedContent.slice(nIdx + normalizedOld.length);
       }
       pending.set(full, nextContent);
       appliedFiles.push(rel);
+    }
+    if (skipped.length > 0) {
+      const reason = `已跳过 ${skipped.length} 处无法精确定位的修改：${skipped.slice(0, 5).join('；')}`;
+      if (job && Array.isArray(job.logs)) this.log(job, reason);
+      if (typeof options.onSkip === 'function') options.onSkip(skipped);
+      if (pending.size === 0) throw new Error(`无法应用修复：${reason}`);
     }
     if (pending.size === 0) return [];
     for (const [full, content] of pending) await fs.writeFile(full, content, 'utf8');
@@ -1356,16 +1472,33 @@ export class ReviewService {
   }
 
   async runDshFix(job, round, blocking, options = {}) {
+    job.noFixNeededResult = null;
     const manual = options.mode === 'manual_advisory';
     const findings = manual ? blocking : blocking.slice(0, 20);
-    const findingsForPrompt = findings.map((item) => ({
-      severity: item.severity,
-      title: item.title,
-      file: item.file,
-      line: item.line,
-      description: truncate(item.description, 1000),
-      suggestion: truncate(item.suggestion, 500),
-    }));
+    const fileCache = new Map();
+    const findingsForPrompt = [];
+    for (const item of findings) {
+      const rel = String(item.file || '').replace(/\\/g, '/').trim();
+      let content = fileCache.get(rel);
+      if (content === undefined) {
+        try {
+          const { real } = await resolveRepoFile(this.fixRoot(job), rel);
+          content = await fs.readFile(real, 'utf8');
+        } catch {
+          content = null;
+        }
+        fileCache.set(rel, content);
+      }
+      findingsForPrompt.push({
+        severity: item.severity,
+        title: item.title,
+        file: item.file,
+        line: item.line,
+        description: truncate(item.description, 1000),
+        suggestion: truncate(item.suggestion, 500),
+        ...(content !== null && !findingSnippetVerified(content, item.description) ? { snippetVerified: false } : {}),
+      });
+    }
     const context = await this.collectFixContext(job, blocking, manual ? Infinity : 8);
     const prompt = [
       `Repository: ${this.fixRoot(job)}`,
@@ -1378,6 +1511,11 @@ export class ReviewService {
           : 'The user explicitly selected ONE non-blocking review suggestion for a targeted fix. Fix ONLY the selected suggestion below with minimal, focused edits. Do not change code for any other finding or suggestion.')
         : 'Fix ALL blocking findings below with minimal, focused edits:',
       JSON.stringify(findingsForPrompt, null, 2),
+      ...(findingsForPrompt.some((item) => item.snippetVerified === false) ? [
+        '',
+        'Some findings may be stale or inaccurate. A finding marked "snippetVerified": false has a quoted code snippet that was NOT found in the current file contents.',
+        'Verify such findings against the current file contents before editing; if the issue does not exist, omit edits for that finding (do not guess oldText) and list its number in "skippedFindings".',
+      ] : []),
       ...(job.testFailure ? ['', 'The configured test command failed after the previous fix round:', truncate(job.testFailure, 2000)] : []),
       ...(options.resumingPartialWork ? [
         '',
@@ -1402,20 +1540,41 @@ export class ReviewService {
     if (!Array.isArray(payload.edits)) throw new Error('DSH 模型的修复结果缺少有效的 edits 数组。');
     const { edits } = payload;
     if (edits.length === 0) {
-      if (!options.resumingPartialWork || payload.existingFixComplete !== true) {
+      const summaryText = truncate(String(payload.summary || 'DSH 模型检查现有改动后未提出额外修改。'), 4000);
+      // Codex 回退场景只认显式 noFixNeeded；否则「无需进一步修改」会被误当成问题不存在，
+      // 跳过指纹比对与提交，丢掉 Codex 已落盘的完整改动。
+      const noFixNeeded = payload.noFixNeeded === true || payload.noFixNeeded === 'true'
+        || (!options.resumingPartialWork && (
+          (Array.isArray(payload.resolvedFindings) && payload.resolvedFindings.length > 0)
+          || summaryConfirmsNoFixNeeded(payload.summary)
+        ));
+      const existingFixComplete = options.resumingPartialWork && payload.existingFixComplete === true;
+      if (!noFixNeeded && !existingFixComplete) {
         throw new Error(`DSH 模型未提出可应用的代码修改：${truncate(payload.summary || '无说明', 800)}`);
       }
-      // 回退发生在 Codex 之后：工作副本可能已有上一引擎留下的完整改动。
-      // 这里允许 DSH 确认“无需补充修改”，由调用方随后核对相对本轮开始前的真实文件改动。
-      const summary = truncate(String(payload.summary || 'DSH 模型检查现有改动后未提出额外修改。'), 4000);
-      this.log(job, `DSH 模型检查现有改动后未提出额外修改：${summary}`);
+      const summary = summaryText;
+      if (noFixNeeded) {
+        const nos = Array.isArray(payload.resolvedFindings)
+          ? payload.resolvedFindings.map((item) => Number(item)).filter((item) => Number.isFinite(item))
+          : [];
+        job.noFixNeededResult = { summary, nos };
+        this.log(job, `DSH 模型确认无需代码修改：${summary}`);
+      } else {
+        // 回退发生在 Codex 之后：工作副本可能已有上一引擎留下的完整改动。
+        // 这里允许 DSH 确认“无需补充修改”，由调用方随后核对相对本轮开始前的真实文件改动。
+        this.log(job, `DSH 模型检查现有改动后未提出额外修改：${summary}`);
+      }
       return summary;
     }
-    const applied = await this.applyModelEdits(job, edits);
+    const skipped = [];
+    const applied = await this.applyModelEdits(job, edits, { onSkip: (items) => skipped.push(...items) });
     if (applied.length === 0) throw new Error('DSH 模型返回的修改为空或缺少有效的 oldText/newText。');
     const uniqueFiles = [...new Set(applied)];
     this.log(job, `DSH 模型已修改 ${uniqueFiles.length} 个文件：${uniqueFiles.join(', ')}`);
-    return truncate(String(payload.summary || `已修改 ${applied.length} 处代码。`), 4000);
+    const summary = truncate(String(payload.summary || `已修改 ${applied.length} 处代码。`), 4000);
+    return skipped.length
+      ? `${summary}\n已跳过 ${skipped.length} 处无法精确定位的修改：${skipped.slice(0, 3).join('；')}`
+      : summary;
   }
 
   // ---- Read-only pull request review through DSH Forge ---------------------
@@ -1736,6 +1895,7 @@ export class ReviewService {
     const start = (async () => {
       const existing = running || await this.loadPr(url);
       if (existing) {
+        if (existing.status !== 'running') await this.reconcileStaleAdvisories(existing);
         if (existing.status === 'running' || this.prCommentPending(existing) || existing.manualAdvisory
           || this.manualPushCheckpoint(existing)) return this.snapshot(existing);
         const reviewedSha = existing.pr?.headSha;
@@ -1750,7 +1910,25 @@ export class ReviewService {
           try {
             const current = await this.forge.fetchChecks(ref);
             if (isForgeFailure(current) || !current?.headSha) return this.snapshot(existing);
-            if (current.headSha === reviewedSha) return this.snapshot(existing);
+            if (current.headSha === reviewedSha) {
+              // 即使 head 未变，显式「刷新状态」(autoStartPr) 也必须同步 Forge 最新的
+              // mergeability / branchUpdates：人工解决冲突后 head 可能不变，
+              // 若沿用旧快照，冲突横幅会一直挂着不消失。
+              const mergeability = ['mergeable', 'conflicting', 'unknown'].includes(current.mergeability)
+                ? current.mergeability : 'unknown';
+              const branchUpdates = Array.isArray(current.branchUpdates)
+                ? current.branchUpdates.filter((method) => method === 'merge' || method === 'rebase')
+                : [];
+              const changed = Boolean(existing.pr) && (existing.pr.mergeability !== mergeability
+                || JSON.stringify(existing.pr.branchUpdates || []) !== JSON.stringify(branchUpdates));
+              if (existing.pr) {
+                existing.pr.mergeability = mergeability;
+                existing.pr.branchUpdates = branchUpdates;
+              }
+              existing.mergeabilityCheckedAt = Date.now();
+              if (changed) await this.save(existing);
+              return this.snapshot(existing);
+            }
             // A different head is a new revision: the old cancelled/blocked result
             // must not hide the new commits from automatic review.
           } catch {
@@ -2041,6 +2219,10 @@ export class ReviewService {
         baseBranch: String(snapshot.baseBranch || ''),
         headSha: String(snapshot.headSha),
         baseSha: snapshot.baseSha ? String(snapshot.baseSha) : '',
+        mergeability: ['mergeable', 'conflicting', 'unknown'].includes(snapshot.mergeability) ? snapshot.mergeability : 'unknown',
+        branchUpdates: Array.isArray(snapshot.branchUpdates)
+          ? snapshot.branchUpdates.filter((method) => method === 'merge' || method === 'rebase')
+          : [],
         additions: Number(snapshot.additions) || 0,
         deletions: Number(snapshot.deletions) || 0,
       };
@@ -2386,26 +2568,105 @@ export class ReviewService {
         fixRecord.engine = job.engine;
         fixRecord.engineLabel = job.engineLabel || engineName;
         if (job.cancelRequested) throw abortError();
-        let afterFingerprint = await this.prFingerprint(job);
-        let fixFiles = await this.prChangedFiles(job);
-        // Codex 正常退出但没有产生任何文件改动：auto 模式下也视为一次未完成的修复，
-        // 回退到 DSH 模型在同一轮重新尝试，不额外增加审查轮次。
-        if (beforeFingerprint === afterFingerprint && job.engine === 'codex') {
-          const noChangeError = new Error(`${engineName} 修复轮次未产生任何文件改动。`);
-          const switched = await this.fallbackFromCodex(job, noChangeError, `第 ${round} 轮修复`, {
-            runtimeFailure: true, reason: 'Codex 修复轮次未产生任何文件改动',
-          });
-          if (switched) {
-            engineName = job.engine === 'dsh' ? 'DSH 模型' : 'Codex';
-            fixRecord.engine = job.engine;
-            fixRecord.engineLabel = job.engineLabel || engineName;
-            fixSummary = await this.runFix(job, round, blocking, fixHandle, { resumingPartialWork: true });
-            if (job.cancelRequested) throw abortError();
-            afterFingerprint = await this.prFingerprint(job);
-            fixFiles = await this.prChangedFiles(job);
+        // 模型明确确认无需代码改动时，工作副本本就没有变化，跳过指纹与 Codex 回退检查。
+        let afterFingerprint;
+        let fixFiles;
+        if (!job.noFixNeededResult) {
+          afterFingerprint = await this.prFingerprint(job);
+          fixFiles = await this.prChangedFiles(job);
+          // Codex 正常退出但没有产生任何文件改动：auto 模式下也视为一次未完成的修复，
+          // 回退到 DSH 模型在同一轮重新尝试，不额外增加审查轮次。
+          if (beforeFingerprint === afterFingerprint && job.engine === 'codex') {
+            const noChangeError = new Error(`${engineName} 修复轮次未产生任何文件改动。`);
+            const switched = await this.fallbackFromCodex(job, noChangeError, `第 ${round} 轮修复`, {
+              runtimeFailure: true, reason: 'Codex 修复轮次未产生任何文件改动',
+            });
+            if (switched) {
+              engineName = job.engine === 'dsh' ? 'DSH 模型' : 'Codex';
+              fixRecord.engine = job.engine;
+              fixRecord.engineLabel = job.engineLabel || engineName;
+              fixSummary = await this.runFix(job, round, blocking, fixHandle, { resumingPartialWork: true });
+              if (job.cancelRequested) throw abortError();
+              afterFingerprint = await this.prFingerprint(job);
+              fixFiles = await this.prChangedFiles(job);
+            }
           }
         }
         await this.update(job, { fixSummary });
+        // 修复模型确认「当前文件已解决/误报，无需任何代码改动」：不再按失败报错，
+        // 而是把确认的问题按模型依据收口为已解决；全部确认时直接正常通过。
+        if (job.noFixNeededResult) {
+          const { summary, nos } = job.noFixNeededResult;
+          job.noFixNeededResult = null;
+          const confirmedNos = new Set(nos.map((item) => Number(item)));
+          const confirmedIds = issueIds.filter((id) => {
+            const issue = (job.issues || []).find((item) => item.id === id);
+            return issue && (confirmedNos.size === 0 || confirmedNos.has(Number(issue.no)));
+          });
+          const unresolvedIds = issueIds.filter((id) => !confirmedIds.includes(id));
+          fixRecord.engine = job.engine;
+          fixRecord.engineLabel = job.engineLabel || engineName;
+          fixRecord.summary = summary;
+          fixRecord.pushed = false;
+          if (confirmedIds.length) {
+            const ledgerNoFix = resolveFindingsNoFixNeeded(this.ledgerOf(job), round, confirmedIds, {
+              reason: summary,
+              headSha: job.pr?.headSha,
+            });
+            Object.assign(job, this.ledgerPatch(ledgerNoFix));
+          }
+          if (unresolvedIds.length) {
+            const ledgerReopen = completeFix(this.ledgerOf(job), round, unresolvedIds, {
+              outcome: 'failed', reason: 'fix_no_fix_needed_partial',
+            });
+            Object.assign(job, this.ledgerPatch(ledgerReopen));
+            fixRecord.status = 'failed';
+            fixRecord.error = `模型仅确认部分问题无需修改，仍有 ${unresolvedIds.length} 个阻塞问题未解决`;
+            const errorText = `${fixRecord.error}。模型说明：${truncate(summary, 600)}`;
+            await this.update(job, {
+              ...this.ledgerPatch(this.ledgerOf(job)),
+              fixRounds: job.fixRounds,
+              status: 'blocked',
+              phase: 'done',
+              error: errorText,
+              message: errorText,
+              finishedAt: nowIso(),
+            });
+            fixHandle.finish({
+              level: 'warning', text: '部分问题已确认无需修改，仍有阻塞问题未解决',
+              detail: errorText,
+              next: '请查看问题详情，人工处理后重新审查',
+            });
+            this.log(job, errorText);
+            break;
+          }
+          fixRecord.status = 'no_fix_needed';
+          fixRecord.error = null;
+          const message = `模型确认当前提交已解决所选阻塞问题，无需代码修改：${truncate(summary, 600)}`;
+          const ledgerFields = this.finalizeJobLedger(job, 'clean', { round });
+          await this.update(job, {
+            ...ledgerFields,
+            fixRounds: job.fixRounds,
+            status: 'clean',
+            phase: 'done',
+            error: null,
+            message,
+            finishedAt: nowIso(),
+          });
+          fixHandle.finish({
+            level: 'success', text: `已确认无需修改：${issueNosText}`,
+            detail: truncate(summary, 900),
+            next: '发布审查说明到 PR 评论区',
+          });
+          this.log(job, message);
+          this.logEvent(job, {
+            source: 'fix', round, phase: 'finalize', level: 'success',
+            text: `已确认无需修改：${issueNosText}`,
+            detail: truncate(summary, 900),
+            next: '发布审查说明到 PR 评论区',
+          }).finish({});
+          break;
+        }
         if (beforeFingerprint === afterFingerprint) {
           const errorText = `${engineName} 修复轮次未产生任何文件改动。可能是问题无法自动修复、被判断为误报，或模型未给出可应用的修改。`;
           fixRecord.status = 'failed';
@@ -3011,14 +3272,37 @@ export class ReviewService {
   }
 
   async statusPr(urlHint, options = {}) {
-    const { url } = this.resolvePr(urlHint);
+    const { ref, url } = this.resolvePr(urlHint);
     let job = this.prJobs.get(url) || await this.loadPr(url);
+    if (job && job.status !== 'running') await this.reconcileStaleAdvisories(job);
     const waitSeconds = Math.min(30, Math.max(0, Number(options.waitSeconds) || 0));
     if (job && (job.status === 'running' || this.prCommentPending(job)) && waitSeconds > 0) {
       const deadline = Date.now() + waitSeconds * 1000;
       while ((job.status === 'running' || this.prCommentPending(job)) && Date.now() < deadline) {
         if (options.signal?.aborted) break;
         await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+    if (job && job.status !== 'running' && typeof this.forge?.fetchChecks === 'function'
+      && Date.now() - (job.mergeabilityCheckedAt || 0) > 30000) {
+      try {
+        const fresh = await this.forge.fetchChecks(ref);
+        if (fresh && !isForgeFailure(fresh)) {
+          const mergeability = ['mergeable', 'conflicting', 'unknown'].includes(fresh.mergeability) ? fresh.mergeability : 'unknown';
+          const branchUpdates = Array.isArray(fresh.branchUpdates)
+            ? fresh.branchUpdates.filter((method) => method === 'merge' || method === 'rebase')
+            : [];
+          const changed = Boolean(job.pr) && (job.pr.mergeability !== mergeability
+            || JSON.stringify(job.pr.branchUpdates || []) !== JSON.stringify(branchUpdates));
+          if (job.pr) {
+            job.pr.mergeability = mergeability;
+            job.pr.branchUpdates = branchUpdates;
+          }
+          job.mergeabilityCheckedAt = Date.now();
+          if (changed) await this.save(job);
+        }
+      } catch {
+        // 轻量刷新失败不影响状态查询，绝不因网络问题让 statusPr 抛错。
       }
     }
     const snap = this.snapshot(job);
@@ -3409,6 +3693,66 @@ export class ReviewService {
     } finally {
       if (this.prResumings.get(url) === start) this.prResumings.delete(url);
     }
+  }
+
+  /**
+   * 通过 DSH Forge 以合并或变基方式将 base 分支更新到 PR 源分支。
+   * 先核对远端 head 与客户端确认的提交，避免把已保存的审查结论错配到新提交。
+   */
+  async updateBranchPr(urlHint, { method = 'merge', headSha } = {}) {
+    const { ref, url } = this.resolvePr(urlHint);
+    const job = this.prJobs.get(url) || await this.loadPr(url);
+    if (job?.status === 'running') throw new Error('该 PR 正在执行审查任务，请等待完成后再更新分支。');
+    if (typeof this.forge?.updateBranch !== 'function') throw new Error('当前 DSH Forge 服务不支持更新分支。');
+    const updateMethod = method === 'rebase' ? 'rebase' : 'merge';
+    const confirmedHead = String(headSha || '').trim();
+    if (!confirmedHead) throw new Error('缺少当前提交校验信息，请刷新状态后重试更新分支。');
+    if (typeof this.forge.fetchChecks !== 'function') {
+      throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法更新分支。');
+    }
+    const snapshot = await this.forge.fetchChecks(ref);
+    if (isForgeFailure(snapshot)) throw new Error(formatForgeFailure(snapshot));
+    if (!snapshot || typeof snapshot !== 'object' || !snapshot.headSha) {
+      throw new Error('Forge 未返回该 PR 的 head 提交信息，无法更新分支。');
+    }
+    if (String(snapshot.headSha) !== confirmedHead) throw new Error('PR 已有新的提交，请刷新状态后再更新分支。');
+    const allow = Array.isArray(snapshot.branchUpdates) ? snapshot.branchUpdates : [];
+    if (!allow.includes(updateMethod)) {
+      throw new Error('当前 PR 或平台不支持以「' + (updateMethod === 'rebase' ? '变基' : '合并') + '」方式更新分支（通常因与 ' + (snapshot.baseBranch || 'base') + ' 存在内容冲突，平台未提供自动更新）；请到 PR 页面或本地人工解决冲突后点击「刷新状态」。');
+    }
+    const failure = await this.forge.updateBranch(ref, { method: updateMethod, headSha: confirmedHead });
+    if (failure) {
+      if (failure.code === 'stale') throw new Error('PR 已有新的提交，请刷新状态后再更新分支。');
+      if (failure.code === 'unauthenticated') throw new Error(formatForgeFailure(failure));
+      throw new Error(`Forge 无法自动将 ${snapshot.baseBranch || 'base'} 合入 ${snapshot.headBranch || '源分支'}（可能存在内容冲突）：${failure.message || failure.code}。请到 PR 页面人工解决冲突后再重新审查。`);
+    }
+    if (job) {
+      this.log(job, `已通过 Forge 以「${updateMethod === 'rebase' ? '变基' : '合并'}」方式更新 PR 分支`);
+      this.logEvent(job, {
+        source: 'review', round: null, phase: 'lifecycle', level: 'success',
+        text: '已通过 Forge 更新 PR 分支',
+        detail: `方式：${updateMethod === 'rebase' ? '变基' : '合并'}；原 head ${confirmedHead.slice(0, 10)}`,
+        next: '点击「重新审查」基于最新提交审查',
+      }).finish({});
+    }
+    if (typeof this.forge.expectChange === 'function') this.forge.expectChange(ref);
+    if (job) {
+      try {
+        const refreshed = await this.forge.fetchChecks(ref);
+        if (isForgeFailure(refreshed)) throw new Error(formatForgeFailure(refreshed));
+        if (refreshed && job.pr) {
+          job.pr.mergeability = ['mergeable', 'conflicting', 'unknown'].includes(refreshed.mergeability) ? refreshed.mergeability : 'unknown';
+          job.pr.branchUpdates = Array.isArray(refreshed.branchUpdates)
+            ? refreshed.branchUpdates.filter((update) => update === 'merge' || update === 'rebase')
+            : [];
+        }
+        job.mergeabilityCheckedAt = Date.now();
+        await this.save(job);
+      } catch {
+        // 更新后的轻量状态刷新失败不影响本次分支更新结果。
+      }
+    }
+    return this.snapshot(job);
   }
 
   /**
@@ -3897,8 +4241,15 @@ export class ReviewService {
     if (job.readOnly === true) throw new Error('本次审查为只读模式，无法手动修复建议。');
     if (this.checkFix?.isWriteActive?.(url)) throw new Error('该 PR 正在执行检查修复任务，请等待完成后再修复该建议。');
     if (typeof this.forge.fetchChecks !== 'function') throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法修复该建议。');
+    await this.reconcileStaleAdvisories(job);
     const ledger = this.ledgerOf(job);
     const candidates = manualAdvisoryCandidates(ledger);
+    const staleRequested = issueIds
+      .map((id) => ledger.issues.find((item) => item.id === id))
+      .find((item) => item && item.status === ISSUE_STATUS.STALE);
+    if (staleRequested) {
+      throw new Error(`建议 #${staleRequested.no} 的目标文件不存在，已标记为过期并禁止定向修复；请点击「重新审查」刷新台账。`);
+    }
     const selected = [];
     for (const id of issueIds) {
       const issue = candidates.find((item) => item.id === id);
@@ -3908,6 +4259,11 @@ export class ReviewService {
     }
     if (selected.length === 0) {
       throw new Error('只能修复最新一轮审查仍报告、且当前仍为非阻塞的建议。请刷新状态后再试。');
+    }
+    for (const issue of selected) {
+      if (issue.status === ISSUE_STATUS.STALE || !(await this.advisoryFileExists(job, issue))) {
+        throw new Error(`建议 #${issue.no} 的目标文件不存在，已标记为过期并禁止定向修复；请点击「重新审查」刷新台账。`);
+      }
     }
     const lastReview = job.reviewRounds.at(-1);
     const fixCount = job.fixRounds.length;
@@ -4010,7 +4366,7 @@ export class ReviewService {
       : issueIds.map((id) => this.ledgerOf(job).issues.find((item) => item.id === id)?.no ?? '?'));
     const round = Number(fixRecord?.round) || 1;
     if (fixRecord?.pushed === true) {
-      return this.runManualAdvisoryReview(job, ref, { fixRecord, issueIds, round });
+      return this.runManualAdvisoryReview(job, ref, { fixRecord, issueIds, round, verifyRemote: true });
     }
     try {
       if (!fixRecord) throw new Error('缺少手动修复记录，无法继续。');
@@ -4068,7 +4424,7 @@ export class ReviewService {
           runtimeFailure: true, reason: 'Codex 手动定向修复未产生任何文件改动',
         });
         if (switched) {
-          fixSummary = await this.runFix(job, round, targetFindings, fixHandle, manualOptions);
+          fixSummary = await this.runFix(job, round, targetFindings, fixHandle, { ...manualOptions, resumingPartialWork: true });
           if (job.pauseRequested) throw pauseError();
           if (job.cancelRequested) throw abortError();
           afterFingerprint = await this.prFingerprint(job);
@@ -4318,7 +4674,7 @@ export class ReviewService {
 
   /** 手动修复已推送后的复审：只做一轮复审，不进入自动修复循环。 */
   async runManualAdvisoryReview(job, ref, options) {
-    const { fixRecord, issueIds, round } = options;
+    const { fixRecord, issueIds, round, verifyRemote = false } = options;
     const ids = manualAdvisoryIssueIds({ issueIds: issueIds || fixRecordIssueIds(fixRecord) });
     const nosText = formatAdvisoryNos(Array.isArray(fixRecord?.targetIssueNos) && fixRecord.targetIssueNos.length
       ? fixRecord.targetIssueNos

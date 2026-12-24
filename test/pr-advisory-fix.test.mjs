@@ -914,6 +914,62 @@ try {
     }
   }
 
+  // 9. 误报建议的 oldText 不存在时，跳过该处修改并继续应用同批次的有效修改。
+  {
+    const repo = makeRepo('fix-all-stale-snippet');
+    const forge = makeForge(repo);
+    const bogus = {
+      severity: 'medium',
+      title: '测试断言中的中文字符串疑似损坏',
+      file: 'src/math.js',
+      line: 2,
+      description: '新增断言 `  return a\ufffd\ufffd\ufffd b;` 含有替换字符 U+FFFD，可能导致用例失败。',
+      suggestion: '恢复为正确文本。',
+    };
+    const valid = {
+      severity: 'low',
+      title: '返回值语义建议',
+      file: 'src/math.js',
+      line: 2,
+      description: '函数名为 add 却返回减法结果。',
+      suggestion: '改为返回 left + right。',
+    };
+    const twoAdvisories = { verdict: 'clean', summary: '有 2 条非阻塞建议。', findings: [bogus, valid] };
+    const finalReview = { verdict: 'clean', summary: '全部建议已处理。', findings: [] };
+    const fixWithOneStaleEdit = {
+      summary: '修复返回值并尝试修正疑似乱码断言',
+      edits: [
+        { file: 'src/math.js', oldText: '  return a\ufffd\ufffd\ufffd b;', newText: '  return a + b;' },
+        { file: 'src/math.js', oldText: '  return a - b;', newText: '  return left + right;' },
+      ],
+    };
+    const llm = makeLlm({ reviews: [twoAdvisories, finalReview], fixes: [fixWithOneStaleEdit] });
+    const service = makeService('fix-all-stale-snippet', { forge, llm });
+    const url = 'https://github.com/acme/demo/pull/309';
+    try {
+      await service.autoStartPr({ url, modelSelection: selection, remoteUrl: repo.bare });
+      const before = await waitTerminal(service, url);
+      const fixCall = () => llm.calls.find((item) => item.kind === 'fix');
+      assert.equal(fixCall(), undefined);
+      await service.fixAllAdvisoriesPr(url, { jobId: before.jobId, issueIds: before.issues.map((item) => item.id) });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean', JSON.stringify({ error: final.error, message: final.message }));
+      assert.equal(final.fixRounds.length, 1, 'a stale edit must not abort the whole fix round');
+      assert.equal(final.fixRounds[0].status, 'pushed');
+      assert.match(
+        (final.logEvents || []).map((item) => `${item.detail || ''} ${item.technical || ''}`).join('\n'),
+        /已跳过 1 处无法精确定位的修改/,
+      );
+      assert.match(git(repo.bare, ['show', 'fix/math:src/math.js']), /return left \+ right;/);
+      const fixPrompt = fixCall().request.messages[0].content[0].text;
+      assert.match(fixPrompt, /snippetVerified.*false/);
+      assert.match(fixPrompt, /skippedFindings/);
+      pass('stale oldText from a false-positive finding is skipped instead of failing the batch');
+    } finally {
+      await service.dispose?.();
+    }
+  }
+
   console.log(`All advisory fix tests passed (${passed} scenarios).`);
 } finally {
   await fs.rm(root, { recursive: true, force: true });

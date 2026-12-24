@@ -891,6 +891,33 @@ try {
     assert(v2.panel === 0 && v2.centerPanel === 1 && v2.tablists === 1, `v2 center surface regression: ${JSON.stringify(v2)}`);
   });
 
+  await check('stale advisory target file shows expired state and hides targeted fix', async () => {
+    await send('Page.navigate', { url: pathToFileURL(path.join(docs, '原型.html')).href + '?proto=rounds' });
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (await evaluate(`Boolean(document.querySelector('[data-sc="advisory_stale"]'))`)) break;
+      await sleep(100);
+    }
+    await click('[data-sc="advisory_stale"]');
+    await sleep(180);
+    const stale = await evaluate(`(() => ({
+      panel: Boolean(document.querySelector('#pane .ledger')),
+      chips: [...document.querySelectorAll('.chip')].map((c) => c.textContent.trim()),
+      staleIssues: [...document.querySelectorAll('.issue[data-stale="true"]')].map((el) => ({
+        text: el.textContent, fixes: el.querySelectorAll('.issue-fix-btn').length,
+      })),
+      advisoryFixes: document.querySelectorAll('.issue.advisory .issue-fix-btn').length,
+      fixAll: [...document.querySelectorAll('#dockFoot button[data-action="fix-all"]')].map((b) => b.textContent.trim()),
+    }))()`);
+    assert(stale.panel, 'Stale advisory scenario must render the review panel');
+    assert(stale.chips.some((c) => c.includes('已过期 1')), `Expected stale chip, got ${JSON.stringify(stale.chips)}`);
+    assert(stale.staleIssues.length === 1, `Expected exactly one stale advisory: ${JSON.stringify(stale.staleIssues)}`);
+    assert(/已过期/.test(stale.staleIssues[0].text), 'Stale advisory must show expired state');
+    assert(/建议目标文件不存在/.test(stale.staleIssues[0].text), 'Stale advisory must explain missing target file');
+    assert(stale.staleIssues[0].fixes === 0, 'Stale advisory must not offer targeted fix');
+    assert(stale.advisoryFixes === 1, `Valid advisory retains its targeted fix button: ${JSON.stringify(stale)}`);
+    assert(stale.fixAll.length === 0, `Fix-all is hidden when only one advisory is fixable: ${JSON.stringify(stale.fixAll)}`);
+  });
+
   assert(pageErrors.length === 0, `Page errors: ${pageErrors.join('; ')}`);
   console.log(`PROTOTYPE_TESTS_PASSED ${results.length}`);
 } finally {
