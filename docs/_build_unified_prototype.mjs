@@ -41,7 +41,9 @@ ${templates}
   var VALID = [${keys}];
   var params = new URLSearchParams(location.search);
   var forced = params.get('proto');
-  if (forced && VALID.indexOf(forced) !== -1) {
+  if (forced) {
+    // 未知值回退到默认原型，避免 head 不替换而 body 又提前 return，导致舞台空白。
+    if (VALID.indexOf(forced) === -1) forced = VALID[0];
     var tpl = document.getElementById('proto-' + forced);
     var html = tpl.innerHTML;
     document.open('text/html', 'replace');
