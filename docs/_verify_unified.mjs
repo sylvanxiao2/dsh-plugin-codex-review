@@ -36,7 +36,9 @@ for (const [proto, probe] of [
   errs.length = 0;
   await send('Page.navigate', { url: `${url}?proto=${proto}` });
   let ok = false;
-  for (let i=0;i<120;i++){ if(await ev(`document.readyState==='complete'`)){ try{ok=await ev(probe);}catch{} if(ok)break; } await sleep(80); }
+  for (let i=0;i<120;i++){ try{ if(await ev(`document.readyState==='complete'`)){ ok=await ev(probe); if(ok)break; } }catch{} await sleep(80); }
   console.log(proto, ok ? 'OK' : 'FAIL', 'errors=' + errs.length, errs.slice(0,1).join('').slice(0,160));
 }
 ws.close();
+cleanup();
+process.exit(0);
