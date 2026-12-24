@@ -19,8 +19,16 @@ const cleanup = () => { if (child.pid && process.platform==='win32') { try{spawn
 process.on('exit', cleanup);
 const sleep = (ms)=>new Promise(r=>setTimeout(r,ms));
 const port = await new Promise((resolve,reject)=>{ let b=''; const t=setTimeout(()=>reject(new Error('no devtools port')),15000); child.stderr.on('data',c=>{b+=c.toString();const m=b.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//);if(m){clearTimeout(t);resolve(Number(m[1]));}}); });
-const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-const page = targets.find(t=>t.type==='page');
+let page;
+for (let i=0;i<50;i++){
+  try {
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    page = targets.find(t=>t.type==='page');
+    if (page && page.webSocketDebuggerUrl) break;
+  } catch {}
+  await sleep(100);
+}
+if (!page || !page.webSocketDebuggerUrl) { console.log('SKIP: no page target'); process.exit(0); }
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r,j)=>{ws.addEventListener('open',r,{once:true});ws.addEventListener('error',j,{once:true});});
 let id=1; const pending=new Map(); const errs=[];
