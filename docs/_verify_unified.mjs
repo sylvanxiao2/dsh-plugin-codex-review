@@ -28,6 +28,7 @@ ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id&&pending.ha
 const send=(method,params={})=>new Promise((res,rej)=>{const i=id++;pending.set(i,{resolve:res,reject:rej});ws.send(JSON.stringify({id:i,method,params}));});
 const ev=async(expr)=>{const r=await send('Runtime.evaluate',{expression:expr,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description||'eval error');return r.result.value;};
 await send('Page.enable'); await send('Runtime.enable');
+let anyFailed = false;
 for (const [proto, probe] of [
   ['ci', `typeof CI !== 'undefined' && !!document.querySelector('#ciCard')`],
   ['main', `!!document.querySelector('#scenario-select') && !!document.querySelector('[data-action="pr-start"]')`],
@@ -37,8 +38,9 @@ for (const [proto, probe] of [
   await send('Page.navigate', { url: `${url}?proto=${proto}` });
   let ok = false;
   for (let i=0;i<120;i++){ try{ if(await ev(`document.readyState==='complete'`)){ ok=await ev(probe); if(ok)break; } }catch{} await sleep(80); }
+  if (!ok) anyFailed = true;
   console.log(proto, ok ? 'OK' : 'FAIL', 'errors=' + errs.length, errs.slice(0,1).join('').slice(0,160));
 }
 ws.close();
 cleanup();
-process.exit(0);
+process.exit(anyFailed ? 1 : 0);
