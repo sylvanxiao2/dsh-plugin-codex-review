@@ -1,0 +1,33 @@
+# 放到每个自己创建的仓库：.github/workflows/auto-assign-owner.yml
+# 作用：别人提交 PR 时自动把仓库所有者设为 assignee，
+# 使 GitHub 的 involves:@me -author:@me -review-requested:@me 命中，
+# PR 会自动出现在 DSH「代码审查 → 与我有关」，无需通过链接打开。
+name: Auto assign owner to PRs
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions:
+  issues: write
+  pull-requests: read
+
+jobs:
+  assign-owner:
+    # 自己提的 PR 保持只在「我创建的」，不重复塞进「与我有关」
+    if: github.event.pull_request.user.login != github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      # 不 checkout 任何 PR 代码，只调用 GitHub API，fork PR 也能安全执行
+      - name: Assign repository owner
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            await github.rest.issues.addAssignees({
+              owner,
+              repo,
+              issue_number,
+              assignees: [owner],
+            });
