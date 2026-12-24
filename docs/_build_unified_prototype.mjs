@@ -122,8 +122,10 @@ ${tabs}
 `;
 
 // ?proto= 模式用未闭合的 `<!--` 吞掉壳文档尾部；尾部一旦出现 `-->` 会提前闭合注释，导致壳标记泄漏。
-const headScriptEnd = shell.indexOf('</script>');
-if (headScriptEnd === -1 || shell.slice(headScriptEnd).includes('-->')) {
+const templatesEnd = shell.indexOf(templates) + templates.length;
+const closeCall = shell.indexOf('document.close();', templatesEnd);
+const headScriptEnd = closeCall === -1 ? -1 : shell.indexOf('</script>', closeCall);
+if (headScriptEnd === -1 || shell.slice(headScriptEnd + '</script>'.length).includes('-->')) {
   throw new Error('shell markup after head script must not contain "-->", which would break the ?proto= sentinel comment');
 }
 
