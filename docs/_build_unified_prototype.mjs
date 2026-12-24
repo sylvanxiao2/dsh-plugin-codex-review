@@ -104,7 +104,7 @@ ${tabs}
       b.classList.toggle('on', b.dataset.proto === key);
     });
     if (remember) { try { localStorage.setItem(KEY, key); } catch(e){} }
-    if (remember && location.hash.slice(1) !== key) history.replaceState(null, '', '#' + key);
+    if (remember && location.hash.slice(1) !== key) { try { history.replaceState(null, '', '#' + key); } catch (e) {} }
   }
   bar.addEventListener('click', function(e){
     var s = e.target.closest('.ut-sub');
