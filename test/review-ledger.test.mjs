@@ -4,6 +4,7 @@ import {
   beginFix,
   beginManualAdvisoryFix,
   buildLedgerFromSnapshot,
+  canManualAdvisoryFix,
   completeFix,
   completeManualAdvisoryFix,
   decorateRounds,
@@ -12,6 +13,7 @@ import {
   findIssueMatch,
   issueNote,
   manualAdvisoryCandidates,
+  markStaleIssuesByExistingFiles,
   normalizeFile,
   normalizeTitle,
   recordReview,
@@ -712,6 +714,32 @@ test('手动修复全部建议：候选按编号升序，数组形式一次推�
   const still = recordReview(pushed, 3, 'sha-batch', [A, C], new Set(['high'])).ledger;
   assert.deepEqual(manualAdvisoryCandidates(still).map((item) => item.no), [3]);
   assert.equal(still.issues.find((item) => item.no === 2).status, ISSUE_STATUS.RESOLVED);
+});
+
+test('target file missing marks advisory stale and excludes it from manual fix', () => {
+  const ledger = {
+    version: 2,
+    nextNo: 3,
+    issues: [
+      { id: 'a1', no: 1, title: 'missing path', file: 'src\\review-service.js', severity: 'medium', status: ISSUE_STATUS.ADVISORY, lastReportedRound: 1 },
+      { id: 'a2', no: 2, title: 'existing path', file: 'review-service.js', severity: 'medium', status: ISSUE_STATUS.ADVISORY, lastReportedRound: 1 },
+      { id: 'a3', no: 3, title: 'no file', severity: 'medium', status: ISSUE_STATUS.ADVISORY, lastReportedRound: 1 },
+      { id: 'a4', no: 4, title: 'blocker', file: 'src/gone.js', severity: 'high', status: ISSUE_STATUS.OPEN, lastReportedRound: 1 },
+    ],
+    pushedFixRounds: [],
+    pushedFixCommits: {},
+  };
+  const updated = markStaleIssuesByExistingFiles(ledger, new Set(['review-service.js']));
+  assert.equal(updated.issues[0].status, ISSUE_STATUS.STALE);
+  assert.equal(updated.issues[0].staleReason, 'file_missing');
+  assert.match(issueNote(updated.issues[0]), /目标文件不存在/);
+  assert.equal(updated.issues[1].status, ISSUE_STATUS.ADVISORY);
+  assert.equal(updated.issues[2].status, ISSUE_STATUS.ADVISORY, 'findings without a file field are not judged');
+  assert.equal(updated.issues[3].status, ISSUE_STATUS.OPEN, 'blocking findings are not touched');
+  assert.equal(ledger.issues[0].status, ISSUE_STATUS.ADVISORY, 'pure function does not mutate input');
+  assert.deepEqual(manualAdvisoryCandidates(updated).map((item) => item.no), [2, 3]);
+  assert.equal(canManualAdvisoryFix(updated, 1), false);
+  assert.equal(canManualAdvisoryFix(updated, 2), true);
 });
 
 console.log(`\nreview-ledger: ${passed} passed`);

@@ -57,6 +57,8 @@ function makeRepo(name) {
   git(seed, ['checkout', '-b', 'fix/add']);
   mkdirSync(path.join(seed, 'src'), { recursive: true });
   writeFileSync(path.join(seed, 'src', 'math.js'), 'export function add(a, b) {\n  return a - b;\n}\n', 'utf8');
+  writeFileSync(path.join(seed, 'src', 'evals.js'), 'export const evaluations = [];\n', 'utf8');
+  writeFileSync(path.join(seed, 'src', 'score.js'), 'export const scores = [];\n', 'utf8');
   git(seed, ['add', '-A']);
   git(seed, ['commit', '-m', 'fix: change add helper']);
   const headSha = git(seed, ['rev-parse', 'HEAD']);
@@ -1159,6 +1161,45 @@ try {
       pass('fallback fix: when DSH also fails both causes are preserved', JSON.stringify({ reason: job.lastEngineFallback.reason }));
     } finally {
       auto.dispose();
+    }
+  }
+
+  // 目标文件不存在的非阻塞建议自动标记为过期，并禁止单条/批量定向修复。
+  {
+    const repo = makeRepo('stale-advisory');
+    const url = 'https://github.com/acme/demo/pull/209';
+    const forge = makeForge(repo);
+    const missing = { ...ADV_A, title: '建议修改已删除文件', file: 'src/review-service.js' };
+    const existing = { ...ADV_A, title: '现存文件建议', file: 'src/math.js' };
+    const review = { verdict: 'clean', summary: '有 2 条建议', findings: [missing, existing] };
+    const llm = makeLlm({ reviews: [review] });
+    const service = makeService('stale-advisory', { forge, llm, config: { autoFix: false } });
+    try {
+      await service.startPr({ url, modelSelection: selection, remoteUrl: repo.bare, autoFix: false });
+      const final = await waitTerminal(service, url);
+      assert.equal(final.status, 'clean');
+      const job = service.prJobs.get(url);
+      job.readOnly = false; // autoFix:false starts read-only in v3.7.0; manual advisory fix needs a writable review
+      job.workspaceDir = repo.seed;
+      await service.reconcileStaleAdvisories(job);
+      const after = await service.statusPr(url);
+      const staleIssue = after.issues.find((item) => item.file === 'src/review-service.js');
+      const okIssue = after.issues.find((item) => item.file === 'src/math.js');
+      assert.equal(staleIssue.status, 'stale');
+      assert.match(staleIssue.note, /目标文件不存在/);
+      assert.equal(okIssue.status, 'advisory');
+      await assert.rejects(
+        service.fixAdvisoryPr(url, staleIssue.no, { jobId: after.jobId, issueId: staleIssue.id }),
+        /目标文件不存在，已标记为过期并禁止定向修复/,
+      );
+      await assert.rejects(
+        service.fixAllAdvisoriesPr(url, { jobId: after.jobId, issueIds: [staleIssue.id, okIssue.id] }),
+        /目标文件不存在，已标记为过期并禁止定向修复/,
+      );
+      assert.equal((await service.statusPr(url)).fixRounds.length, 0);
+      pass('stale advisory target file is marked stale and blocked from targeted fix');
+    } finally {
+      service.dispose();
     }
   }
 

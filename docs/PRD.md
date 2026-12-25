@@ -1,11 +1,18 @@
 # 代码审查插件 PRD
 
 > 产品：DSH 代码审查（`dsh-plugin-codex-review`）
-> 文档版本：v3.7.0（发布版 1.0.0；v3.7.0「修复问题」按钮替换「继续修复」已同步；v3.6.16 生产对齐原型交互语义已实现；v3.6.15 一键修复全部非阻塞建议已实现；v3.6.14 统一原型入口收敛（原型阶段）已实现；v3.6.13 修复模型设置下拉样式和选项已实现 + v3.6.12 Codex 修复失败/无改动自动回退 DSH 模型已实现 + v3.6.11 手动定向修复推送失败支持重新推送（需求调整）已实现 + v3.6.10 自动修复失败原地重试已实现 + v3.5.1 已实现基线 + v3.6.0 非阻塞建议手动定向修复已实现 + v3.6.1 推送失败重新推送已实现 + v3.6.2 本地审查仓库解析修复已实现 + v3.6.3 待修复状态继续修复已实现 + v3.6.4 检查修复大日志经 stdin 传递修复已实现 + v3.6.5 真实 DSH 会话目录解析修复已实现 + v3.6.6 检查失败证据不足继续检查并尝试修复已实现 + v3.6.7 审查面板默认显示当前会话工作区目录已实现 + v3.6.8 Codex 模型下拉方案确认（文档/原型/测试用例已同步，生产实现待开发） + v3.6.9 本地审查三分区工作台方案确认（文档/原型/测试用例已同步，生产实现待开发）） ｜ 状态：v3.5.1 已实现基线（代码审查页 PR 自动识别与自动开始 + 手动入口保留 + 自动修复闭环 + 审查历史 + 内置 PR 卡片审查动作 + 完整 URL 去重 + 本地审查 Host API + PR 面板渲染隔离 + 审查模型可见可配 + Codex 额度耗尽自动回退 + 检查失败自动修复 + 暂停/续审/终止 + 面板主题自适应 + **PR 详情原生右栏内嵌双 Tab 面板；自动修复默认关闭、需显式开启；模型工具始终只读；发布包契约测试；轮次问题台账与可读日志；轮次用尽后同一任务追加预算继续修复（v3.7.0 起按钮语义由「修复问题」替换）；真实 DSH 运行时渲染稳定性修复**）；v3.6.0 **「非阻塞建议手动定向修复」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §19](./TEST_REPORT.md)）；v3.6.1 **「推送失败后重新推送并续跑复审」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §20](./TEST_REPORT.md)）；v3.6.2 **修复本地审查误用全局旧仓库路径**（按会话隔离仓库路径、失效路径回退会话目录、唯一嵌套仓库自动识别、拒绝远端链接、空态刷新不再误报读取失败；见 [测试报告 §23](./TEST_REPORT.md)）；v3.6.3 **「待修复状态继续修复」已实现**（`issues_found` 且自动修复开启、仍有待处理阻塞时，可直接沿用最新审查结论继续自动修复，不追加预算、不重新调用审查模型、不新建任务；见 [测试报告 §22](./TEST_REPORT.md)）；v3.6.4 **修复 Windows 下检查修复调用 Codex 时大日志导致 `spawn ENAMETOOLONG`**（所有 Codex 提示词统一经 stdin 传入，不再放入命令行参数；见 [测试报告 §24](./TEST_REPORT.md)）；v3.6.5 **修复真实 DSH 会话目录解析**（对话顶部代码审查从 DSH 标准 session hooks 解析当前会话 cwd，不再误用 Host `process.cwd()` 导致「当前目录不是 Git 仓库」误报；见 [测试报告 §25](./TEST_REPORT.md)）；v3.6.6 **修复检查失败「证据不足」直接停止修复**（从日志证据提取候选文件、未识别到文件时回退 PR diff，继续检查仓库并尝试最小修复；只有非代码故障直接阻断；见 [测试报告 §26](./TEST_REPORT.md)） ；v3.6.7 **审查面板默认显示当前会话工作区目录**（输入框可见默认目录，只有显式填写其他本地仓库才保存按会话覆盖；见 [测试报告 §30](./TEST_REPORT.md)）；v3.6.8 **Codex 模型目录下拉方案确认**（生产实现待开发）；v3.6.9 **本地审查三分区工作台方案确认**（代码审查 / 审查日志 / 模型设置，过程时间线与问题台账；生产实现待开发）；v3.6.12 **Codex 修复失败自动回退 DSH 模型**（`engine=auto` 时修复超时、退出异常或未产生有效改动，自动切换当前会话所选 DSH 模型重试当前修复步骤，不新增轮次或预算；显式 `engine=codex` 仍不回退；见 [测试报告 §36](./TEST_REPORT.md)）；v3.6.13 **修复模型设置下拉样式和选项**（原生下拉选项改为不透明主题背景、DSH 模型保持单一合并 provider/model 下拉而非两个文本框、Codex 模型改为原生下拉并保留自定义校验；见 [测试报告 §37](./TEST_REPORT.md)） ｜ 更新日期：2026-12-22
+> 文档版本：v3.8.6（发布版 1.0.0；v3.8.6「修复更新分支在内容冲突时无效」已实现并通过全量单元测试与真实 DSH 渲染冒烟；v3.8.4「修复无需修改仍报错」已实现并通过全量单元测试与真实 DSH 渲染冒烟；v3.8.4 补强（2026-12-23 20:47）新增摘要证据兜底与 Codex 回退显式字段边界；v3.8.3「建议目标文件不存在时自动标记为过期并禁止定向修复」已实现并通过门禁；v3.8.2「手动定向修复跳过误报旧片段」稳定性修复；v3.8.1「check-fix 存在时保留底部标准操作」缺陷修复；v3.8.0「面板冲突感知与更新分支」方案A已实现并通过门禁；v3.7.1「修复问题」请求反馈横幅缺陷修复已实现；v3.7.0「修复问题」按钮替换「继续修复」已同步；v3.6.16 生产对齐原型交互语义已实现；v3.6.15 一键修复全部非阻塞建议已实现；v3.6.14 统一原型入口收敛（原型阶段）已实现；v3.6.13 修复模型设置下拉样式和选项已实现 + v3.6.12 Codex 修复失败/无改动自动回退 DSH 模型已实现 + v3.6.11 手动定向修复推送失败支持重新推送（需求调整）已实现 + v3.6.10 自动修复失败原地重试已实现 + v3.5.1 已实现基线 + v3.6.0 非阻塞建议手动定向修复已实现 + v3.6.1 推送失败重新推送已实现 + v3.6.2 本地审查仓库解析修复已实现 + v3.6.3 待修复状态继续修复已实现 + v3.6.4 检查修复大日志经 stdin 传递修复已实现 + v3.6.5 真实 DSH 会话目录解析修复已实现 + v3.6.6 检查失败证据不足继续检查并尝试修复已实现 + v3.6.7 审查面板默认显示当前会话工作区目录已实现 + v3.6.8 Codex 模型下拉方案确认（文档/原型/测试用例已同步，生产实现待开发） + v3.6.9 本地审查三分区工作台方案确认（文档/原型/测试用例已同步，生产实现待开发）） ｜ 状态：v3.5.1 已实现基线（代码审查页 PR 自动识别与自动开始 + 手动入口保留 + 自动修复闭环 + 审查历史 + 内置 PR 卡片审查动作 + 完整 URL 去重 + 本地审查 Host API + PR 面板渲染隔离 + 审查模型可见可配 + Codex 额度耗尽自动回退 + 检查失败自动修复 + 暂停/续审/终止 + 面板主题自适应 + **PR 详情原生右栏内嵌双 Tab 面板；自动修复默认关闭、需显式开启；模型工具始终只读；发布包契约测试；轮次问题台账与可读日志；轮次用尽后同一任务追加预算继续修复（v3.7.0 起按钮语义由「修复问题」替换）；真实 DSH 运行时渲染稳定性修复**）；v3.6.0 **「非阻塞建议手动定向修复」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §19](./TEST_REPORT.md)）；v3.6.1 **「推送失败后重新推送并续跑复审」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §20](./TEST_REPORT.md)）；v3.6.2 **修复本地审查误用全局旧仓库路径**（按会话隔离仓库路径、失效路径回退会话目录、唯一嵌套仓库自动识别、拒绝远端链接、空态刷新不再误报读取失败；见 [测试报告 §23](./TEST_REPORT.md)）；v3.6.3 **「待修复状态继续修复」已实现**（`issues_found` 且自动修复开启、仍有待处理阻塞时，可直接沿用最新审查结论继续自动修复，不追加预算、不重新调用审查模型、不新建任务；见 [测试报告 §22](./TEST_REPORT.md)）；v3.6.4 **修复 Windows 下检查修复调用 Codex 时大日志导致 `spawn ENAMETOOLONG`**（所有 Codex 提示词统一经 stdin 传入，不再放入命令行参数；见 [测试报告 §24](./TEST_REPORT.md)）；v3.6.5 **修复真实 DSH 会话目录解析**（对话顶部代码审查从 DSH 标准 session hooks 解析当前会话 cwd，不再误用 Host `process.cwd()` 导致「当前目录不是 Git 仓库」误报；见 [测试报告 §25](./TEST_REPORT.md)）；v3.6.6 **修复检查失败「证据不足」直接停止修复**（从日志证据提取候选文件、未识别到文件时回退 PR diff，继续检查仓库并尝试最小修复；只有非代码故障直接阻断；见 [测试报告 §26](./TEST_REPORT.md)） ；v3.6.7 **审查面板默认显示当前会话工作区目录**（输入框可见默认目录，只有显式填写其他本地仓库才保存按会话覆盖；见 [测试报告 §30](./TEST_REPORT.md)）；v3.6.8 **Codex 模型目录下拉方案确认**（生产实现待开发）；v3.6.9 **本地审查三分区工作台方案确认**（代码审查 / 审查日志 / 模型设置，过程时间线与问题台账；生产实现待开发）；v3.6.12 **Codex 修复失败自动回退 DSH 模型**（`engine=auto` 时修复超时、退出异常或未产生有效改动，自动切换当前会话所选 DSH 模型重试当前修复步骤，不新增轮次或预算；显式 `engine=codex` 仍不回退；见 [测试报告 §36](./TEST_REPORT.md)）；v3.6.13 **修复模型设置下拉样式和选项**（原生下拉选项改为不透明主题背景、DSH 模型保持单一合并 provider/model 下拉而非两个文本框、Codex 模型改为原生下拉并保留自定义校验；见 [测试报告 §37](./TEST_REPORT.md)） ｜ 更新日期：2026-12-23
 > 关联材料：[测试用例集](./TEST_CASES.md) · [统一交互原型](./原型.html)（4 份原型已合并为单一文件；顶部只有「轮次与日志 / 主原型三分区」两组，「检查失败自动修复」并入「轮次与日志」下的二级切换；`?proto=rounds|main|ci|inline` 仍可直达，`inline` 为历史直达不再占顶部 tab；`prototype.html`、`审查轮次与日志原型.html`、`PR审查面板内嵌原型.html`、`PR审查面板双Tab原型.html` 为合并前的历史原型，仅作溯源保留） · [测试报告](./TEST_REPORT.md)
 
 **文档变更记录**
 
+- **v3.8.6（2026-12-24，缺陷修复，已实现并通过全量单元测试与真实 DSH 渲染冒烟）**：修复用户反馈的「更新分支不起作用」——PR `nova-platform #6` 已取消、顶部红字「当前 PR 或平台不支持以『合并』方式更新分支。」且横幅提示「与 main 有冲突，请先点击『更新分支』同步 base」，点「更新分支」无法解决。根因是 v3.8.0 把 `mergeability === 'conflicting'` 当作「可自动更新分支」的充分条件，但真实 DSH Forge 在 `branchUpdates: []`（无 `merge`/`rebase` 能力）时 `updateBranch` 必然失败，且面板在真冲突态仍显示「更新分支」按钮，形成死循环。修正：① `client.js` 底部「更新分支」按钮与二次确认弹窗的可见/可确认条件统一收紧为**仅当 `branchUpdates` 非空**（`dockHasBranchUpdate`），按钮可选方法仅从 `branchUpdates` 中筛选 `merge`/`rebase`；② 当 `mergeability === 'conflicting' && branchUpdates.length === 0` 时，冲突横幅明确提示「当前平台未提供自动更新分支方式，请到 PR 页面或本地人工解决冲突，完成后点『刷新状态』」，并展示安全的「打开 PR 页面」外链（`data-codex-review-action='open-pr-conflict'`，仅允许 `http(s)` URL，`target='_blank' rel='noreferrer'`），不再显示「更新分支」；③ `review-service.js` 服务层拒绝更新的错误文案补充「通常因与 base 存在内容冲突，平台未提供自动更新；请到 PR 页面或本地人工解决冲突后点击『刷新状态』」；④ 原型 `docs/审查轮次与日志原型.html` 新增 `branch_manual_conflict` 场景与 v3.8.6 规则，`docs/原型.html` 由 `docs/_build_unified_prototype.mjs` 重建；⑤ 修复用户随后反馈的「冲突已人工解决、审查已通过，但刷新状态也没用」——`review-service.js` 的 `autoStartPr` 在 `current.headSha === reviewedSha` 时直接返回旧快照、不刷新 `mergeability`/`branchUpdates`，而 `statusPr` 的 30 秒节流又被 `refreshState` 的 auto 分支短路，导致人工解冲突后（head 未变化）红底冲突横幅一直挂着。现改为 head 未变时也从 Forge `current` 规范化并更新 `existing.pr.mergeability`/`branchUpdates`，变化时 `save(existing)` 后再返回，点「刷新状态」即可收起过期横幅；需明确「审查通过」只代表代码审查结论，不等于 Git 合并状态，冲突是否解除仍以 Forge 的 `mergeability` 为准；⑥ 原型 `docs/审查轮次与日志原型.html` 新增 `branch_conflict_resolved` 场景（「真冲突 · 刷新后已解决」，从 `branch_manual_conflict` 点「打开 PR 页面」或「刷新状态」进入），演示 head 未变时刷新同步 `mergeability`、红底冲突横幅收起且审查结论/台账不变，并同步侧栏规则，`docs/原型.html` 由 `docs/_build_unified_prototype.mjs` 重建。同步修订 §4.1、§5.8、§8.10、§9、FR-19、§10 验收项 41；新增 [测试用例集第 43 节](./TEST_CASES.md) `TC-BRANCH-FIX-01~05` 与 [测试报告 §54](./TEST_REPORT.md)。红线不变：不自动解冲突内容、不 force push、不自动合并 PR；自动修复循环 10 轮预算与 v3.7.0「修复问题」语义不变。
+- **v3.8.4（2026-12-23，缺陷修复，已实现并通过全量单元测试与真实 DSH 渲染冒烟）**：修复 PR 审查面板「修复问题」时修复模型发现原阻塞问题在当前文件中已解决/属误报（例如全局 `[hidden] { display: none !important; }` 已覆盖 `.difControls`）却仍一律报错的问题。旧行为：修复模型返回 `{"edits":[],"noFixNeeded":true,"resolvedFindings":[编号],"summary":"证据说明"}` 时被当作「未提出可应用的代码修改」抛出「DSH 模型未提出可应用的代码修改：…」，任务停在 `blocked` 并显示红色错误横幅，用户反复点「修复问题」都失败。新行为：① `DSH_FIX_SYSTEM_PROMPT` 明确区分「仍有真实缺陷但无法安全修复」（空 `edits`、不带 `noFixNeeded`，继续报错）与「当前文件已解决/确认误报」（空 `edits` + `noFixNeeded:true` + `resolvedFindings` + 证据摘要）；② `runDshFix` 识别 `noFixNeeded:true` 不再抛错，Codex 回退的 `resumingPartialWork` + `existingFixComplete:true` 仍走原有指纹/提交流程，避免丢掉部分改动；③ PR 修复流程 `runPrJob` 在 `noFixNeededResult` 时跳过指纹与 Codex 回退检查，按证据把确认的问题在台账中收口为 `resolved`（`lastFixMode='no_fix_needed'`、`noFixReason=summary`、`resolvedByRound=本轮`），修复卡与审查卡均显示「已确认无需修改：<证据摘要>」，审查记录摘要显示「其中 N 项经模型确认无需修改」，`client.js` 对 `fixRounds[].status='no_fix_needed'` 显示绿色「已确认无需修改」状态卡与「无需推送」标签；全部确认时 `fixRecord.status='no_fix_needed'`、`pushed=false`、`job.status='clean'`、`error=null`，不推送、不追加复审、不显示红色错误横幅、不显示「修复问题」按钮，正常发布审查说明；仅部分确认时其余问题回到 `open` 并收口 `blocked`，给出明确提示；④ `check-fix-service.js` 检查失败修复流程暂未引入该语义，保持原行为。新增 FR-21、§5.9、§10 验收项 43、§11 风险行、[测试用例集第 42 节](./TEST_CASES.md) `TC-NOFIX-01~05`、[测试报告 §53](./TEST_REPORT.md) 与原型状态/场景；新增 `test/no-fix-needed.test.mjs` 并加入 `package.json` test 脚本，`npm test` 全量退出码 0；真实 DSH 渲染冒烟已由主 agent 通过（零控制台异常，截图 `no-fix-needed-review.png` 等）。
+- **v3.8.4 补强（2026-12-23 20:47，缺陷修复，已实现）**：保留上述 v3.8.4 记录作为历史，不改写旧口径。用户随后反馈实际模型在 `summary` 写「The finding is stale … no edit is needed」却漏写布尔字段，仍报「DSH 模型未提出可应用的代码修改」。补强内容：① `codex-review/review-service.js:354-363` 新增 `summaryConfirmsNoFixNeeded(summary)`，仅在空 `edits` 且摘要明确含「无需修改/无需改动/无需修复/stale/false positive/already resolved|fixed|addressed|hidden|covered|present|contains/no edit(s) needed/required/necessary/属于误报/已解决/已被…覆盖」等证据措辞、且排除「still a real defect/bug/issue/problem」「cannot/unable to safely fix」「needs/should/requires a fix/change/edit」「manual fix is required」「not safe to fix/edit」「无法安全修复」「仍是真实缺陷/问题」「需要人工/手动修复」等相反表述时识别；② `review-service.js:744-746` `DSH_FIX_SYSTEM_PROMPT` 追加硬性要求，即使判断无需编辑也必须在 JSON 中给出 `"noFixNeeded": true` 与 `"resolvedFindings"`，不得只写在 `summary`；③ `review-service.js:1535-1560` `runDshFix` 空 edits 判定改为 `payload.noFixNeeded === true || payload.noFixNeeded === 'true' || (!options.resumingPartialWork && ((Array.isArray(payload.resolvedFindings) && payload.resolvedFindings.length > 0) || summaryConfirmsNoFixNeeded(payload.summary)))`，判定后写 `job.noFixNeededResult = { summary, nos }`，`nos` 仍仅来自显式 `resolvedFindings`，Codex 回退 `resumingPartialWork` 只认显式 `noFixNeeded` 以避免丢掉 Codex 已落盘改动；④ `codex-review/client.js`（20:33）已同步证据展示（`summaryNote`「其中 N 项经模型确认无需修改」、审查卡绿色证据行「✓ #N 已确认无需修改：<证据>」`data-codex-review-no-fix-needed`、修复卡绿色「已确认无需修改」状态与「无需推送」标签）；⑤ `test/no-fix-needed.test.mjs` 新增 stale summary 漏字段用例与「still a real defect, but no safe fix can be proposed」反例，主 agent 报告 `npm test` 全量退出码 0（job `pwsh-2a16a160d4004122`，20:54 完成）。验收硬边界：普通空 `edits` 或摘要仍为真实缺陷无法安全修复仍报错；Codex 回退只认显式 `noFixNeeded`。新增 `TC-NOFIX-06`（[测试用例集第 42 节](./TEST_CASES.md)）与 [测试报告 §53.4](./TEST_REPORT.md)；现有原型已能表达该 UI 证据，无需新增状态。
+- **v3.8.3（2026-12-23，需求补充，已实现并通过门禁）**：用户要求补「建议目标文件不存在时自动标记为过期并禁止定向修复」的校验（用户原话 m05501「我ok就是让你补『建议目标文件不存在时自动标记为过期并禁止定向修复』的校验」）。此前审查台账中的非阻塞建议即使目标文件已被删除/重命名或路径失效，仍保留 `advisory` 状态和「修复此建议」入口，点击后才在修复流程中失败，误导用户反复重试。规则：① 台账新增非阻塞状态 `stale`（标签「已过期」，琥珀色 `⚠`），`markStaleIssuesByExistingFiles` 仅把有 `file` 字段、且不在当前工作区已存在文件集合中的 `advisory` 建议改为 `stale` 并写 `staleReason:'file_missing'` 与说明「建议目标文件不存在 · 已过期，请重新审查」，不改阻塞项、无 `file` 字段的建议不判定；② `review-service.js` 在 `autoStartPr` 已有任务分支、`statusPr` 与 `startManualAdvisoryFix` 调用 `reconcileStaleAdvisories`，仅对 PR、非 `running` 且有 `workspaceDir` 的任务按 `resolveRepoFile` + `fs.stat().isFile()` 核实目标文件；读取失败/目录不可读时暂不误标，只读或无 `workspaceDir` 保持原行为；③ 手动定向修复（单条与 `fix-all-advisories` 一键批量，均复用 `startManualAdvisoryFix`）与一键修复均禁止过期建议，报错「建议 #N 的目标文件不存在，已标记为过期并禁止定向修复；请点击『重新审查』刷新台账。」；④ 面板 `DOCK_ISSUE_STATUS` 新增「⚠ 已过期」琥珀徽章与顶部「已过期 N」Chip，`renderIssueRow` 对过期项不渲染「修复此建议」按钮并以琥珀色说明呈现过期原因，底部标准按钮保持不变；重新审查后按最新工作区文件刷新台账，过期项可随新结论恢复。新增 FR-20、验收项 42、[测试用例集第 41 节](./TEST_CASES.md) 与 [测试报告 §52](./TEST_REPORT.md)，三个定向测试、TDZ 静态门禁、完整 `npm test` 与两次真实隔离 DSH 冒烟均通过。
+- **v3.8.2（2026-12-23，缺陷修复，手动定向修复容错）**：用户反馈连续两轮「手动修复 仅针对建议 #5、#6、#7」均报「无法应用修复：在 test/dock-panel.test.mjs 中找不到模型给出的 oldText。」并停在失败。根因是审查模型对源码中正确中文字符串产生误报（description 中混入 U+FFFD 替换字符），修复模型据此构造了不存在的 `oldText`，而 `applyModelEdits` 遇到首条不匹配即整批抛错，连带同批有效建议 #6/#7 一起失败；同时 `collectFixContext` 用 `truncate(raw, 24000)` 会脱敏并截断大文件，可能让目标行不在模型可见上下文内。修复：① `collectFixContext` 改用 `excerptFileForFix`，大文件保留头部并按 finding 行号为中心裁出上下文窗口，不做脱敏；② `applyModelEdits` 逐条容错，单条 `oldText` 不匹配只跳过并记录，同批其余有效修改继续应用；全部跳过才报错；③ 修复提示词对 description 中反引号代码片段做 `snippetVerified` 校验并标注不可信片段，允许模型返回 `skippedFindings` 并在修复摘要中说明跳过数量。红线不变：不模糊匹配、不猜测行内容、不做未校验的替换；本地测试失败仍阻断提交。原型与交互无变化；回归见 [测试用例集第 40 节](./TEST_CASES.md) 与 [测试报告 §51](./TEST_REPORT.md)。
+- **v3.8.0（2026-12-23，方案A「面板冲突感知与更新分支」，已实现并通过门禁）**：用户反馈 PR 与 main 有冲突时无法在代码审查里继续处理。确认采用方案A：审查面板读取 Forge 的 `mergeability` 与 `branchUpdates`，展示冲突提示与「更新分支」入口；点击后经二次确认（选择 `merge` / `rebase`），复用 `ctx.forge.updateBranch(ref, {method:'merge'|'rebase', headSha})` 同步 base，带 `headSha` 校验与过期/远端漂移失败提示；成功后引导「重新审查」，Forge 自动合并失败（真冲突）则引导人工解决。红线：不自动解冲突内容、不 force push、不自动合并 PR；自动修复循环 10 轮预算与 v3.7.0「修复问题」按钮语义保持不变。更新 §2.3 范围措辞、§4.1、§5.8、§8.10、FR-19、§9 与 §10 验收项 41；原型 `docs/审查轮次与日志原型.html`（及统一入口 `docs/原型.html`）与 `docs/TEST_CASES.md` 第 38 节同步，验证证据见 [测试报告 §49](./TEST_REPORT.md)（已通过）。
+- **v3.7.1（2026-12-22，缺陷修复，已实现）**：用户反馈「点击修复问题没有反应」。根因是失败文案只渲染在「轮次与日志」分区，用户停留在「代码审查」Tab 时看不到，成功时也没有即时反馈；本次在两个 Tab 上方新增共享状态横幅（`data-codex-review-status-banner`），请求中/失败/成功均有可见反馈，失败以 `role=alert` 红底显示服务端可读错误，成功以 `role=status` 蓝底提示可切到「轮次与日志」查看进度。不改变 `fix-blocking` 服务端语义、状态机、预算与写入行为。新增验收项 40 与测试用例第 37 节，证据见 [测试报告 §48](./TEST_REPORT.md)。
 - **v3.7.0（2026-12-22，需求变更，文档已同步；实现与验证结果以测试报告为准）**：用统一的「修复问题」按钮**替换**「继续修复」。按钮显示条件只看台账中是否存在未解决的阻塞问题（`open/still_open`），不再看自动修复轮次预算是否用尽，也不再有「单任务 10 轮上限」导致按钮消失的门槛；只读（`readOnly`）不显示。点一次「修复问题」沿用当前审查结论（不重新调用审查模型、不新建任务），**一次修复全部未解决阻塞问题**，推送后只做**一轮复审**，复审后无论结果（修好为 `clean`、仍有阻塞为 `issues_found`）都停下，不再自动循环多轮、不追加轮次预算；复审仍有阻塞时按钮继续可用，等用户再点一次。服务端新增 action `fix-blocking` → `fixBlockingPr`，前端按钮 `data-codex-review-action: 'fix-blocking'`（文案「修复问题」/「正在修复…」）；旧的 `continue` action / `continuePr` 保留兼容但面板不再展示。单任务 10 轮自动修复上限作为**自动修复循环**的预算规则保留，不再限制用户手动点击。手动定向修复非阻塞建议（`fix-advisory` / `fix-all-advisories`）不受影响。详见 FR-14 与 §4.1、§7.2。
 - **v3.6.16（2026-12-22，生产交互语义对齐，已实现）**：按统一原型 `docs/原型.html` 的信息架构收紧生产 PR 面板的第二组语义：① 第二个 Tab 文案由「审查日志」改为「轮次与日志」（内部 key 仍为 `logs`，不改变 API、数据字段与会话隔离），让轮次时间线与结构化日志在同一分区呈现；② 检查修复（check-fix）卡片与其开始/暂停/继续/终止操作从「代码审查」分区移入「轮次与日志」分区，与该分区的检查修复事件流放在一起；「代码审查」分区保留审查台账、修复轮次、问题列表与定向修复入口；③ 不改变 DSH overlay 外观、按需挂载（仅 PR 详情页右栏）、模型设置入口位置与 v3.6.15 的全部修复语义，不触发真实模型或写入。新增验收项 39 与测试用例第 35 节，生产改动后已按 §17 跑 TDZ 静态门禁、完整 `npm test` 与真实 DSH 渲染冒烟（控制台零异常），证据见 [测试报告 §46](./TEST_REPORT.md)。
 - **v3.6.15（2026-12-22，已实现，体验增强）**：当 PR 审查结论为 `clean`、无待处理阻塞、无运行中流程且最新一轮仍有 2 条及以上可修复非阻塞建议时，面板底部提供「修复全部建议（N 条）」一键入口（与「重新推送」、单条建议入口互斥）。确认对话框列出全部编号与标题（标题「修复全部非阻塞建议（N 条）」、按钮「开始批量修复」）后，一次请求 `POST /codex-review/pr-api` 的 `fix-all-advisories`（`{url, jobId, issueIds}`）把所有选中建议交给模型一次定向修复、一次测试、一个提交、一次普通推送与一轮复审，不自动修复阻塞问题、不自动合并 PR、不进入自动修复循环。服务端复用 `startManualAdvisoryFix`，台账一次把全部选中建议置为 `fixing`，只有新提交复审未再报告才标为 `resolved`；失败/取消/推送失败均保持 `advisory` 并沿用单条建议与「重新推送」的既有恢复路径。原型、测试用例与测试报告同步，详见 FR-18、[测试用例集第 34 节](./TEST_CASES.md)与 [测试报告 §45](./TEST_REPORT.md)。
@@ -61,7 +68,7 @@
 ### 2.3 非目标（本期不做）
 
 - 不接入 OpenAI 托管的 Codex Code Review 服务，不替代通用 PR 机器人；远程 PR 审查由插件自身驱动引擎完成。v1.4 起可发布审查说明评论，并可在用户开启自动修复时向 PR 源分支推送修复提交；仍不合并 PR。
-- 不做非 Git 仓库审查、自动建分支、自动解决合并冲突。
+- 不做非 Git 仓库审查、自动建分支、自动解决合并冲突内容；但自 v3.8.0 起提供由用户显式触发、经二次确认调用 Forge 原生「更新分支」以同步 base 的入口（不自动解冲突内容、不 force push、不自动合并 PR）。
 - 不自动生成项目测试；`testCommand` 仅执行用户配置的已有命令。
 - 不在未经用户确认时合并到目标分支；`commit` 范围只审查，不自动修复或合并。
 - 不自动修复非阻塞建议，也不在未经用户确认时批量处理建议；仅在用户显式确认后对选中的一条建议执行手动定向修复，或对选中的多条非阻塞建议执行批量定向修复（v3.6.15，一次修复、一次测试、一个提交与一轮复审），不改变自动修复/只读配置的语义，不自动修复其他建议或阻塞问题，不自动合并 PR。
@@ -107,6 +114,8 @@
 - **非阻塞建议手动定向修复（v3.6.0，2026-12-21 已实现）**：当 PR 审查最近一次结论为通过（`clean`）、无待处理阻塞问题、评论不在发布中、无运行中流程且 check-fix 无活跃写入时，用户可在面板中对任意报告过该问题的轮次里、当前仍为 `advisory` 的建议点击「修复此建议」（已尝试过手动修复且仍存在时为「再次修复」），经确认后只对该条建议执行定向修复、测试、提交、推送与自动复审。该功能不自动处理其他建议或阻塞问题，不自动合并 PR；失败、测试失败、推送失败或取消均不阻塞合并且可重试，只有新提交复审未再报告才标为已解决；推送失败保留本地提交，可通过「重新推送」复用该提交（v3.6.11，见 FR-15/FR-16）。详见 FR-15。
 - **推送失败后重新推送并续跑复审（v3.6.1，2026-12-21 已实现；v3.6.11 范围扩展到手动定向修复）**：PR 修复已提交但推送失败且隔离工作区保留本地修复提交时，面板底部主按钮变为「重新推送」——包括①自动修复 `status === 'push_failed'`（v3.6.1），以及②手动定向修复 `status === 'clean'` 且最近一轮为 `mode:'manual_advisory'`、`status:'push_failed'`、`pushed:false`、有 `commitSha` 的本地检查点（v3.6.11）。点击后复用本地提交、不重跑模型修复与测试；若远端分支仍停在记录的上次提交则直接普通推送，若远端已有新提交则先 `fetch` 再变基到远端最新后普通推送；成功后沿用当轮轮次复审（自动修复走既有复审/自动循环；手动修复仅走一轮定向复审、不进入自动修复循环、不改动其他建议）。变基冲突时立即 `rebase --abort`，保留本地修复提交、不覆盖远端，自动修复回到 `push_failed`、手动修复回到 `clean` 且建议保持 `advisory`，仍可再次「重新推送」。不自动重试、不自动合并 PR。详见 FR-16。
 - **本地审查三分区工作台（v3.6.9，方案确认）**：对话顶部「代码审查」浮层内改为 `代码审查 / 审查日志 / 模型设置` 三个分区，保留顶部浮层入口与既有仓库路径/会话隔离语义；`代码审查` 分区展示阶段步骤条、按轮次的审查与修复时间线、问题台账和折叠技术详情，`审查日志` 分区按事件源与轮次展示结构化可读日志并兼容旧 `logs[]`，`模型设置` 分区承接原有引擎/模型配置并沿用 v3.6.8 的 Codex 目录下拉。仅改变本地面板的信息架构与只读展示，不复制 PR 详情原生右栏面板，不触发真实模型或写入操作。详见 FR-17。
+- **面板冲突感知与更新分支（v3.8.0，方案A，已实现并通过门禁；v3.8.6 收紧按钮可见条件）**：PR 审查面板读取 Forge 的 `mergeability` 与 `branchUpdates`，在 `mergeability` 为 `conflicting` 或 `branchUpdates` 非空时展示冲突横幅；**「更新分支」按钮仅在 `branchUpdates` 非空、且任务非 `running`、非 `readOnly` 时显示**（v3.8.6 修正：仅 `mergeability==='conflicting'` 但 `branchUpdates: []` 时属于平台无自动更新方式的内容冲突，按钮不显示，改为「打开 PR 页面」并引导人工解决后「刷新状态」）；点击后弹二次确认框选择 `merge` / `rebase`，复用 `ctx.forge.updateBranch(ref, {method:'merge'|'rebase', headSha})` 同步 base，带 `headSha` 校验与过期/漂移提示；成功后引导「重新审查」，Forge 自动合并失败（真冲突）引导人工解决。不自动解冲突内容、不 force push、不自动合并 PR；自动修复循环 10 轮预算与 v3.7.0「修复问题」语义不变。详见 FR-19。
+- **修复模型确认无需修改时正常收口（v3.8.4，已实现并通过自动化门禁）**：用户点击「修复问题」后，若修复模型核实原阻塞问题在当前文件中已解决或属误报，返回空 `edits` + `noFixNeeded:true` + `resolvedFindings` + 证据摘要；系统不再抛「DSH 模型未提出可应用的代码修改」，按证据把确认的问题在台账中收口为 `resolved` 并展示「已确认无需修改：<证据摘要>」。全部确认时任务收口 `clean`、`fixRecord.status='no_fix_needed'`、`pushed=false`、`error=null`，不推送、不追加复审、无红色错误横幅，正常发布审查说明；仅部分确认时其余问题回到 `open` 并收口 `blocked` 且给出明确提示；普通空 `edits`（不带 `noFixNeeded`）仍按真实缺陷报错。详见 §5.9、FR-21。
 
 ### 4.2 P1（本期完善）
 
@@ -184,6 +193,23 @@
 3. **审查日志分区**：以结构化 `logEvents[]` 为主数据源，按 `source`（审查、自动修复、手动修复、检查修复等）和轮次分组；每条事件显示可读短文案、时间、来源和轮次，原始 git/模型输出折叠到「技术详情」并脱敏。同一事件的创建与完成原地更新，不重复刷屏；事件数量上限按 §9 执行。旧任务没有 `logEvents[]` 时回退当前 `logs[]`，按普通文本行展示并标注「旧格式日志」，不空白、不报错。
 4. **模型设置分区**：引擎选择、Codex 模型目录下拉、自定义模型 ID、DSH provider/model/reasoningEffort 与保存按钮全部在该 Tab 内；保存后本地面板与 PR 抽屉共享配置并即时一致，显式 `engine:dsh` 时 Codex 控件禁用但保留已保存值。该 Tab 不展示审查结论、问题台账或原始日志。
 5. **只读与边界**：三分区重构只改变展示与配置入口，不改变 `state/start/cancel/skip/merge/config` API、自动修复开关默认值、会话目录解析、仓库路径覆盖与 PR 审查流程；演示与自动化不点击保存/开始/修复问题（原继续修复）等会触发真实模型或写入的操作，真实 DSH 冒烟使用只读快照夹具。
+
+### 5.8 PR 与 main 冲突时的分支同步（v3.8.0 新增，方案A）
+
+1. **感知**：审查面板展示 Forge 提供的 `mergeability`（含 `conflicting`）与 `branchUpdates` 信息；当 `mergeability` 为 `conflicting` 或 `branchUpdates` 非空且任务非 `running`、非 `readOnly` 时，显示冲突横幅。**「更新分支」按钮仅在 `branchUpdates` 非空时显示**（v3.8.6 修正）；若 `mergeability` 为 `conflicting` 而 `branchUpdates: []`（平台不支持自动更新、存在真内容冲突），横幅改为「当前平台未提供自动更新分支方式，请到 PR 页面或本地人工解决冲突，完成后点『刷新状态』」并提供「打开 PR 页面」安全外链，不显示「更新分支」。只读或旧快照缺少字段时只保留既有入口，不显示按钮，也不报错。人工解决冲突后点击「刷新状态」时，即使 PR head 未变，服务层也必须重新读取并更新 `mergeability`/`branchUpdates`，使横幅随真实合并状态消失或切换（v3.8.6 补强）；「审查通过」不代表冲突已解除。
+2. **确认与调用**：用户点击「更新分支」后弹出二次确认框，选择 `merge` 或 `rebase` 并展示当前 `headSha`；确认后复用 Forge 的 `ctx.forge.updateBranch(ref, {method:'merge'|'rebase', headSha})`，以 `headSha` 校验防止在过期快照上误更新。
+3. **结果分流**：`stale` 或 `head` 漂移导致更新失败时，提示刷新状态后再试；Forge 自动合并失败（真冲突）时明确提示需人工解决冲突内容，不自动改写冲突文件；更新成功后提示并引导「重新审查」，让审查结论基于新的 base/head。
+4. **红线与不变项**：全程不自动解冲突内容、不 force push、不自动合并 PR；自动修复循环单任务 10 轮预算与 v3.7.0「修复问题」按钮语义保持原样，冲突同步入口不改变现有审查/修复/合并流程。
+
+### 5.9 「修复问题」确认无需修改时的收口（v3.8.4 新增，已实现）
+
+1. **触发场景**：用户点击「修复问题」后修复模型检查当前文件，发现原报告阻塞问题已被其他改动解决或属误报（例如全局 `[hidden] { display: none !important; }` 已覆盖 `.difControls`），返回 `{"edits":[],"noFixNeeded":true,"resolvedFindings":[编号],"summary":"证据说明"}`。提示词明确区分此情形与「仍有真实缺陷但无法安全修复」。
+2. **识别与区分**：`runDshFix` 识别 `noFixNeeded:true` 不再抛「DSH 模型未提出可应用的代码修改：…」；空 `edits` 且不带 `noFixNeeded` 仍视为真实缺陷未修复并继续报错。Codex 回退中 `resumingPartialWork` + `existingFixComplete:true` 的结果仍走原有指纹/提交流程，避免丢掉部分改动。**v3.8.4 补强（2026-12-23 20:47）**：针对模型在 `summary` 写明「The finding is stale … no edit is needed / 已解决 / 属于误报」却漏写布尔字段的情况，新增 `summaryConfirmsNoFixNeeded(summary)` 摘要证据兜底；仅在空 `edits`、非 `resumingPartialWork` 且摘要明确含「无需修改/无需改动/无需修复/stale/false positive/already resolved|fixed|addressed|hidden|covered|present|contains/no edit(s) needed/required/necessary/属于误报/已解决/已被…覆盖」等证据措辞、且不含「still a real defect/bug/issue/problem」「cannot/unable to safely fix」「needs/should/requires a fix/change/edit」「manual fix is required」「not safe to fix/edit」「无法安全修复」「仍是真实缺陷/问题」「需要人工/手动修复」等相反表述时识别为无需修改；`job.noFixNeededResult` 的 `nos` 仍仅来自显式 `resolvedFindings`。Codex 回退 `resumingPartialWork` 只认显式 `noFixNeeded`（`true` 或 `'true'`），避免「无需进一步修改」被误判为问题不存在而丢掉 Codex 已落盘改动；`DSH_FIX_SYSTEM_PROMPT` 追加硬性要求：即使判断无需编辑，也必须在 JSON 中给出 `"noFixNeeded": true` 与 `"resolvedFindings"`，不得只写在 `summary`。
+3. **全部确认**：`runPrJob` 在 `noFixNeededResult` 时跳过指纹比对与 Codex 回退检查，把 `resolvedFindings` 中确认的问题在台账中收口为 `resolved`（`lastFixMode='no_fix_needed'`、`noFixReason=summary`、`resolvedByRound=本轮`），修复卡与审查卡均显示「已确认无需修改：<证据摘要>」，审查记录摘要显示「其中 N 项经模型确认无需修改」；`client.js` 对 `fixRounds[].status='no_fix_needed'` 显示绿色「已确认无需修改」状态卡与「无需推送」标签；本轮 `fixRecord.status='no_fix_needed'`、`pushed=false`，任务 `job.status='clean'`、`error=null`，不推送、不追加复审、不显示红色错误横幅、不显示「修复问题」按钮，按既有链路正常发布审查说明。
+4. **部分确认**：`resolvedFindings` 之外仍有未确认阻塞时，仅确认的问题收口为 `resolved`，其余问题回到 `open` 并收口 `blocked`，界面给出明确提示（哪些已确认无需修改、哪些仍需处理），不误报全部通过、不伪造提交或推送。
+5. **范围边界**：`check-fix-service.js` 的检查失败修复流程暂未引入 `noFixNeeded` 语义，保持原行为；自动修复循环、手动定向修复、v3.8.3 过期建议与 v3.8.0 冲突更新分支的既有语义不变。
+
+> **v3.8.4 补强（2026-12-23 20:47）历史说明**：上面第 1–5 条为 20:26 初次同步口径；20:47 落盘补强保留显式 `noFixNeeded:true` 主路径，仅新增上述摘要证据兜底与相反表述排除，不改变台账收口、状态机与 UI 证据呈现。补强后「普通空 `edits` 或摘要仍为真实缺陷无法安全修复仍报错；Codex 回退只认显式 `noFixNeeded`」为验收硬边界；用例 `TC-NOFIX-06`（第 42 节）与 `docs/TEST_REPORT.md` §53.4 覆盖。
 
 ## 6. 功能需求
 
@@ -372,7 +398,7 @@
 - 推送失败时评论标题与正文必须写明原因、本地提交 sha 与「尚未复审」；未解决/仍存在的问题不得写成已解决。保留现有 marker 幂等更新与「由 DSH 代码审查插件自动生成」署名。
 - 面板、PR 评论、持久化快照三处问题状态与编号必须一致。
 
-- **入口与显示条件（v3.7.0 需求变更）**：只要问题台账中仍有未解决的阻塞问题（`open/still_open`），且非只读（`readOnly !== true`），面板底部即显示全宽主按钮「修复问题」（`data-codex-review-action: 'fix-blocking'`），与 `status` 是 `issues_found` 还是 `max_rounds` 无关，也不再看自动修复轮次预算是否用尽；即使 `maxRounds === 10` 只要仍有未解决阻塞也照常显示，不再有「单任务 10 轮上限」导致按钮消失的门槛。只读、没有未解决阻塞（含 `clean` / `awaiting_merge` 等）不显示。按钮在请求处理中显示「正在修复…」并禁用防重复点击；「重新审查」降为次按钮，「刷新状态」保留。服务端新增 action `fix-blocking` → `fixBlockingPr`；旧的 `continue` action / `continuePr` 保留兼容但面板不再展示。
+- **入口与显示条件（v3.7.0 需求变更）**：只要问题台账中仍有未解决的阻塞问题（`open/still_open`），且非只读（`readOnly !== true`），面板底部即显示全宽主按钮「修复问题」（`data-codex-review-action: 'fix-blocking'`），与 `status` 是 `issues_found` 还是 `max_rounds` 无关，也不再看自动修复轮次预算是否用尽；即使 `maxRounds === 10` 只要仍有未解决阻塞也照常显示，不再有「单任务 10 轮上限」导致按钮消失的门槛。只读、没有未解决阻塞（含 `clean` / `awaiting_merge` 等）不显示。按钮在请求处理中显示「正在修复…」并禁用防重复点击；「重新审查」降为次按钮，「刷新状态」保留。服务端新增 action `fix-blocking` → `fixBlockingPr`；旧的 `continue` action / `continuePr` 保留兼容但面板不再展示。**请求反馈横幅（v3.7.1 缺陷修复）**：从任一 Tab 点击后，成功、失败与请求中反馈必须显示在两个 Tab 共享的面板顶部（`data-codex-review-status-banner`），不得只渲染在「轮次与日志」分区而让停留在「代码审查」Tab 的用户以为点击无反应；失败横幅为 `role=alert`、红底并显示服务端可读错误，成功通知为 `role=status`、蓝底并提示可切到「轮次与日志」查看进度，请求中显示「正在提交修复请求…」。`snapshot.error` 与本地 `error` 不再只在日志分区渲染。
 - **一次修复、一轮复审后停下**：点击「修复问题」后在同一任务（`jobId` 不变）上复用已保存的最后一轮审查结论（`verdict/summary/findings`）和当前 `headSha`，不重新调用审查模型、不新建任务、不追加轮次预算、不再有「再给 N 轮」的概念。由服务端 `fixBlockingPr` 一次性把台账中**全部** `open/still_open` 阻塞项按原编号置为 `fixing` 并修复，修复后提交、普通推送，并以新 head 做**一轮**复审；复审后无论结果如何都停下：无阻塞为 `clean`（有修复提交则按既有 `awaiting_merge` 口径），仍有阻塞为 `issues_found`。不再自动循环多轮。若复审仍有阻塞，按钮继续可用，等用户再点一次「修复问题」。
 - **自动修复循环预算口径（保留）**：`maxRounds` 是**自动修复循环**的预算，取 1–10（默认 3），只统计 `fixRounds` 中 `mode !== 'manual_advisory' && pushed === true` 的已推送轮次；手动定向修复不占用自动预算。达到上限仍有阻塞时自动循环停止并进入 `max_rounds`，单任务硬上限 10 轮，新任务按配置默认上限启动。该预算仅约束自动修复循环，不限制用户手动点击「修复问题」，也不会因点击而追加。
 - **历史与编号保留**：问题台账 `issues[]`、编号 `nextIssueNo`、历史 `reviewRounds[] / fixRounds[] / logEvents[]` 全部保留；已解决/未解决问题状态连续，不重新编号、不新建时间线。修复轮次卡沿用第 N 轮编号继续递增；复审未再报告的问题按原口径标记为「已解决」并写明「第 N 轮复审未再报告」。
@@ -395,6 +421,7 @@
 - 面板中每个 `status === 'advisory'` 的非阻塞建议行都显示操作按钮：首次为「修复此建议」；该问题已尝试过手动修复且最新一轮复审仍报告它时为「再次修复」。按钮可见性只取决于该问题当前状态和任务是否可发起手动修复，与问题出现在第几轮无关；历史轮次里的同一问题也显示同一按钮（同一 `issueId` 与文案）。
 - 同一问题在当前轮被再次报告时仍只显示一个操作按钮，不因重复报告叠加；已解决（`resolved`）或阻塞问题不显示按钮；任务正在自动修复、等待复审或审查说明发布中时，不显示按钮或禁用。请求处理中按钮禁用，防止重复点击。
 - 任务回到 `clean` 后，可对仍为 `advisory` 的同一问题再次发起，也可对另一条 `advisory` 建议发起；已 `resolved` 的问题不显示按钮。
+- **v3.8.3 补充**：目标文件已从当前 PR 工作区消失（删除、重命名或路径失效）的建议自动转为 `stale`（「⚠ 已过期」），不属于可修复的 `advisory`，不显示「修复此建议」/「再次修复」按钮；单条与批量定向修复均拒绝。完整判定与恢复规则见 FR-20。
 
 **确认对话框**
 
@@ -438,7 +465,7 @@
 
 **数据模型与快照（完整契约见 §7.4）**
 
-- 不新增独立 job，仍属同一任务；保留问题编号、时间线、日志与轮次编号。`issues[]` 新增 `lastFixMode`（`'auto' | 'manual_advisory'`）与 `manualFixAttempts`（手动修复尝试次数，或等价的 `manualFixRounds[]`）；状态仍为 `open / fixing / pending_review / unresolved / still_open / advisory / resolved`，不新增对外 `status`。推送失败时记录 `lastFixSha`、`reason`（如 `manual_push_failed`）。
+- 不新增独立 job，仍属同一任务；保留问题编号、时间线、日志与轮次编号。`issues[]` 新增 `lastFixMode`（`'auto' | 'manual_advisory'`）与 `manualFixAttempts`（手动修复尝试次数，或等价的 `manualFixRounds[]`）；状态仍为 `open / fixing / pending_review / unresolved / still_open / advisory / resolved`，v3.8.3 新增非阻塞过期状态 `stale`（「已过期」，附 `staleReason: 'file_missing'` 与过期说明）且不进入定向修复候选。推送失败时记录 `lastFixSha`、`reason`（如 `manual_push_failed`）。
 - `fixRounds[]` 新增可选字段：`mode: 'manual_advisory'`、`targetIssueId`、`targetIssueNo`、`issueIds` / `issueNos`（只含选中的建议）、`status`（`running / pushed / fix_failed / push_failed / cancelled / failed` 等）、`error`、`pushError`、`pushed`。自动修复记录保持兼容，无 `mode` 视为 `auto`。
 - 旧快照缺少新字段时默认 `lastFixMode: 'auto'`、`manualFixAttempts: 0`；旧 `finalizeLedger` 迁移不破坏。API 返回的 snapshot 中 `issues`、`rounds`/`reviewRounds`、`fixRounds`、`ledgerSummary`、`logEvents` 同步反映手动修复。
 
@@ -632,6 +659,13 @@
 - Codex 模型：原生 `select`，选项为「跟随 Codex CLI 默认（不传 -m）」（空值）、已保存值项与「自定义模型 ID…」；仅选择自定义时显示文本输入框，空值或含空白时禁用保存并以 `role=alert` 给出可读提示；所有变更经 `props.onChange` 上抛，只有「保存审查设置」按钮写配置，切换下拉本身不写盘。
 - 原型与生产差异：`docs/prototype.html` 用暗色不透明原生下拉演示 `#dsh-provider`/`#dsh-model` 级联（切换 provider 清空 model/reasoningEffort 并提示「已切换 provider，请重新选择模型」）、半配置/无效组合校验与窄屏单列；原型明确提示「原型为级联示意，生产为单一合并选择（provider + model 合并为一个选项）」。`docs/原型.html` 由统一构建同步。原型仅作交互审阅，不替代真实 DSH 渲染冒烟。
 
+### 8.10 冲突态与更新分支交互（v3.8.0，方案A）
+
+- 冲突横幅：在「代码审查」分区顶部以 `role=alert` 提示当前 PR 与 base 存在冲突或落后于 base，文案给出「更新分支」下一步与「不自动解冲突、不 force push、不自动合并」边界说明；只读或运行中仅展示提示，不提供写入按钮。**v3.8.6 修正**：当 `mergeability === 'conflicting' && branchUpdates.length === 0` 时，横幅明确提示「当前平台未提供自动更新分支方式，请到 PR 页面或本地人工解决冲突，完成后点『刷新状态』」，并提供「打开 PR 页面」安全外链（仅 `http(s)` URL，`target='_blank' rel='noreferrer'`），不再显示「更新分支」。
+- 「更新分支」按钮与二次确认：与「重新审查」等既有按钮同处于底部按钮区；**仅在 `branchUpdates` 非空、任务非 `running`、非 `readOnly` 时显示**（v3.8.6），可选方法仅从 `branchUpdates` 中筛选 `merge` / `rebase`；点击后弹出确认框，列出 `ref`、当前 `headSha`、可选 `merge` / `rebase` 方式与「更新分支」/「取消」按钮，取消/Esc 不发起请求。
+- 失败与成功反馈：请求中禁用防重复点击；`stale`/head 漂移返回可读错误并提示「刷新状态」；Forge 自动合并失败（真冲突）提示「需在本地或 Forge 人工解决冲突后再更新/重新审查」；成功后共享状态横幅提示同步成功并引导「重新审查」。
+- 旧快照与原型：`mergeability`/`branchUpdates` 缺失时按钮不显示且不影响既有修复入口；原型 `docs/审查轮次与日志原型.html` 新增冲突态场景（含 v3.8.6 `branch_manual_conflict`）与更新分支确认演示，`docs/原型.html` 由 `docs/_build_unified_prototype.mjs` 重新生成。
+
 ## 9. 非功能需求
 
 - **可靠性**：状态写入失败记录警告但不使任务崩溃；后台异常落到 `blocked`；取消必须收敛到终态；合并异常尽量恢复原分支。
@@ -640,11 +674,13 @@
 - **运行时渲染健壮性（v3.5.1）**：`client.js` 中组件依赖的顶层 `const`（样式、文案表、工具函数）必须在其首次被组件读取之前声明；`node --check` 与模拟环境单测不足以发现渲染期 TDZ，需以真实 DSH 宿主打开代码审查 PR 详情、观察控制台无异常且面板实际可见作为验收证据。
 - **手动定向修复（v3.6.0，已实现）**：隔离工作区与 `headSha` 校验、同一任务单写者（自动/修复问题（兼容继续）/手动/恢复互斥）、失败不推送且可重试；评论更新失败不回滚代码流程并记录 `commentStatus`；旧快照兼容；日志与评论沿用脱敏规则，原始 git/模型输出仅进入技术详情。
 - **重新推送（v3.6.1，v3.6.11 扩展到手动定向修复，已实现）**：自动修复与手动定向修复推送失败均复用保留的本地提交，不重复调用模型修复与测试；手动修复成功后仅执行一轮定向复审、不进入自动修复循环；只使用普通 push（不使用 force），远端有新提交时先变基；变基冲突必须 `rebase --abort` 并保留本地提交、不得覆盖远端；同一任务同一时间只允许一个流程运行，重复请求返回 409；取消/暂停/中断恢复沿用既有语义；旧快照缺省 `retryingPush: false` 兼容。
+- **建议目标文件过期校验（v3.8.3，已实现）**：仅对 PR、非 `running`、有 `workspaceDir` 的任务按 `resolveRepoFile` + `fs.stat().isFile()` 核对非阻塞建议的目标文件；读取失败暂不误标，只读/无工作区不改变既有行为；过期项标 `stale` 并禁止单条与批量定向修复，需「重新审查」刷新台账；持久化仅在状态实际变化时发生，避免轮询放大写入（见 FR-20）。
 - **可访问性**：dialog role/aria-label、触发器 aria-haspopup/aria-expanded、Esc 关闭、按钮原生 `button`、状态文字不只用颜色表达。
 - **隐私**：不主动上传状态；调用远端模型时发送 diff/相关文件内容；DSH 回退使用当前 provider，不额外保存密钥。
 - **Codex 模型目录（v3.6.8，方案确认）**：目录读取失败不得阻断审查配置保存或其他引擎使用；加载中/失败/不可用分别以禁用、缓存+时间标注、明确提示降级，不编造默认型号；自定义模型空值或含空白时拒绝保存。目录读取不额外调用模型、不发送仓库代码，UI 不暴露原始错误堆栈或凭据。
 - **本地审查三分区工作台（v3.6.9，方案确认）**：Tab 切换与折叠必须同步、无运行时异常；结构化过程数据与旧日志回退均不得因字段缺失崩溃；技术输出默认折叠并沿用脱敏；日志事件有上限且不重复渲染；会话切换重置本地 Tab 状态，PR 面板不共享这些状态；生产实现后必须通过真实 DSH 渲染冒烟与 TDZ 静态门禁，不以原型/单测替代。
 - **一键修复全部非阻塞建议（v3.6.15，已实现）**：沿用 FR-15/FR-16 的隔离工作区、`headSha` 校验、单写者互斥、测试门禁、普通推送与失败恢复语义，不引入自动合并或自动修复循环；批量请求中的 `issueIds` 必须全部属于最新一轮仍报告且当前为 `advisory` 的建议，去重后统一置为 `fixing`，一次模型调用、一次提交、一次推送、一轮定向复审；旧快照缺少 `fixableAdvisories` 时不显示批量入口且不影响单条修复。
+- **面板冲突感知与更新分支（v3.8.0，方案A；v3.8.6 收紧）**：只读（`readOnly`）或运行中（`running`）禁止发起更新；**「更新分支」按钮与二次确认仅在 `branchUpdates` 非空时可见/可确认**（v3.8.6 修正：仅 `mergeability==='conflicting'` 而 `branchUpdates: []` 属于平台无自动更新方式的内容冲突，按钮不显示，改为「打开 PR 页面」并引导人工解决后「刷新状态」）；必须以 `headSha` 校验快照新鲜度，过期/远端漂移时拒绝并提示刷新；仅调用 Forge 原生 `ctx.forge.updateBranch(ref, {method:'merge'|'rebase', headSha})`，不 force push、不自动改写冲突内容、不自动合并 PR；旧快照缺少 `mergeability`/`branchUpdates` 时优雅降级（不显示按钮、不报错），不改变自动修复 10 轮预算与 v3.7.0「修复问题」语义；生产改动后必须通过 TDZ 静态门禁与真实 DSH 渲染冒烟（控制台零异常）。「刷新状态」在 head 未变时也必须刷新 `mergeability`/`branchUpdates`，不得因命中已完成审查而返回过期冲突信息（v3.8.6 补强）。
 
 ### FR-18 一键修复全部非阻塞建议（v3.6.15 增补，2026-12-22 已实现）
 
@@ -665,6 +701,80 @@
 
 - 生命周期日志记录所选建议编号与标题、批量修复轮次、提交 sha、测试与推送结果及复审结论；原始模型/git 输出仅进技术详情并脱敏。
 - 原型 `docs/审查轮次与日志原型.html` 新增 `advisory_batch` 与 `advisory_batch_fixing` 场景；自动化覆盖 `test/pr-advisory-fix.test.mjs`（批量成功闭环、复审仍存在后可单条修复、校验）、`test/pr-api.test.mjs`、`test/review-ledger.test.mjs`、`test/dock-panel.test.mjs` 与原型回归；真实 DSH 渲染冒烟按强制门禁执行。实际结果见 [测试报告 §45](./TEST_REPORT.md)。
+
+### FR-19 面板冲突感知与更新分支（v3.8.0 增补，2026-12-23 方案A）
+
+> 本 FR 为 PR 与 base（如 main）存在冲突或落后时的显式同步入口，调用 Forge 原生能力；不自动解冲突内容、不 force push、不自动合并 PR，不改变 FR-05 自动修复循环 10 轮预算与 FR-14「修复问题」按钮语义。
+
+**状态读取与按钮可见条件**
+
+- 面板读取 Forge 提供的 `mergeability` 与 `branchUpdates`，在「代码审查」分区显示冲突/落后状态横幅（`role=alert`）：`mergeability` 为 `conflicting` 或 `branchUpdates` 非空时提示当前 PR 与 base 冲突或落后，并给出后续处理路径。
+- 「更新分支」按钮**仅在 `branchUpdates` 非空、且任务非 `running`、非 `readOnly` 时显示**（v3.8.6 收紧）；`readOnly` 或运行中只显示冲突提示与人工处理建议。若 `mergeability === 'conflicting'` 而 `branchUpdates: []`（平台未提供自动更新方式），横幅提示人工解决冲突后「刷新状态」并提供「打开 PR 页面」安全外链，不显示「更新分支」。旧快照不含 `mergeability`/`branchUpdates` 字段时不显示该按钮，不影响「重新审查」与既有修复入口，不报错。
+
+**二次确认、API 与 headSha 校验**
+
+- 点击「更新分支」弹出二次确认框（`role=dialog`），展示 `ref`、当前 `headSha`，由用户选择 `method: 'merge' | 'rebase'`；「取消」/Esc/遮罩不发起请求。请求中禁用按钮防重复提交，反馈沿用顶部共享状态横幅。
+- 复用 Forge 能力 `ctx.forge.updateBranch(ref, { method, headSha })`；`headSha` 必须来自当前快照，服务端/宿主据此校验快照是否过期。若返回 `stale` 或远端 head 已漂移，则以可读错误提示用户先「刷新状态」再发起，不静默重试。
+
+**结果分流与红线**
+
+- 更新成功：显示同步成功提示并引导用户点击「重新审查」，以便基于最新 base/head 重新生成审查结论；不自动触发新一轮审查或模型修复。
+- Forge 自动合并失败（真冲突）：明确提示冲突内容需人工在本地或 Forge 解决后再更新/重新审查；插件不自动改写冲突文件、不自动解冲突内容。
+- 全流程禁止 force push、禁止自动合并 PR、禁止自动修复循环处理冲突内容；自动修复循环单任务 10 轮上限与 v3.7.0「修复问题」按钮语义保持不变。
+- 原型 `docs/审查轮次与日志原型.html` 新增冲突态与更新分支确认场景（含 v3.8.6 `branch_manual_conflict`），`docs/原型.html` 由 `docs/_build_unified_prototype.mjs` 重新生成；测试用例见 `docs/TEST_CASES.md` 第 38 节 `TC-BRANCH-01~06` 与第 43 节 `TC-BRANCH-FIX-01~05`，验证证据见 [测试报告 §49](./TEST_REPORT.md) 与 [§54](./TEST_REPORT.md)（已通过）。
+
+### FR-20 建议目标文件不存在时自动过期并禁止定向修复（v3.8.3 增补，2026-12-23 已实现）
+
+> 本 FR 补齐 FR-15 / FR-18 的台账新鲜度校验：非阻塞建议的目标文件在当前 PR 工作区已不存在时，自动把该建议标记为过期并禁止继续定向修复；不改变自动修复、「修复问题」（原继续修复）、只读模式与合并门禁的既有语义。
+
+**自动过期判定范围与口径**
+
+- 台账新增非阻塞状态 `ISSUE_STATUS.STALE = 'stale'`，标签 `ISSUE_STATUS_LABEL.stale = '已过期'`，`ISSUE_STATUS_ORDER` 与面板 `DOCK_ISSUE_STATUS_ORDER` 均追加 `stale`。
+- 纯函数 `normalizeIssueFile(file)` 统一反斜杠与首尾空白；`markStaleIssuesByExistingFiles(ledgerInput, existingFiles)` 仅处理 `status === 'advisory'` 且有 `file` 字段、`normalizeIssueFile` 后不在 `existingFiles` 集合中的建议：置 `status = 'stale'`、`staleReason = 'file_missing'`、`note = '建议目标文件不存在 · 已过期，请重新审查'`。阻塞项、已解决项、无 `file` 字段的建议不受影响；已有文件仍存在的建议保持 `advisory`。
+- `issueNote(issue, jobStatus)` 对 `stale` 返回「建议目标文件不存在 · 已过期，请重新审查」（`staleReason === 'file_missing'`），其他过期原因返回「建议目标已过期，请重新审查」。
+- `review-service.js` 的 `advisoryFileExists(job, issue)` 校验目标文件：无 `file` 或 `job.workspaceDir` 缺失时返回 `true`（不误标）；否则用 `resolveRepoFile(job.workspaceDir, file)` 做路径安全解析并以 `fs.stat(real).isFile()` 确认是文件，读取/解析失败返回 `false`。
+- `reconcileStaleAdvisories(job)` 仅对 PR（`kind === 'pr'`）、非 `running` 且有 `workspaceDir` 的任务生效；先确认 `workspaceDir` 是目录，再逐项核实 `advisory` 的目标文件；仅当 `status` 或 `staleReason` 发生变化时经 `ledgerPatch` + `save(job)` 持久化，避免无变化写入。调用点覆盖 `autoStartPr` 已有任务分支、`statusPr` 与 `startManualAdvisoryFix`。
+- **读取失败/环境边界**：工作区目录不可读、路径解析异常或文件 `stat` 失败时按「暂不误标」保守处理或视为不存在于已存在文件集合；只读模式与无 `workspaceDir` 的任务不改变既有行为，不新增写入。
+
+**定向修复禁止与用户提示**
+
+- `startManualAdvisoryFix` 先调用 `reconcileStaleAdvisories(job)`，再检查请求中的 `issueIds` 是否命中 `stale`（`staleRequested`），并对选中的每条建议逐项复核 `advisoryFileExists`；任一命中即拒绝并给出可读错误「建议 #N 的目标文件不存在，已标记为过期并禁止定向修复；请点击『重新审查』刷新台账。」。
+- 单条「修复此建议」/「再次修复」（`fix-advisory`）与一键「修复全部建议」（`fix-all-advisories`，FR-18）共用 `startManualAdvisoryFix`，因此均禁止过期建议；过期项不进入 `manualAdvisoryCandidates`，面板也不渲染定向修复按钮。底部标准按钮（重新审查、刷新状态等）保持不变。
+
+**面板呈现与恢复**
+
+- `client.js` 的 `DOCK_ISSUE_STATUS.stale = { label: '已过期', tone: 'amber', icon: '⚠' }`，汇总 Chip 按 `DOCK_ISSUE_STATUS_ORDER` 显示「已过期 N」；`renderIssueRow` 对 `amber` 说明使用 `DOCK_C.amberText`，根节点新增 `data-codex-review-issue-stale="true|false"` 便于定位与回归；`canManualFix` 仅对 `status === 'advisory'` 为真。
+- 原型 `docs/审查轮次与日志原型.html`（经生成器合并到 `docs/原型.html?proto=rounds`）同步提供 `advisory_stale` 场景（「过期建议 · 禁止定向修复」）：1 条 `stale` 建议无定向修复按钮、1 条现存文件 `advisory` 建议保留按钮、顶部「已过期 1」Chip；仅 1 条可修复建议时隐藏底部「修复全部建议」。
+- 用户点击「重新审查」后按最新工作区与 PR 结论刷新台账；过期建议随新审查结果重新生成，不再显示旧过期态。过期不是阻塞问题，不影响合并门禁与自动修复既有流程。
+
+**测试与验收**
+
+- 用例见 [TEST_CASES.md](./TEST_CASES.md) 第 41 节 `TC-EXPIRE-01~06`，覆盖纯函数、服务层重算/读取/修复拒绝、面板 Chip/徽章/按钮、只读与读取失败边界、真实 DSH 冒烟与全量门禁；证据见 [测试报告 §52](./TEST_REPORT.md)。
+
+### FR-21 修复模型确认无需修改时正常收口（v3.8.4 增补，2026-12-23 已实现）
+
+> 本 FR 补齐 FR-14「修复问题」流程对「当前文件已解决/确认误报」的语义空白，不改变普通空 `edits` 仍报错、检查失败修复流程原行为及所有推送/合并红线。
+
+**提示词与模型返回契约**
+
+- `DSH_FIX_SYSTEM_PROMPT` 明确区分两种「无代码修改」：① **仍有真实缺陷但无法安全修复**——返回空 `edits`、不带 `noFixNeeded`，继续按「模型未提出可应用的代码修改」报错并停在 `blocked`；② **当前文件已解决/确认误报**——返回空 `edits` + `noFixNeeded:true` + `resolvedFindings:[编号]` + `summary:"证据说明"`，证据须指向当前文件事实（如全局 `[hidden] { display: none !important; }` 已覆盖 `.difControls`）。
+- `runDshFix` 识别 `noFixNeeded === true || noFixNeeded === 'true'` 后不再抛错；Codex 回退 `resumingPartialWork` + `existingFixComplete:true` 仍走原有指纹/提交流程，不得以 `noFixNeeded` 跳过或丢失部分已有改动。
+- **v3.8.4 补强（20:47）提示词硬要求**：`DSH_FIX_SYSTEM_PROMPT` 追加「Even when you conclude no edit is needed, you MUST still emit `"noFixNeeded": true` and `"resolvedFindings"` in the JSON; never put `"no edit is needed"` only in summary」，避免模型只把证据写在自然语言摘要里。
+- **v3.8.4 补强（20:47）摘要证据兜底**：`summaryConfirmsNoFixNeeded(summary)` 仅在空 `edits` 且摘要明确含「无需修改/无需改动/无需修复/stale/false positive/already resolved|fixed|addressed|hidden|covered|present|contains/no edit(s) needed/required/necessary/属于误报/已解决/已被…覆盖」等证据措辞、同时不含「still a real defect/bug/issue/problem」「cannot/unable to safely fix」「needs/should/requires a fix/change/edit」「manual fix is required」「not safe to fix/edit」「无法安全修复」「仍是真实缺陷/问题」「需要人工/手动修复」等相反表述时返回真；`runDshFix` 空 `edits` 判定为 `payload.noFixNeeded === true || payload.noFixNeeded === 'true' || (!options.resumingPartialWork && ((Array.isArray(payload.resolvedFindings) && payload.resolvedFindings.length > 0) || summaryConfirmsNoFixNeeded(payload.summary)))`，判定后写 `job.noFixNeededResult = { summary, nos }`，其中 `nos` 仍仅来自显式 `resolvedFindings`。
+- **v3.8.4 补强（20:47）Codex 回退边界**：`resumingPartialWork` 场景只认显式 `noFixNeeded`（`true` 或 `'true'`），不触发摘要证据兜底与 `resolvedFindings` 兜底，防止「无需进一步修改」被误判为问题不存在而跳过指纹比对与提交、丢掉 Codex 已落盘改动。
+
+**台账收口与状态机**
+
+- `runPrJob` 在 `noFixNeededResult` 时跳过指纹比对与 Codex 回退检查；对 `resolvedFindings` 中确认的问题按证据收口为 `resolved`，写 `lastFixMode='no_fix_needed'`、`noFixReason=summary`、`resolvedByRound=本轮`，问题说明显示「已确认无需修改：<证据摘要>」。
+- **全部确认**：`client.js` 对 `fixRounds[].status='no_fix_needed'` 显示绿色「已确认无需修改」状态卡与「无需推送」标签；修复卡与审查卡均显示「已确认无需修改：<证据摘要>」，审查记录摘要显示「其中 N 项经模型确认无需修改」；`fixRecord.status='no_fix_needed'`、`pushed=false`，`job.status='clean'`、`error=null`；不推送、不追加复审、不显示红色错误横幅、不显示「修复问题」按钮，按既有链路正常发布审查说明。
+- **部分确认**：`resolvedFindings` 之外未确认的阻塞问题回到 `open`，任务收口 `blocked` 并给出明确提示（已确认无需修改 vs 仍需处理），不伪造提交、不推送、不把未确认问题标为已解决。
+- **普通空 `edits` 边界（含 v3.8.4 补强 20:47）**：不带 `noFixNeeded:true` 且摘要无明确无需修改证据、或摘要仍表述「真实缺陷但无法安全修复」（如 `still a real defect, but no safe fix can be proposed`、无法安全修复、需要人工/手动修复）的空 `edits`，仍抛「DSH 模型未提出可应用的代码修改：…」并停在 `blocked` + 红色错误横幅，防止静默放过真实缺陷；仅非 Codex 回退场景下，明确证据摘要或非空 `resolvedFindings` 可按证据兜底收口。
+
+**数据兼容、原型与验证**
+
+- 旧快照无 `noFixNeeded`/`noFixReason`/`lastFixMode='no_fix_needed'` 字段时按既有逻辑展示，不影响旧修复记录与历史轮次；问题编号、历史卡片、日志事件与 PR 审查说明保持同一口径。
+- 原型 `docs/审查轮次与日志原型.html`（经 `docs/_build_unified_prototype.mjs` 合并到 `docs/原型.html`）追加「已确认无需修改」全确认 clean 态与部分确认 blocked 态，包含 `fixRecord.status='no_fix_needed'`、问题「已确认无需修改：…」与无红色错误横幅的 clean 呈现；不重写 v3.7/v3.8 历史结构。
+- 用例见 [TEST_CASES.md](./TEST_CASES.md) 第 42 节 `TC-NOFIX-01~05`，新增 `test/no-fix-needed.test.mjs` 并纳入 `package.json` test 脚本；`npm test` 全量退出码 0，真实 DSH 渲染冒烟结果见 [测试报告 §53](./TEST_REPORT.md)（由主 agent 执行，不以单测/原型替代）。
 
 ## 10. 验收标准
 
@@ -712,6 +822,11 @@
 
 39. **生产对齐原型交互语义（v3.6.16，已实现）**：PR 详情右栏面板第二个 Tab 显示为「轮次与日志」（内部 key 仍为 `logs`，不改变数据结构、API、会话隔离与模型设置入口）；检查修复卡片与开始/暂停/继续/终止操作位于「轮次与日志」分区顶部，与检查修复事件流同区；「代码审查」分区不再显示检查修复卡片。切换两个 Tab、展开模型设置、切换审查日志排序/技术输出均不改变任务状态，不触发真实模型或写入。生产改动必须以 `test/dock-panel.test.mjs` 的文案/结构回归、TDZ 静态门禁、完整 `npm test` 与真实 DSH PR 详情冒烟（控制台零异常、面板未静默移除）复核，证据写入 [测试报告 §46](./TEST_REPORT.md)。
 
+ 40. **「修复问题」请求反馈横幅（v3.7.1，已实现）**：点击「修复问题」后无论当前处于哪个 Tab，面板顶部共享横幅立即显示请求中、失败或成功反馈；失败来自 `prApi` 抛出的服务端可读错误并以 `role=alert` 呈现，成功以 `role=status` 提示请求已提交并可切到「轮次与日志」查看进度。横幅位于 tablist 与分区之间，两个 Tab 均可见；错误不再只写入日志分区。自动化以 `test/dock-panel.test.mjs` 的共享横幅回归覆盖，真实 DSH 冒烟须停在「代码审查」Tab 验证错误与成功提示均可见且控制台零异常，证据写入 [测试报告 §48](./TEST_REPORT.md)。
+41. **面板冲突感知与更新分支（v3.8.0，方案A；已实现并通过门禁；v3.8.6 收紧可见条件）**：`mergeability` 为 `conflicting` 或 `branchUpdates` 非空且非 `running`、非 `readOnly` 时显示冲突横幅；**「更新分支」按钮仅在 `branchUpdates` 非空时显示**，仅 `conflicting` 且 `branchUpdates: []` 时横幅引导人工解决冲突并提供「打开 PR 页面」外链、不显示按钮，旧快照无字段或只读时不显示；点击后经二次确认（仅选择 `branchUpdates` 支持的 `merge`/`rebase`）复用 `ctx.forge.updateBranch(ref, {method, headSha})`，以 `headSha` 校验快照新鲜度；`stale`/head 漂移提示刷新，Forge 自动合并失败（真冲突）提示人工解决，成功后引导「重新审查」；不自动解冲突内容、不 force push、不自动合并 PR，自动修复 10 轮预算与 v3.7.0「修复问题」语义不变。用例 `TC-BRANCH-01~06`（第 38 节）与 `TC-BRANCH-FIX-01~05`（第 43 节）、原型冲突态场景已同步；已按 §17 完成 `npm test` 与真实 DSH 渲染冒烟，结果见 [测试报告 §49](./TEST_REPORT.md) 与 [§54](./TEST_REPORT.md)（已通过），不以原型/单测替代；人工解冲突后点「刷新状态」须更新 `mergeability`/`branchUpdates` 并收起过期横幅（v3.8.6 补强，用例 `TC-BRANCH-FIX-06`）。
+42. **建议目标文件不存在时自动过期并禁止定向修复（v3.8.3，已实现）**：台账新增 `stale`（「⚠ 已过期」）状态与 `staleReason:'file_missing'`、说明「建议目标文件不存在 · 已过期，请重新审查」；`markStaleIssuesByExistingFiles` 仅把有 `file` 且目标不在现存文件集合中的 `advisory` 标过期，不改阻塞项与无 `file` 建议；`reconcileStaleAdvisories` 仅对 PR、非 `running`、有 `workspaceDir` 且目录可读的任务按 `resolveRepoFile` + `fs.stat().isFile()` 核对并在变化时保存，只读/无 `workspaceDir`/读取失败不误标、不改变既有行为；`startManualAdvisoryFix`（单条 `fix-advisory` 与批量 `fix-all-advisories`）先重算再拒绝 `stale` 与逐项不存在的文件，给出「建议 #N 的目标文件不存在，已标记为过期并禁止定向修复；请点击『重新审查』刷新台账。」；面板显示「⚠ 已过期」徽章、琥珀色过期说明、顶部「已过期 N」Chip 与 `data-codex-review-issue-stale`，不显示定向修复按钮、保留底部标准按钮，点击「重新审查」刷新台账；用例 `TC-EXPIRE-01~06`（第 41 节）与真实隔离 DSH 冒烟均通过，证据见 [测试报告 §52](./TEST_REPORT.md)。
+43. **修复模型确认无需修改时正常收口（v3.8.4，已实现并通过全量单元测试与真实 DSH 渲染冒烟）**：`DSH_FIX_SYSTEM_PROMPT` 区分「真实缺陷但无法安全修复」（空 `edits` 不带 `noFixNeeded`，继续报错）与「当前文件已解决/确认误报」（空 `edits` + `noFixNeeded:true` + `resolvedFindings` + 证据摘要）；`runDshFix` 识别 `noFixNeeded:true` 不抛错，Codex 回退 `resumingPartialWork` + `existingFixComplete:true` 仍走指纹/提交流程避免丢部分改动；`runPrJob` 在 `noFixNeededResult` 跳过指纹与 Codex 回退检查，按证据把确认的问题收口为 `resolved`（`lastFixMode='no_fix_needed'`、`noFixReason=summary`、`resolvedByRound=本轮`），修复卡与审查卡显示「已确认无需修改：<证据摘要>」，审查记录摘要显示「其中 N 项经模型确认无需修改」；全部确认时 `client.js` 对 `fixRounds[].status='no_fix_needed'` 显示绿色「已确认无需修改」状态卡与「无需推送」标签，`fixRecord.status='no_fix_needed'`、`pushed=false`、`job.status='clean'`、`error=null`，不推送、不追加复审、无红色错误横幅、不显示「修复问题」按钮，正常发布审查说明；仅部分确认时其余问题回到 `open` 并收口 `blocked` 且给出明确提示；`check-fix-service.js` 检查失败修复流程保持原行为。用例 `TC-NOFIX-01~05`（第 42 节）与 `test/no-fix-needed.test.mjs` 覆盖，`npm test` 全量退出码 0，真实 DSH 渲染冒烟零控制台异常，证据见 [测试报告 §53](./TEST_REPORT.md)。**v3.8.4 补强（2026-12-23 20:47）**：新增 `summaryConfirmsNoFixNeeded(summary)` 证据兜底以覆盖「summary 明确 stale/no edit needed 却漏写 `noFixNeeded:true`」；提示词硬性要求同时给出 `"noFixNeeded": true` 与 `"resolvedFindings"`；空 `edits` 判定兼容 `'true'` 字符串与非回退场景的非空 `resolvedFindings`，`nos` 仍仅来自显式 `resolvedFindings`；**普通空 `edits` 或摘要仍为真实缺陷无法安全修复（含「still a real defect, but no safe fix can be proposed」「无法安全修复」「需要人工/手动修复」等相反表述）仍报错，Codex 回退 `resumingPartialWork` 只认显式 `noFixNeeded`**；新增 `TC-NOFIX-06`（第 42 节）与反例用例，补强后主 agent 报告 `npm test` 全量退出码 0（job `pwsh-2a16a160d4004122`，20:54），证据见 [测试报告 §53.4](./TEST_REPORT.md)。
+
 ## 11. 风险、假设与限制
 
 | 风险/限制 | 影响 | 缓解 |
@@ -740,6 +855,8 @@
 | 自定义模型名过长、含空白或来自不可信输入 | 校验错误、参数注入或误用私有型号 | 自定义仅接受用户显式输入，空值/含空白拒绝保存；不抓取/猜测第三方私有模型；仅向 Codex 传 slug，不传认证信息；UI 不暴露原始错误堆栈（v3.6.8） |
 | 原生下拉选项出现白底浅字、DSH 模型被拆成两个自由文本框或目录不可用时编造型号 | 用户看不清选项、误填 provider/model，或选中不存在的型号 | 三个原生 `select`/`option`/`optgroup` 用不透明主题背景与前景并按 DSH 主题推导 `colorScheme`（失败回退）；生产 DSH 保持单一合并 provider/model 下拉，旧值不在目录时保留 `disabled` 只读项与 Chip 原值；目录加载中/空/失败有明确文案且不编造型号，无目录服务时禁用为正确降级（v3.6.13） |
 | 一键修复全部建议把无关建议或阻塞问题一并改动、重复推送或覆盖协作者提交 | 引入无关改动、丢失人工复核或改写远端分支 | 复用 FR-15/FR-16 的隔离工作区、`headSha` 校验、单写者互斥与普通 push；仅接受最新一轮仍为 `advisory` 的 `issueIds` 并二次确认；一次模型调用、一个提交、一轮定向复审；失败/取消/推送失败保持 `advisory` 且可复用本地提交「重新推送」（v3.6.15） |
+| 建议目标文件被删除/重命名或路径失效后仍保留「修复此建议」，点击后才在修复流程失败 | 用户反复重试无效定向修复，误以为审查结论仍有效 | 台账仅将非阻塞 `advisory` 且目标文件不存在的建议标为 `stale`（「⚠ 已过期」，`staleReason:'file_missing'`，说明「建议目标文件不存在 · 已过期，请重新审查」），不改阻塞项；单条与批量定向修复前置拒绝并提示点击「重新审查」刷新台账；工作区目录不可读/无 `workspaceDir`/读取失败不误标、只读行为不变；真实 DSH 冒烟复核面板 Chip、徽章、按钮与零控制台异常（v3.8.3） |
+| 修复模型指出阻塞问题在当前文件已解决/属误报，返回空 `edits` 仍被当作「未提出可应用的代码修改」，任务停在 `blocked` + 红色错误横幅 | 用户反复点「修复问题」都失败，真实无需修改的 PR 无法收口 | 提示词区分「真实缺陷无法安全修复」与「已解决/误报」；仅 `noFixNeeded:true` + `resolvedFindings` + 证据摘要才按证据收口为 `resolved` 并展示「已确认无需修改：<证据摘要>」与「其中 N 项经模型确认无需修改」，全部确认时 `fixRounds[].status='no_fix_needed'` 显示绿色状态卡与「无需推送」标签、`fixRecord.status='no_fix_needed'`、`job.status='clean'`、`pushed=false`、`error=null`，不推送/不复审/无红色错误横幅/不显示「修复问题」按钮并正常发布审查说明；部分确认收口 `blocked` 并明确提示；普通空 `edits` 仍报错；检查失败修复流程暂不适用（v3.8.4）。v3.8.4 补强（20:47）：模型在 `summary` 写「stale / no edit is needed」却漏写布尔字段时，由 `summaryConfirmsNoFixNeeded` 按证据兜底收口；同时排除「真实缺陷但无法安全修复 / 需要人工修复」等相反表述，普通空 `edits` 或真实缺陷摘要仍报错；Codex 回退 `resumingPartialWork` 只认显式 `noFixNeeded`，防止丢掉已落盘改动 |
 | 聊天控件默认关闭 | 模型不能主动启动审查 | 面板始终可用；需要模型驱动时显式设 `exposeChatControls:true` |
 
 ## 12. 里程碑建议

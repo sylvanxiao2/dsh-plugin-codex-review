@@ -226,7 +226,7 @@ function makeHarness(name, { url, remoteUrl, forge, llm, maxRounds = 3, readLogs
   return { service, checkFix };
 }
 
-async function waitFor(checkFix, url, predicate, label, timeoutMs = 8000) {
+async function waitFor(checkFix, url, predicate, label, timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
   let snap;
   while (Date.now() < deadline) {

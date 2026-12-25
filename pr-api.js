@@ -250,7 +250,7 @@ export function createPrApiHandler(service, io = {}) {
       assertSameOrigin(req);
       const body = await readJsonBody(req);
       const action = typeof body.action === 'string' ? body.action.trim() : '';
-      if (!['auto', 'start', 'state', 'cancel', 'pause', 'resume', 'continue', 'fix-blocking', 'retry-push', 'fix-advisory', 'fix-all-advisories', 'history', 'history-detail', 'config', 'auto-start', 'auto-pause', 'auto-resume', 'auto-stop'].includes(action)) {
+      if (!['auto', 'start', 'state', 'cancel', 'pause', 'resume', 'continue', 'fix-blocking', 'update-branch', 'retry-push', 'fix-advisory', 'fix-all-advisories', 'history', 'history-detail', 'config', 'auto-start', 'auto-pause', 'auto-resume', 'auto-stop'].includes(action)) {
         throw new ApiError(400, '不支持的 PR 审查操作。');
       }
       if (action === 'config') {
@@ -292,6 +292,7 @@ export function createPrApiHandler(service, io = {}) {
       else if (action === 'resume') snapshot = await service.resumePr(url);
       else if (action === 'continue') snapshot = await service.continuePr(url);
       else if (action === 'fix-blocking') snapshot = await service.fixBlockingPr(url);
+      else if (action === 'update-branch') snapshot = await service.updateBranchPr(url, { method: readOptionalString(body, 'method', 16), headSha: readOptionalString(body, 'headSha', 64) });
       else if (action === 'retry-push') snapshot = await service.retryPushPr(url);
       else if (action === 'fix-advisory') {
         const issueNo = readIssueNo(body);

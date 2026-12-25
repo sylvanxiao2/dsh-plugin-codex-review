@@ -98,7 +98,41 @@ test('dock keeps the check-fix card only in the rounds-and-logs pane', () => {
   assert.match(logsPane, /\n\s+checkFixCard,/);
   assert.match(logsPane, /'data-codex-review-check-fix-actions': 'true'/);
   assert.doesNotMatch(reviewPane, /\n\s+checkFixCard,/);
-  assert.match(reviewPane, /if \(checkFixActions\) \{\s*\/\/ 检查修复卡片与操作已归入「轮次与日志」分区；代码审查分区不再重复展示。\s*return null;\s*\}/);
+  assert.match(reviewPane, /检查修复卡片与开始\/暂停\/继续\/终止操作只归入「轮次与日志」分区/);
+  assert.match(reviewPane, /key: 'restart', type: 'button'/);
+  assert.match(reviewPane, /key: 'refresh', type: 'button'/);
+});
+
+test('dock shows fix errors and notices above every tab', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  assert.ok(panelStart > 0 && panelEnd > panelStart, 'CodexReviewDockPanel not found');
+  const panel = source.slice(panelStart, panelEnd);
+  assert.match(panel, /const \[actionNotice, setActionNotice\] = useState\(''\)/);
+  assert.match(panel, /setActionNotice\(''\)/);
+  assert.match(panel, /setActionNotice\('修复请求已提交，模型正在处理；可切到「轮次与日志」查看进度。'\)/);
+  const returnStart = panel.indexOf("return h('div', {\n          'data-codex-review-panel': 'true'");
+  const bannerIdx = panel.indexOf("'data-codex-review-status-banner'", returnStart);
+  const paneIdx = panel.indexOf('          pane,\n', returnStart);
+  assert.ok(returnStart > 0 && bannerIdx > returnStart && bannerIdx < paneIdx, 'status banner must render before the active pane');
+  const logsStart = panel.indexOf("const logsPane = h('div', {");
+  const settingsStart = panel.indexOf('const settingsPane = h(');
+  const logsPane = panel.slice(logsStart, settingsStart);
+  assert.doesNotMatch(logsPane, /snapshot && snapshot\.error \? h\('div'/);
+});
+
+test('dock marks stale advisory issues expired and hides targeted fix buttons', () => {
+  const statusStart = source.indexOf('const DOCK_ISSUE_STATUS = {');
+  const statusEnd = source.indexOf('const DOCK_LEVEL = {', statusStart);
+  const statusMap = source.slice(statusStart, statusEnd);
+  assert.match(statusMap, /stale: \{ label: '已过期', tone: 'amber', icon: '⚠' \}/);
+  assert.match(statusMap, /'advisory', 'stale'\]/);
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  assert.match(panel, /'data-codex-review-issue-stale': statusKey === 'stale' \? 'true' : 'false'/);
+  assert.match(panel, /const canManualFix = snapshot\?\.readOnly !== true && item\.canFix === true && statusKey === 'advisory'/);
+  assert.match(panel, /item\.status === 'advisory' && latestAdvisoryRound > 0/);
 });
 
 test('dock renders every review/fix round as a readable ledger timeline', () => {
@@ -605,4 +639,20 @@ test('prototype demonstrates one-click fix for all advisories with a single fix 
   assert.match(prototype, /if \(t\.dataset\.action === 'fix-all'\) \{\s*openFixAllModal\(d\);/);
   assert.match(prototype, /if \(pending\.kind === 'all'\) \{\s*closeFixModal\(\);\s*state\.cur = 'advisory_batch_fixing'/);
   assert.match(prototype, /<li><b>一键修复全部建议<\/b>/);
+});
+
+test('dock panel hides update-branch when Forge offers no branch update methods and guides manual conflict resolution', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  assert.match(panel, /const dockHasBranchUpdate = dockBranchUpdates\.length > 0;/);
+  assert.match(panel, /const dockHasTrueConflict = dockPrInfo\.mergeability === 'conflicting' && dockBranchUpdates\.length === 0;/);
+  assert.match(panel, /if \(!dockCanUpdateBranch \|\| dockBranchUpdates\.length === 0\) return;/);
+  assert.match(panel, /'data-codex-review-action': 'open-pr-conflict'/);
+  assert.match(panel, /当前平台未提供自动更新分支方式，请到 PR 页面或本地人工解决冲突/);
+  assert.doesNotMatch(panel, /const dockHasBranchUpdate = dockPrInfo\.mergeability === 'conflicting'/);
+  assert.doesNotMatch(panel, /: \['merge'\];/);
+  const updateButtonPos = panel.indexOf("'data-codex-review-action': 'update-branch'");
+  const conflictButtonPos = panel.indexOf("'data-codex-review-action': 'open-pr-conflict'");
+  assert.ok(updateButtonPos > 0 && conflictButtonPos > updateButtonPos, 'conflict banner should offer manual PR link after bottom branch actions');
 });

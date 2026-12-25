@@ -16,6 +16,7 @@ export const ISSUE_STATUS = {
   STILL_OPEN: 'still_open',
   UNRESOLVED: 'unresolved',
   ADVISORY: 'advisory',
+  STALE: 'stale',
 };
 
 export const ISSUE_STATUS_LABEL = {
@@ -26,10 +27,11 @@ export const ISSUE_STATUS_LABEL = {
   still_open: '仍存在',
   unresolved: '未解决',
   advisory: '建议',
+  stale: '已过期',
 };
 
 /** 台账摘要中状态标签的展示顺序。 */
-export const ISSUE_STATUS_ORDER = ['open', 'fixing', 'pending_review', 'still_open', 'unresolved', 'resolved', 'advisory'];
+export const ISSUE_STATUS_ORDER = ['open', 'fixing', 'pending_review', 'still_open', 'unresolved', 'resolved', 'advisory', 'stale'];
 
 /** 视为流程终态的状态；进入这些状态时台账要收口。 */
 export const TERMINAL_STATUSES = new Set([
@@ -408,6 +410,30 @@ export function completeFix(ledgerInput, round, issueIds, options = {}) {
 }
 
 /**
+ * 修复模型明确判定所选问题在当前文件中已解决/属误报，无需任何代码改动。
+ * 与「复审未再报告」不同，这类问题带有模型给出的具体证据摘要，便于人工核查。
+ */
+export function resolveFindingsNoFixNeeded(ledgerInput, round, issueIds, options = {}) {
+  const ledger = clone(ledgerInput);
+  const targets = new Set(issueIds || []);
+  const reason = String(options.reason || '模型确认当前文件已解决该问题，无需修改').slice(0, 2000);
+  const sha = options.headSha || null;
+  for (const issue of ledger.issues || []) {
+    if (!targets.has(issue.id)) continue;
+    if (issue.status !== ISSUE_STATUS.FIXING && issue.status !== ISSUE_STATUS.OPEN
+      && issue.status !== ISSUE_STATUS.STILL_OPEN && issue.status !== ISSUE_STATUS.PENDING_REVIEW) continue;
+    issue.status = ISSUE_STATUS.RESOLVED;
+    issue.resolvedByRound = round;
+    issue.resolvedHeadSha = sha;
+    issue.lastFixRound = round;
+    issue.lastFixMode = 'no_fix_needed';
+    issue.noFixReason = reason;
+    issue.reason = null;
+  }
+  return ledger;
+}
+
+/**
  * 开始一轮用户手动发起的定向修复：只针对选中的非阻塞建议。
  * 自动修复（beginFix）不会处理 advisory，手动修复则把它置为 fixing 并保留可再次发起的记录。
  * issueId 支持单个 ID 或 ID 数组（「修复全部建议」一次修复多条选中的建议）。
@@ -513,6 +539,28 @@ export function canManualAdvisoryFix(ledgerInput, issueNo) {
   return manualAdvisoryCandidates(ledger).some((item) => item.id === issue.id);
 }
 
+export function normalizeIssueFile(file) {
+  return String(file || '').replace(/\\/g, '/').trim();
+}
+
+/**
+ * 把目标文件已不存在的非阻塞建议标记为过期，禁止继续定向修复。
+ * existingFiles 为当前工作区中确实存在的相对文件路径集合；无文件字段的建议不判定。
+ */
+export function markStaleIssuesByExistingFiles(ledgerInput, existingFiles) {
+  const ledger = clone(ledgerInput);
+  const present = existingFiles instanceof Set ? existingFiles : new Set(Array.from(existingFiles || []).map(normalizeIssueFile));
+  for (const issue of ledger.issues || []) {
+    if (issue.status !== ISSUE_STATUS.ADVISORY) continue;
+    const file = normalizeIssueFile(issue.file);
+    if (!file || present.has(file)) continue;
+    issue.status = ISSUE_STATUS.STALE;
+    issue.staleReason = 'file_missing';
+    issue.note = '建议目标文件不存在 · 已过期，请重新审查';
+  }
+  return ledger;
+}
+
 /**
  * 流程结束时收口台账。
  * status: clean | issues_found | max_rounds | blocked | push_failed | cancelled | interrupted | ...
@@ -580,7 +628,16 @@ function shortSha(sha) {
 export function issueNote(issue, jobStatus = '') {
   if (!issue) return '';
   const status = issue.status;
+  if (status === ISSUE_STATUS.STALE) {
+    return issue.staleReason === 'file_missing'
+      ? '建议目标文件不存在 · 已过期，请重新审查'
+      : '建议目标已过期，请重新审查';
+  }
   if (status === ISSUE_STATUS.RESOLVED) {
+    if (issue.noFixReason) {
+      const text = String(issue.noFixReason).replace(/\s+/g, ' ').trim();
+      return `已确认无需修改：${text.length > 140 ? `${text.slice(0, 140)}…` : text}`;
+    }
     return issue.resolvedByRound ? `第 ${issue.resolvedByRound} 轮复审未再报告` : '后续复审未再报告';
   }
   if (status === ISSUE_STATUS.ADVISORY) {

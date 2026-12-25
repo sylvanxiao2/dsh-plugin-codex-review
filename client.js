@@ -2477,6 +2477,18 @@ window.__ModuleLoader__.load({
             (snapshot.phase === 'fixing' && blockingFindings.length > 0) ? h('div', {
               style: { fontSize: 11.5, lineHeight: 1.55, opacity: 0.82, color: '#2563eb' },
             }, `本轮修复目标：${blockingFindings.map((f) => f.title || '未命名问题').slice(0, 3).join(' · ')}${blockingFindings.length > 3 ? '…' : ''}`) : null,
+            pr.mergeability === 'conflicting' ? h('div', {
+              key: 'merge-conflict',
+              role: 'alert',
+              style: {
+                fontSize: 11.5, lineHeight: 1.55, color: '#dc2626', fontWeight: 600,
+                background: 'color-mix(in srgb, #ef4444 12%, transparent)',
+                border: '1px solid color-mix(in srgb, #ef4444 35%, transparent)',
+                borderRadius: 7, padding: '6px 9px', wordBreak: 'break-word',
+              },
+            }, Array.isArray(pr.branchUpdates) && pr.branchUpdates.length > 0
+              ? `⚠ 与 ${pr.baseBranch || 'main'} 有冲突 · 可先用「更新分支」同步 base，内容冲突仍需人工解决。`
+              : `⚠ 与 ${pr.baseBranch || 'main'} 有内容冲突 · 当前平台不支持自动更新分支，请到 PR 页面或本地人工解决后刷新状态。`) : null,
             snapshot.contextTruncated ? h('div', {
               style: {
                 fontSize: 11.5, lineHeight: 1.5, color: '#d97706', background: 'color-mix(in srgb, #d97706 10%, transparent)',
@@ -2869,6 +2881,7 @@ window.__ModuleLoader__.load({
         idle: 'var(--dsw-alias-state-idle-primary, color-mix(in srgb, CanvasText 35%, transparent))',
       };
       const dockTint = (color, percent, base) => `color-mix(in srgb, ${color} ${percent}%, ${base})`;
+      const FIX_BLOCKING_ACTION = 'fix-blocking';
       const DOCK_BADGE = {
         blue: { bg: dockTint(DOCK_C.accent, 14, DOCK_C.panel), fg: DOCK_C.blueText },
         amber: { bg: dockTint(DOCK_C.amber, 14, DOCK_C.panel), fg: DOCK_C.amberText },
@@ -2912,8 +2925,9 @@ window.__ModuleLoader__.load({
         still_open: { label: '仍存在', tone: 'red', icon: '✕' },
         unresolved: { label: '未解决', tone: 'red', icon: '✕' },
         advisory: { label: '建议', tone: 'gray', icon: '•' },
+        stale: { label: '已过期', tone: 'amber', icon: '⚠' },
       };
-      const DOCK_ISSUE_STATUS_ORDER = ['open', 'fixing', 'pending_review', 'still_open', 'unresolved', 'resolved', 'advisory'];
+      const DOCK_ISSUE_STATUS_ORDER = ['open', 'fixing', 'pending_review', 'still_open', 'unresolved', 'resolved', 'advisory', 'stale'];
       const DOCK_LEVEL = {
         success: { icon: '✓', color: DOCK_C.greenText, text: DOCK_C.text },
         error: { icon: '✕', color: DOCK_C.redText, text: DOCK_C.redText },
@@ -3011,6 +3025,7 @@ window.__ModuleLoader__.load({
         const [refreshing, setRefreshing] = useState(false);
         const [actionBusy, setActionBusy] = useState('');
         const [error, setError] = useState('');
+        const [actionNotice, setActionNotice] = useState('');
         const [activeTab, setActiveTab] = useState('review');
         const [reviewConfig, setReviewConfig] = useState(REVIEW_CONFIG_DEFAULT);
         const [modelOptions, setModelOptions] = useState([]);
@@ -3027,6 +3042,8 @@ window.__ModuleLoader__.load({
         const [timelineOrder, setTimelineOrder] = useState('desc');
         const [showJump, setShowJump] = useState(false);
         const [pendingFix, setPendingFix] = useState(null);
+        const [pendingUpdateBranch, setPendingUpdateBranch] = useState(null);
+        const [updateBranchMethod, setUpdateBranchMethod] = useState('merge');
         const aliveRef = useRef(true);
         const pollingRef = useRef(false);
         const autoProbeRef = useRef(null);
@@ -3087,6 +3104,7 @@ window.__ModuleLoader__.load({
           setBusy(false);
           setRefreshing(false);
           setActionBusy('');
+          setActionNotice('');
           setError('');
           setActiveTab('review');
           setSettingsOpen(false);
@@ -3096,6 +3114,8 @@ window.__ModuleLoader__.load({
           setLogMode('key');
           setShowJump(false);
           setPendingFix(null);
+          setPendingUpdateBranch(null);
+          setUpdateBranchMethod('merge');
           followRef.current = true;
           let autoMode = true;
           try { autoMode = window.localStorage.getItem('codex-review:prAuto') !== '0'; } catch { /* default on */ }
@@ -3238,10 +3258,14 @@ window.__ModuleLoader__.load({
           }
           setActionBusy(action);
           setError('');
+          setActionNotice('');
           try {
             const result = await prApi(action, prUrl);
             if (!aliveRef.current) return;
             applySnapshot(result);
+            if (action === FIX_BLOCKING_ACTION) {
+              setActionNotice('修复请求已提交，模型正在处理；可切到「轮次与日志」查看进度。');
+            }
           } catch (err) {
             if (aliveRef.current) setError(dockErrorText(err));
           } finally {
@@ -3274,6 +3298,30 @@ window.__ModuleLoader__.load({
             const result = await prApi('fix-all-advisories', prUrl, undefined, { jobId, issueIds });
             if (!aliveRef.current) return;
             applySnapshot(result);
+          } catch (err) {
+            if (aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setActionBusy('');
+          }
+        };
+
+        const controlUpdateBranch = async ({ method, headSha }) => {
+          if (!prUrl || busy || actionBusy) return;
+          setPendingUpdateBranch(null);
+          if (!headSha) {
+            setError('当前快照缺少 head SHA，请点击「刷新状态」后再试。');
+            return;
+          }
+          setActionBusy('update-branch');
+          setError('');
+          setActionNotice('');
+          try {
+            const result = await prApi('update-branch', prUrl, undefined, { method, headSha });
+            if (!aliveRef.current) return;
+            applySnapshot(result);
+            setActionNotice(result
+              ? '分支已更新，请点击「重新审查」基于最新提交审查。'
+              : '分支更新请求已提交，请点击「刷新状态」获取最新快照后再重新审查。');
           } catch (err) {
             if (aliveRef.current) setError(dockErrorText(err));
           } finally {
@@ -3468,7 +3516,10 @@ window.__ModuleLoader__.load({
           }));
           if (!summaryNote) {
             const advisory = counts.advisory || 0;
-            if (doneStatus) summaryNote = `阻塞问题均已解决${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
+            const noFixIssues = ledgerIssues.filter((issue) => issue && issue.lastFixMode === 'no_fix_needed');
+            if (doneStatus) summaryNote = noFixIssues.length > 0
+              ? `阻塞问题均已解决（其中 ${noFixIssues.length} 项经模型确认无需修改）${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`
+              : `阻塞问题均已解决${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
             else if (status === 'issues_found') {
               summaryNote = snapshot && snapshot.autoFix === true && snapshot.readOnly !== true
                 ? `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，可点击「修复问题」沿用本轮结论一次处理全部阻塞问题。`
@@ -3511,7 +3562,9 @@ window.__ModuleLoader__.load({
           else if (statusKey === 'advisory') defaultNote = '非阻塞建议 · 不自动修复';
           else if (fallbackStatus) defaultNote = '历史记录，未经过复审确认';
           const note = item.note ? String(item.note) : defaultNote;
-          const noteColor = meta.tone === 'green' ? DOCK_C.greenText : meta.tone === 'red' ? DOCK_C.redText : DOCK_C.muted;
+          const noteColor = meta.tone === 'green' ? DOCK_C.greenText
+            : meta.tone === 'red' ? DOCK_C.redText
+              : meta.tone === 'amber' ? DOCK_C.amberText : DOCK_C.muted;
           const resolved = statusKey === 'resolved';
           const canManualFix = snapshot?.readOnly !== true && item.canFix === true && statusKey === 'advisory';
           const manualFixDisabled = busy || Boolean(actionBusy) || running
@@ -3521,6 +3574,7 @@ window.__ModuleLoader__.load({
             key: item.id || `issue-${no}-${index}`,
             'data-codex-review-issue': String(no),
             'data-issue-status': statusKey,
+            'data-codex-review-issue-stale': statusKey === 'stale' ? 'true' : 'false',
             style: { padding: index > 0 ? '7px 0 0' : '0', marginTop: index > 0 ? 7 : 0, borderTop: index > 0 ? `1px solid ${DOCK_C.lineSoft}` : 'none' },
           },
             h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 6 } },
@@ -3593,6 +3647,8 @@ window.__ModuleLoader__.load({
           const clock = dockClock(roundData.at);
           const metaParts = [sha ? `提交 ${sha}` : '', clock, `${blockingCount} 项阻塞`, `${advisoryCount} 条建议`].filter(Boolean);
           const resolvedHere = ledgerIssues.filter((issue) => Number(issue.resolvedByRound) === entry.round);
+          const noFixHere = ledgerIssues.filter((issue) => issue && issue.lastFixMode === 'no_fix_needed'
+            && Number(issue.resolvedByRound) === entry.round);
           const stillHere = ledgerIssues.filter((issue) => issue.status === 'still_open' && Number(issue.lastReportedRound) === entry.round);
           return h('div', {
             key,
@@ -3630,6 +3686,10 @@ window.__ModuleLoader__.load({
               resolvedHere.length > 0 ? h('div', {
                 style: { marginTop: 8, paddingTop: 7, borderTop: `1px solid ${DOCK_C.lineSoft}`, fontSize: 10.5, lineHeight: 1.6, color: DOCK_C.greenText, wordBreak: 'break-word' },
               }, `✓ 复审已解决 ${resolvedHere.length} 项：${resolvedHere.map((issue) => `#${issue.no}`).join('、')}；后续复审未再报告`) : null,
+              noFixHere.length > 0 ? h('div', {
+                'data-codex-review-no-fix-needed': 'true',
+                style: { marginTop: 6, paddingTop: 6, borderTop: `1px solid ${DOCK_C.lineSoft}`, fontSize: 10.5, lineHeight: 1.6, color: DOCK_C.greenText, wordBreak: 'break-word' },
+              }, noFixHere.map((issue) => `✓ #${issue.no} 已确认无需修改：${String(issue.noFixReason || issue.note || '当前文件中已解决，属误报')}`).join('；')) : null,
               stillHere.length > 0 ? h('div', {
                 style: { marginTop: 6, fontSize: 10.5, lineHeight: 1.6, color: DOCK_C.redText, wordBreak: 'break-word' },
               }, `✕ 仍有 ${stillHere.length} 个阻塞问题未解决：${stillHere.map((issue) => `#${issue.no}`).join('、')}`) : null
@@ -3650,6 +3710,7 @@ window.__ModuleLoader__.load({
             && snapshot && snapshot.retryingPush === true && lastFixRound
             && Number(fix.round) === Number(lastFixRound.round);
           const failedOutcome = outcome === 'failed' || outcome === 'fix_failed';
+          const noFixOutcome = outcome === 'no_fix_needed';
           const failedRaw = failedOutcome ? String(fix.error || '').trim() : '';
           const failedTimedOut = failedRaw.includes('超时');
           const failedNoChange = !failedRaw || /未产生任何文件改动|没有产生可用的文件改动|未产生可提交的改动/.test(failedRaw);
@@ -3658,6 +3719,7 @@ window.__ModuleLoader__.load({
           let tone = 'blue';
           let label = '修复中';
           if (retryingThisFix) { tone = 'blue'; label = '重新推送中'; }
+          else if (noFixOutcome) { tone = 'green'; label = '已确认无需修改'; }
           else if (fix.pushed === true || outcome === 'pushed') { tone = 'green'; label = '已推送'; }
           else if (outcome === 'push_failed') { tone = 'red'; label = '推送失败'; }
           else if (outcome === 'failed' || outcome === 'fix_failed') { tone = 'red'; label = '失败'; }
@@ -3674,6 +3736,9 @@ window.__ModuleLoader__.load({
               }).filter((no) => no !== null && no !== undefined)
               : []);
           const nosText = fixIssueNos.length > 0 ? fixIssueNos.map((no) => `#${no}`).join('、') : '';
+          const noFixEvidence = noFixOutcome && fixIssueNos.length > 0
+            ? String((ledgerIssues.find((issue) => issue && Number(issue.no) === Number(fixIssueNos[0])) || {}).noFixReason || '')
+            : '';
           let fact = '本轮修复尚未完成';
           if (manualFix) {
             if (fix.pushed === true || outcome === 'pushed') fact = `已修复建议 ${nosText} 并推送到 PR 分支，等待复审确认`;
@@ -3685,6 +3750,9 @@ window.__ModuleLoader__.load({
             else if (outcome === 'cancelled') fact = `建议 ${nosText} 的手动修复已取消，尚未推送`;
             else if (outcome === 'running') fact = `正在定向修复建议 ${nosText}`;
           } else if (fix.pushed === true || outcome === 'pushed') fact = nosText ? `已修复阻塞问题 ${nosText}，并推送到 PR 分支` : '已修复阻塞问题并推送到 PR 分支';
+          else if (noFixOutcome) fact = nosText
+            ? `已确认阻塞问题 ${nosText} 在当前代码中已解决，无需修改${noFixEvidence ? `：${noFixEvidence}` : ''}`
+            : '已确认问题在当前代码中已解决，无需修改';
           else if (outcome === 'push_failed') fact = nosText ? `阻塞问题 ${nosText} 的修复已提交到本地，但未能推送` : '修复已提交到本地，但未能推送';
           else if (failedOutcome) fact = failedTimedOut
             ? '本轮修复超时，尚未提交或推送'
@@ -3699,6 +3767,7 @@ window.__ModuleLoader__.load({
           if (fix.testOk === true) tags.push(dockTag('测试通过', 'green'));
           else if (fix.testOk === false) tags.push(dockTag('测试失败', 'red'));
           if (fix.pushed === true || outcome === 'pushed') tags.push(dockTag('已推送', 'green'));
+          else if (noFixOutcome) tags.push(dockTag('无需推送', 'green'));
           else if (retryingThisFix) tags.push(dockTag('推送中', 'blue'));
           else if (fix.commitSha || outcome === 'push_failed') tags.push(dockTag('未推送', 'gray'));
           let checklist = null;
@@ -3921,6 +3990,23 @@ window.__ModuleLoader__.load({
           return Object.assign({}, buttonBase, tone, {
             opacity: disabled ? 0.6 : 1, cursor: disabled ? 'default' : 'pointer',
           });
+        };
+
+        // 冲突感知与更新分支：旧快照可能没有 mergeability/branchUpdates，按 unknown/[] 处理。
+        const dockPrInfo = (snapshot && snapshot.pr) || {};
+        const dockBranchUpdates = Array.isArray(dockPrInfo.branchUpdates) ? dockPrInfo.branchUpdates : [];
+        // DSH Forge 契约：branchUpdates 为空即平台当前无法自动更新（内容冲突、已是最新、无权限均在其中）。
+        // 只有非空时才展示「更新分支」，绝不对真实内容冲突发起注定失败的请求。
+        const dockHasBranchUpdate = dockBranchUpdates.length > 0;
+        const dockHasTrueConflict = dockPrInfo.mergeability === 'conflicting' && dockBranchUpdates.length === 0;
+        const dockPrHref = (snapshot && snapshot.prUrl) || dockPrInfo.url || '';
+        const dockCanUpdateBranch = Boolean(snapshot) && snapshot.readOnly !== true
+          && !['running', 'paused', 'interrupted'].includes(snapshot.status) && !actionDisabled;
+        const openUpdateBranchDialog = () => {
+          if (!dockCanUpdateBranch || dockBranchUpdates.length === 0) return;
+          const nextMethod = dockBranchUpdates.includes('merge') ? 'merge' : 'rebase';
+          setUpdateBranchMethod(nextMethod);
+          setPendingUpdateBranch({ method: nextMethod });
         };
 
         // 「检查修复」卡片：与 docs/PR审查面板双Tab原型.html 中 ci-card 对齐。
@@ -4263,10 +4349,8 @@ window.__ModuleLoader__.load({
             ) : null,
           ),
           (() => {
-            if (checkFixActions) {
-              // 检查修复卡片与操作已归入「轮次与日志」分区；代码审查分区不再重复展示。
-              return null;
-            }
+            // 检查修复卡片与开始/暂停/继续/终止操作只归入「轮次与日志」分区；
+            // 代码审查分区的底部标准操作区（重新审查 / 刷新状态等）始终保留，不随 checkFix 消失。
             const buttons = [];
             const resumeButton = () => h('button', {
               key: 'resume', type: 'button', style: actionStyle('primary', actionDisabled), disabled: actionDisabled,
@@ -4344,6 +4428,16 @@ window.__ModuleLoader__.load({
                 key: 'restart', type: 'button', style: actionStyle(canRetryPush || canFixBlocking ? 'secondary' : 'primary', actionDisabled), disabled: actionDisabled,
                 onClick: startReview, 'data-codex-review-action': 'restart',
               }, busy ? (snapshot ? '处理中…' : '正在审查…') : '重新审查'));
+              if (dockHasBranchUpdate && dockCanUpdateBranch) {
+                buttons.push(h('button', {
+                  key: 'update-branch', type: 'button',
+                  title: '调用 DSH Forge 原生「更新分支」把 base 合入 PR 源分支；成功后需点击「重新审查」',
+                  style: Object.assign(actionStyle(buttons.length ? 'secondary' : 'primary', actionDisabled), { flexBasis: '100%' }),
+                  disabled: actionDisabled,
+                  onClick: openUpdateBranchDialog,
+                  'data-codex-review-action': 'update-branch',
+                }, '更新分支'));
+              }
             }
             const refreshDisabled = refreshing || actionDisabled;
             buttons.push(h('button', {
@@ -4503,8 +4597,6 @@ window.__ModuleLoader__.load({
               },
             },
               logContent,
-              snapshot && snapshot.error ? h('div', { style: { color: DOCK_C.redText, whiteSpace: 'pre-wrap' } }, '✗ ' + snapshot.error) : null,
-              error ? h('div', { style: { color: DOCK_C.redText, whiteSpace: 'pre-wrap' } }, '✗ ' + error) : null,
             ),
             showJump ? h('button', {
               type: 'button',
@@ -4607,6 +4699,124 @@ window.__ModuleLoader__.load({
           )
         ) : null;
 
+        // 冲突横幅在「代码审查」「轮次与日志」两个 Tab 上方共享，始终可见。
+        // review Tab 的按钮在底部操作区；其余视图把按钮放在横幅右侧，避免重复入口。
+        const updateBranchBarAction = dockHasTrueConflict
+          ? (/^https?:\/\//i.test(dockPrHref) ? h('a', {
+            href: dockPrHref, target: '_blank', rel: 'noreferrer',
+            'data-codex-review-action': 'open-pr-conflict',
+            style: Object.assign(actionStyle('secondary', false), {
+              flex: '0 0 auto', padding: '5px 10px',
+              borderColor: dockTint(DOCK_C.red, 42, DOCK_C.line), color: DOCK_C.redText,
+            }),
+          }, '打开 PR 页面') : null)
+          : (dockCanUpdateBranch && activeTab !== 'review' ? h('button', {
+            type: 'button',
+            'data-codex-review-action': 'update-branch',
+            title: '调用 DSH Forge 原生「更新分支」把 base 合入 PR 源分支；成功后需点击「重新审查」',
+            style: Object.assign(actionStyle('secondary', false), {
+              flex: '0 0 auto', padding: '5px 10px',
+              borderColor: dockTint(DOCK_C.red, 42, DOCK_C.line), color: DOCK_C.redText,
+            }),
+            onClick: openUpdateBranchDialog,
+          }, '更新分支') : null);
+
+        const updateBranchBar = (dockHasBranchUpdate || dockHasTrueConflict) ? h('div', {
+          'data-codex-review-conflict-banner': 'true',
+          role: 'alert',
+          style: {
+            flex: 'none', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+            padding: '8px 14px', borderBottom: `1px solid ${dockTint(DOCK_C.red, 35, DOCK_C.line)}`,
+            background: DOCK_BADGE.red.bg, color: DOCK_C.redText, fontSize: 11, lineHeight: 1.55,
+          },
+        },
+          h('div', { style: { flex: '1 1 180px', minWidth: 0, wordBreak: 'break-word' } },
+            h('b', null, `⚠ 与 ${dockPrInfo.baseBranch || 'main'} 有冲突`),
+            dockHasTrueConflict
+              ? h('span', { style: { marginLeft: 6, opacity: 0.9 } }, '当前平台未提供自动更新分支方式，请到 PR 页面或本地人工解决冲突，完成后点「刷新状态」。')
+              : h('span', { style: { marginLeft: 6, opacity: 0.9 } }, '可先同步 base；内容冲突仍需人工解决，更新后请点击「重新审查」。'),
+          ),
+          updateBranchBarAction,
+        ) : null;
+
+        const updateBranchModal = pendingUpdateBranch ? (() => {
+          const methods = ['merge', 'rebase'].filter((method) => dockBranchUpdates.includes(method));
+          const selectedMethod = methods.includes(updateBranchMethod) ? updateBranchMethod : methods[0];
+          const missingHeadSha = !dockPrInfo.headSha;
+          const cannotUpdate = methods.length === 0 || missingHeadSha;
+          return h('div', {
+            'data-codex-review-update-branch-modal': 'true',
+            style: {
+              position: 'absolute', inset: 0, zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center',
+              padding: 14, boxSizing: 'border-box', background: 'rgba(15, 23, 42, 0.42)',
+            },
+            onClick: (event) => { if (event.target === event.currentTarget) setPendingUpdateBranch(null); },
+          },
+            h('div', {
+              role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'codex-review-update-branch-dialog-title',
+              'data-codex-review-update-branch-dialog': 'true',
+              onKeyDown: (event) => { if (event.key === 'Escape') setPendingUpdateBranch(null); },
+              style: {
+                width: '100%', maxWidth: 340, maxHeight: '100%', overflow: 'auto', boxSizing: 'border-box',
+                padding: '14px 14px 12px', borderRadius: 12, background: DOCK_C.panel,
+                border: `1px solid ${DOCK_C.line}`, boxShadow: '0 12px 32px rgba(15, 23, 42, 0.26)',
+              },
+            },
+              h('div', { id: 'codex-review-update-branch-dialog-title', style: { fontSize: 13, fontWeight: 700, color: DOCK_C.text } }, '更新分支'),
+              h('div', { style: { marginTop: 8, fontSize: 11.5, lineHeight: 1.6, color: DOCK_C.text, wordBreak: 'break-word' } },
+                `调用 DSH Forge 原生「更新分支」把 ${dockPrInfo.baseBranch || 'base'} 合入 ${dockPrInfo.headBranch || 'PR 源分支'}。`),
+              h('div', { style: { marginTop: 6, fontSize: 11, lineHeight: 1.65, color: DOCK_C.muted } },
+                '不会自动解决内容冲突、不会自动合并 PR；成功后 head 变化，需点击「重新审查」基于最新提交审查。'),
+              methods.length === 0 ? h('div', {
+                style: { marginTop: 6, fontSize: 11, lineHeight: 1.6, color: DOCK_C.redText },
+              }, '当前平台未提供可用的自动更新分支方式，请到 PR 页面或本地人工解决冲突。') : null,
+              missingHeadSha ? h('div', {
+                style: { marginTop: 6, fontSize: 11, lineHeight: 1.6, color: DOCK_C.redText },
+              }, '当前快照缺少 head SHA，请点击「刷新状态」后再试。') : null,
+              h('div', { role: 'radiogroup', 'aria-label': '更新分支方式', style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 } },
+                methods.map((method) => h('label', {
+                  key: method,
+                  style: {
+                    display: 'flex', alignItems: 'center', gap: 7, padding: '6px 8px', borderRadius: 6, cursor: 'pointer',
+                    border: `1px solid ${selectedMethod === method ? DOCK_C.accent : DOCK_C.line}`,
+                    background: selectedMethod === method ? DOCK_BADGE.blue.bg : DOCK_C.button,
+                    color: DOCK_C.text, fontSize: 11.5,
+                  },
+                },
+                  h('input', {
+                    type: 'radio', name: 'codex-review-update-branch-method',
+                    checked: selectedMethod === method,
+                    'data-codex-review-update-method': method,
+                    onChange: () => setUpdateBranchMethod(method),
+                  }),
+                  method === 'merge' ? 'merge（把 base 合入源分支）' : 'rebase（将源分支变基到 base）',
+                )),
+              ),
+              h('div', { style: { marginTop: 12, display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+                h('button', {
+                  type: 'button', 'data-codex-review-action': 'update-branch-cancel',
+                  onClick: () => setPendingUpdateBranch(null),
+                  style: {
+                    padding: '5px 12px', borderRadius: 6, border: `1px solid ${DOCK_C.line}`, background: DOCK_C.button,
+                    color: DOCK_C.text, fontSize: 11.5, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
+                  },
+                }, '取消'),
+                h('button', {
+                  type: 'button', 'data-codex-review-action': 'update-branch-confirm',
+                  disabled: Boolean(actionBusy) || cannotUpdate,
+                  onClick: () => controlUpdateBranch({ method: selectedMethod, headSha: dockPrInfo.headSha }),
+                  style: {
+                    padding: '5px 12px', borderRadius: 6, border: `1px solid ${DOCK_C.accent}`, background: DOCK_C.accent,
+                    color: '#ffffff', fontSize: 11.5, fontWeight: 650, fontFamily: 'inherit',
+                    cursor: (actionBusy || cannotUpdate) ? 'not-allowed' : 'pointer',
+                    opacity: (actionBusy || cannotUpdate) ? 0.6 : 1,
+                  },
+                }, actionBusy === 'update-branch' ? '正在更新分支…' : '更新分支'),
+              ),
+            ),
+          );
+        })() : null;
+
         return h('div', {
           'data-codex-review-panel': 'true',
           style: {
@@ -4639,8 +4849,27 @@ window.__ModuleLoader__.load({
               },
             }, '⚙ 模型设置'),
           ),
+          (() => {
+            const statusError = (snapshot && snapshot.error) || error;
+            const statusText = statusError
+              ? '✗ ' + statusError
+              : (actionNotice || (actionBusy === FIX_BLOCKING_ACTION ? '正在提交修复请求…' : ''));
+            if (!statusText) return null;
+            return h('div', {
+              'data-codex-review-status-banner': statusError ? 'error' : 'info',
+              role: statusError ? 'alert' : 'status',
+              style: {
+                flex: 'none', padding: '8px 14px', borderBottom: `1px solid ${DOCK_C.line}`,
+                background: statusError ? DOCK_BADGE.red.bg : DOCK_BADGE.blue.bg,
+                color: statusError ? DOCK_C.redText : DOCK_C.blueText,
+                fontSize: 11, lineHeight: 1.55, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+              },
+            }, statusText);
+          })(),
+          updateBranchBar,
           pane,
           fixDialog,
+          updateBranchModal,
         );
       }
       return {
