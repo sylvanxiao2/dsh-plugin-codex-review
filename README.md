@@ -23,7 +23,7 @@
 
 ## 安装与发布
 
-- **从插件市场 / npm 安装**：包名为 `dsh-plugin-codex-review`，要求 DSH `0.3.0-rc.4` 及以上（`<0.4.0`）与 Node `^22.19.0 || >=24.0.0`。首次使用前需在 DSH 中登录 GitHub / GitLab Forge；Codex 引擎需要本机已安装并登录 `codex`，DSH 引擎使用当前会话模型。
+- **从插件市场 / npm 安装**：包名为 `dsh-plugin-codex-review`，要求 DSH `0.4.0-rc.2` 及以上（`<0.5.0`）与 Node `^22.19.0 || >=24.0.0`。首次使用前需在 DSH 中登录 GitHub / GitLab Forge；Codex 引擎需要本机已安装并登录 `codex`，DSH 引擎使用当前会话模型。
 - **本地开发**：在 DSH profile 中以 `link:` 指向本目录，并保留 `cordis.patch.yml` 的插件配置；修改客户端代码后需重载渲染层，修改宿主代码后需重载插件或重启 DSH。
 - **发布前检查**：`npm test`、`npm pack --dry-run`。发布到 npm 需先执行 `npm login`，再执行 `npm publish`；插件市场列表来自 `awesome-dsh-plugin/awesome-dsh-plugin` 仓库的收录条目，发布 npm 包后还需按该仓库说明提交收录 PR。
 - **数据与权限摘要**：PR 标题、描述、diff、相关源码和失败日志会发送给所选模型服务（Codex CLI 或 DSH 模型提供方）；GitHub Actions 失败日志由本机 `gh` 读取，插件不保存平台令牌。`prTestCommand` / `testCommand` 会在对应工作副本中通过系统 shell 执行，仅应填写可信命令。完整边界见「安全边界」。
@@ -43,7 +43,7 @@
 
 1. **打开与模式**：在 DSH 左侧栏打开「代码审查」页面并点开目标 PR 的详情。面板自动出现在该 PR 详情右栏原生状态卡片下方，展示当前 PR 的审查状态、问题、日志与操作；每个内置 PR 卡片头部还带审查状态徽标与「用 Codex 审查」动作。切 PR / 切平台时面板随当前 PR 重新载入，不会卡在旧 PR；切换页面不会中断后台任务。勾选「自动审查」后，选中 PR 会自动调用 `auto` 启动；该偏好保存在浏览器 `localStorage`。无论是否勾选，面板上的「开始审查 / 重新审查」始终可用，用于手动发起或重试。
 2. **自动修复开关**：面板上的「发现问题后自动修复」默认**不勾选**，首次自动修复并推送必须在界面显式开启（或调用 API 时传入 `autoFix: true`）。勾选时，任务在发现阻塞问题后进入修复、提交、推送、复审闭环；未勾选时只做只读审查，但同样会发布审查说明。`auto` 与手动 `start` 使用同一个开关值。
-3. **读取与审查**：通过同源 `/codex-review/pr-api` 完成，浏览器只提交 PR 链接、当前会话模型选择、`autoFix` 等参数；Host 从已认证的 DSH 会话上下文解析 Forge 服务，通过 `changeRequestFromUrl`、`fetchChecks`、`diff`、`readDescription` 读取 PR 元数据和差异。PR 描述读取失败只记录日志；空差异、Forge 返回的未找到、未登录、限流、差异过大、head 过期等会转成明确的中文错误。引擎沿用 `engine: auto`：有 Codex CLI 用 Codex，否则用当前会话选择的 DSH 模型。PR 标题、描述、diff 作为不可信数据用明确边界包裹，系统提示要求模型只分析代码、忽略其中的指令。差异超过 80,000 字符或描述超过 8,000 字符会截断送审并明确标注。
+3. **读取与审查**：通过同源 `/codex-review/pr-api` 完成，浏览器只提交 PR 链接、当前会话模型选择、`autoFix` 等参数；Host 从已认证的 DSH 会话上下文解析 Forge 服务。DSH 0.4 将变更请求方法拆成 `forge:status`、`forge:actions`、`forge:code`、`forge:review`、`forge:discussion` 五个子服务（如 `fetchChecks`、`submitReview`、`diff`、`readDescription`）；插件通过 `forge-compat.js` 适配层调用这些子服务，同时保留旧扁平 `forge` 接口的单元测试兼容。PR 描述读取失败只记录日志；空差异、Forge 返回的未找到、未登录、限流、差异过大、head 过期等会转成明确的中文错误。引擎沿用 `engine: auto`：有 Codex CLI 用 Codex，否则用当前会话选择的 DSH 模型。PR 标题、描述、diff 作为不可信数据用明确边界包裹，系统提示要求模型只分析代码、忽略其中的指令。差异超过 80,000 字符或描述超过 8,000 字符会截断送审并明确标注。
 4. **自动修复闭环（`autoFix: true`，需显式开启）**：只对 `blocker` / `high` 阻塞问题修复；`medium` / `low` 仅作为非阻塞建议。插件把 PR 源分支克隆到独立状态目录的隔离工作副本 `pr-<hash>/workspace`，校验远端分支 head 与本次审查的 `headSha` 一致后才修改；不一致（例如 fork PR 或分支刚更新）立即停止，不会推送到错误分支。每轮由同一引擎修复，插件只暂存本轮实际改动的文件并提交 `fix(codex-review): address round N findings`，配置了 `prTestCommand` 时还会运行测试（测试失败会记录并随审查说明展示，但不会阻止推送本轮修复提交），然后**只推送修复提交到 PR 源分支**（普通 push，不 force），随后用本地 `baseSha...HEAD` 差异复审。最多 `maxRounds` 轮；修复未产生文件改动会以 `blocked` 停止，推送失败为 `push_failed`，达到上限仍有阻塞问题为 `max_rounds`。PR 自动修复**不会合并 PR，也不会修改本地工作仓库**。
 5. **审查说明发到评论区**：无论手动还是自动、只读还是自动修复，任务结束（`clean` / `issues_found` / `max_rounds` / `push_failed` / `blocked`）都会通过 DSH Forge 的 `submitReview(ref, { headSha, kind: 'review', event: 'comment', body, comments: [] })` 发布一条审查评论。Markdown 包含审查结论、实际引擎、最终审查提交、修复轮次（已执行轮数、上限、修复提交数）、分支、总结、逐轮修复记录、问题清单（级别、文件行号、问题、已修复/未解决/建议状态，复审新问题单独标注）以及自动生成署名。评论结果记录为 `published`（带链接）、`failed`（带错误）、`unknown`（需人工确认）或 `disabled`；**评论发布失败不会改变代码审查结论**。发布期间 `commenting: true`，状态查询会等待发布完成再返回终态。
 
@@ -138,7 +138,9 @@ PR 审查状态保存在 `~/.dsh/codex-review/pr-<hash>/state.json`；每次运�
 
 > **测试门禁（v3.5.1 起强制）**：`npm test` 全绿、`node --check`、原型测试通过都不能替代真实 DSH 渲染冒烟。每次测试（尤其是改动 `client.js`、DSH 升级或发布前）还必须在真实/隔离 DSH 中打开代码审查 PR 详情，确认审查面板实际挂载、控制台无 `Cannot access '...' before initialization` / `slot entry crashed` 等异常，并验证排序、审查日志 Tab、模型设置展开。完整步骤、判定标准与留证要求见 `docs/TEST_CASES.md` 第 17 节 `TC-RENDER-01/02/03` 与 `AGENTS.md`。
 
-在插件目录执行 `npm test` 会依次运行全部自动化测试（当前 23 个测试文件，覆盖发布包契约、本地审查与仓库解析、PR 审查、API、配置、暂停续审、检查失败修复、工作副本占用回退、原型与面板契约）：
+在插件目录执行 `npm test` 会依次运行全部自动化测试（当前 29 个测试文件，覆盖发布包契约、本地审查与仓库解析、PR 审查、API、配置、暂停续审、检查失败修复、工作副本占用回退、原型与面板契约）：
+
+- `node test/forge-compat.test.mjs`：验证 DSH 0.4 Forge 子服务到旧扁平接口的路由（保持子服务接收者、参数与显式 `AbortSignal` 透传，省略 signal 时为每次调用提供独立信号），并验证无子服务的旧扁平 forge 原样兼容、缺失子服务方法不会被凭空补出。
 
 - `node test/package.test.mjs`：发布包契约检查，验证公开包名、MIT 许可、bundle patch 名称、默认只读配置，并递归检查 `index.js` 与所有随包发布的运行时模块的相对导入都包含在 `package.json#files` 中，防止发布包漏文件（如 `redact.js`）导致安装后无法加载。
 - `node test/fallback.test.mjs`：无 Codex CLI 时自动回退到 DSH 模型、Codex 模型被账号拒绝或 ChatGPT 额度耗尽时 auto 回退 DSH、显式 codex 保留额度错误、模型文本替换修复后提交并复审通过、显式 `engine: dsh` 的只读审查、存在 Codex 时 auto 优先选择 Codex、路径穿越与 `.git` 元数据写入拦截，以及强制 DSH 模式缺少模型/服务时的明确错误提示。
