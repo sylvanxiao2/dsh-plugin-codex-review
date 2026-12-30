@@ -42,7 +42,9 @@ export function createForgeCompat(source) {
       facade.fetchChecks = (ref, signal) => status.fetchChecks(ref, freshSignal(signal));
     }
     if (typeof status.expectChange === 'function') {
-      facade.expectChange = (ref, ...rest) => status.expectChange(ref, ...rest);
+      // `expectChange` accepts an optional AbortSignal as its second argument.
+      // Synthesize a fresh signal when omitted, like the other routes.
+      facade.expectChange = (ref, signal, ...rest) => status.expectChange(ref, freshSignal(signal), ...rest);
     }
   }
   if (isObject(actions) && typeof actions.updateBranch === 'function') {
