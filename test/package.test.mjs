@@ -11,7 +11,7 @@ const read = (name) => fs.readFileSync(path.join(root, name), 'utf8');
 const pkg = JSON.parse(read('package.json'));
 
 assert.equal(pkg.name, 'dsh-plugin-codex-review', 'public npm package name');
-assert.equal(pkg.version, '1.0.0');
+assert.equal(pkg.version, '1.0.1');
 assert.equal(pkg.license, 'MIT');
 assert.notEqual(pkg.private, true, 'publishable package must not be private');
 assert.equal(pkg.publishConfig?.access, 'public');
