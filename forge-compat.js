@@ -1,9 +1,9 @@
 // DSH 0.4 split the change-request methods of `ctx.forge` into associated
 // sub-services (`forge:status`, `forge:actions`, `forge:code`, `forge:review`,
-// `forge:discussion`). ReviewService, CheckFixService and DiscussionFixService
-// are written against the flat 0.3 surface and have many unit tests using flat
-// fake forges, so route them through this small facade instead of rewriting
-// every call site and test double at once.
+// `forge:discussion`). Services written against the flat 0.3 surface have many
+// unit tests using flat fake forges, so they must be given this small facade
+// instead of the raw `ctx.forge`; ReviewService and CheckFixService are wired
+// that way. This avoids rewriting every call site and test double at once.
 //
 // The facade deliberately only exposes the methods those services actually
 // use. In particular it does not invent `readCheckLogs` when the new forge has

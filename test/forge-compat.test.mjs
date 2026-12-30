@@ -28,7 +28,7 @@ function pass(label) {
     status: {
       tag: 'status',
       async fetchChecks(r, s) { calls.push({ call: 'fetchChecks', self: this.tag, ref: r, signal: s }); return ['ci']; },
-      async expectChange(r) { calls.push({ call: 'expectChange', self: this.tag, ref: r }); return { changed: true }; },
+      async expectChange(r, s) { calls.push({ call: 'expectChange', self: this.tag, ref: r, signal: s }); return { changed: true }; },
     },
     actions: {
       tag: 'actions',
@@ -82,6 +82,9 @@ function pass(label) {
   assert.deepEqual(await forge.expectChange(ref), { changed: true });
   assert.equal(calls.at(-1).self, 'status');
   assert.equal(calls.at(-1).ref, ref);
+  assert.ok(calls.at(-1).signal instanceof AbortSignal, 'expectChange receives a synthesized AbortSignal when omitted');
+  assert.deepEqual(await forge.expectChange(ref, signal), { changed: true });
+  assert.equal(calls.at(-1).signal, signal, 'expectChange forwards an explicit signal by identity');
   pass('flat calls route to DSH 0.4 sub-services');
 }
 
