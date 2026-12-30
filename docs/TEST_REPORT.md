@@ -1407,3 +1407,10 @@ npm --prefix codex-review test
 - 同步 10 个插件运行时文件至隔离 DSH 副本 `.tmp/retry-push-dsh/profiles/web/node_modules/dsh-plugin-codex-review/`，SHA-256 逐一核对全部 `MATCH`。
 - 全量 `npm test` 退出码 **0**（28 个测试脚本，含 dock-panel TDZ 与 31 项原型检查），日志 `.tmp/npm-test-final.log`。
 - 真实 DSH 渲染冒烟 `DSH_NO_FIX_NEEDED_SMOKE_PASSED`：隔离 DSH + 真实 Chrome 打开「代码审查」页及 PR 详情，确认面板挂载、倒序/正序切换、「轮次与日志」/「代码审查」Tab 切换、展开「模型设置」；CDP 捕获 `console.error` 与未捕获异常均为 0。证据：`.tmp/retry-push-dsh/no-fix-needed-console.json`、`no-fix-needed-review.png`、`no-fix-needed-sorted.png`、`no-fix-needed-logs.png`、`no-fix-needed-settings.png`。
+
+## 63. DSH 0.4 Forge 子服务兼容修复验证（2026-12-30）
+
+- 修复分支 `fix/dsh-0.4-compat` 基于 `origin/main`（`d7fb3a4`），仅包含兼容修复：新增 `forge-compat.js` 适配层与 `test/forge-compat.test.mjs`，`index.js` 声明并注入 `forge:status`、`forge:actions`、`forge:code`、`forge:review`、`forge:discussion` 后经适配层调用，`package.json` 将 `engines.dsh` 更新为 `>=0.4.0-rc.2 <0.5.0-0` 并把适配层加入 `files`，README 同步说明。
+- 全量 `npm test` 退出码 **0**（29 个测试文件，日志 `.tmp/compat-clean-npm-test.log`），新增 `forge-compat.test.mjs` 覆盖子服务路由、接收者绑定、参数与显式 `AbortSignal` 透传、省略 signal 时每次调用独立信号、旧扁平 forge 原样兼容以及不伪造缺失能力。
+- 真实渲染冒烟前将干净分支的 `index.js`、`client.js`、`review-service.js`、`forge-compat.js`、`package.json` 等运行时文件同步到隔离 DSH 0.4.0-rc.2 profile，并逐一用 SHA-256 核对全部 `MATCH`（`index.js b7b962de…`、`forge-compat.js 294dd90f…`、`package.json b83d95d6…`、`review-service.js e3bc2370…`、`client.js 863d81d4…`）。
+- 隔离 DSH + 真实 Chrome 执行 `smoke-no-fix-needed.mjs` 通过，输出 `DSH_NO_FIX_NEEDED_SMOKE_PASSED`：面板在 PR 详情页真实挂载，完成倒序/正序切换、打开「轮次与日志」后切回「代码审查」、展开「模型设置」，CDP 捕获 `console.error` 与未捕获异常均为 0；日志 `.tmp/retry-push-dsh/clean-branch-smoke.log`（`host.err.log` 为空）。
