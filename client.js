@@ -3512,8 +3512,21 @@ window.__ModuleLoader__.load({
           if (isLocal && confirmMerge && snapshot && snapshot.status !== 'awaiting_merge') setConfirmMerge(false);
         }, [isLocal, confirmMerge, snapshot && snapshot.status]);
 
+        const discussionCategoryGuardRef = useRef({ prevStatus: undefined, skipStatus: null });
         useEffect(() => {
-          setDiscussionCategoryChoice(null);
+          const nextStatus = discussion && discussion.status;
+          const guard = discussionCategoryGuardRef.current;
+          const prevStatus = guard.prevStatus;
+          guard.prevStatus = nextStatus;
+          if (guard.skipStatus) {
+            const skip = guard.skipStatus.status === nextStatus;
+            guard.skipStatus = null;
+            if (skip) return;
+          }
+          if (prevStatus === nextStatus) return;
+          if (prevStatus === discussionRunningStatus || nextStatus === discussionRunningStatus) {
+            setDiscussionCategoryChoice(null);
+          }
         }, [discussion && discussion.status]);
 
         const startReview = async () => {
@@ -3532,10 +3545,11 @@ window.__ModuleLoader__.load({
               if (getRepoContext() !== context || !aliveRef.current) return;
               const result = await reviewApi('start', Object.assign({
                 repoPath: effectiveRepoPath,
-                engine: config.engine,
-                model: config.model,
-                maxRounds: config.maxRounds,
-              }, selection ? { modelSelection: selection } : {},
+              },
+              config.engine ? { engine: config.engine } : {},
+              typeof config.model === 'string' && config.model.trim() ? { model: config.model.trim() } : {},
+              Number(config.maxRounds) > 0 ? { maxRounds: config.maxRounds } : {},
+              selection ? { modelSelection: selection } : {},
               config.autoFix !== undefined ? { autoFix: config.autoFix === true } : {}));
               if (getRepoContext() !== context || !aliveRef.current) return;
               setConfirmMerge(false);
@@ -3679,7 +3693,9 @@ window.__ModuleLoader__.load({
           try {
             const data = await prApiData('discussions', { url: prUrl });
             if (!aliveRef.current) return;
-            setDiscussion((data && data.discussion) || null);
+            const nextDiscussion = (data && data.discussion) || null;
+            discussionCategoryGuardRef.current.skipStatus = { status: nextDiscussion && nextDiscussion.status };
+            setDiscussion(nextDiscussion);
             setDiscussionCategoryChoice('before');
             setDiscussionSelected({});
             setDiscussionNotice((data && data.discussion && data.discussion.message) || '');
@@ -3836,13 +3852,16 @@ window.__ModuleLoader__.load({
         const resumableStatus = pausedStatus || status === 'interrupted';
         const pausing = running && Boolean(snapshot && snapshot.pausing);
         const derivedFixRounds = isLocal && snapshot && !Array.isArray(snapshot.fixRounds) && Array.isArray(snapshot.commits)
-          ? snapshot.commits.map((commit, index) => ({
-              round: Number(commit && commit.round) || index + 1,
-              status: snapshot.pushed === true ? 'pushed' : 'done',
-              pushed: snapshot.pushed === true,
-              commitSha: commit && commit.sha ? commit.sha : '',
-              message: commit && commit.message ? commit.message : '',
-            }))
+          ? snapshot.commits.map((commit, index) => {
+              const rawRound = commit && commit.round !== undefined && commit.round !== null ? Number(commit.round) : NaN;
+              return {
+                round: Number.isFinite(rawRound) ? rawRound : index,
+                status: snapshot.pushed === true ? 'pushed' : 'done',
+                pushed: snapshot.pushed === true,
+                commitSha: commit && commit.sha ? commit.sha : '',
+                message: commit && commit.message ? commit.message : '',
+              };
+            })
           : [];
         const fixRounds = snapshot && Array.isArray(snapshot.fixRounds) ? snapshot.fixRounds : derivedFixRounds;
         const pushedFixCount = fixRounds.filter((item) => item && item.pushed === true).length;
