@@ -41,7 +41,9 @@ ${templates}
   var VALID = [${keys}];
   var params = new URLSearchParams(location.search);
   var forced = params.get('proto');
-  if (forced && VALID.indexOf(forced) !== -1) {
+  if (forced) {
+    // 未知值回退到默认原型，避免 head 不替换而 body 又提前 return，导致舞台空白。
+    if (VALID.indexOf(forced) === -1) forced = VALID[0];
     var tpl = document.getElementById('proto-' + forced);
     var html = tpl.innerHTML;
     document.open('text/html', 'replace');
@@ -102,7 +104,7 @@ ${tabs}
       b.classList.toggle('on', b.dataset.proto === key);
     });
     if (remember) { try { localStorage.setItem(KEY, key); } catch(e){} }
-    if (remember && location.hash.slice(1) !== key) history.replaceState(null, '', '#' + key);
+    if (remember && location.hash.slice(1) !== key) { try { history.replaceState(null, '', '#' + key); } catch (e) {} }
   }
   bar.addEventListener('click', function(e){
     var s = e.target.closest('.ut-sub');
@@ -118,6 +120,14 @@ ${tabs}
 </body>
 </html>
 `;
+
+// ?proto= 模式用未闭合的 `<!--` 吞掉壳文档尾部；尾部一旦出现 `-->` 会提前闭合注释，导致壳标记泄漏。
+const templatesEnd = shell.indexOf(templates) + templates.length;
+const closeCall = shell.indexOf('document.close();', templatesEnd);
+const headScriptEnd = closeCall === -1 ? -1 : shell.indexOf('</script>', closeCall);
+if (headScriptEnd === -1 || shell.slice(headScriptEnd + '</script>'.length).includes('-->')) {
+  throw new Error('shell markup after head script must not contain "-->", which would break the ?proto= sentinel comment');
+}
 
 writeFileSync(path.join(docs, '原型.html'), shell, 'utf8');
 console.log('UNIFIED_PROTOTYPE_WRITTEN', Buffer.byteLength(shell), 'bytes,', protos.length, 'prototypes');

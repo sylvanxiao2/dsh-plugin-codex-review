@@ -6,17 +6,10 @@ import { createForgeCompat } from './forge-compat.js';
 import z from '@deepseek-ai/schemastery';
 
 export const name = 'codex-review';
-export const inject = [
-  'tools',
-  'commands',
-  'llm',
-  'forge',
-  'forge:status',
-  'forge:actions',
-  'forge:code',
-  'forge:review',
-  'forge:discussion',
-];
+export const inject = {
+  required: ['tools', 'commands', 'llm', 'forge'],
+  optional: ['forge:status', 'forge:actions', 'forge:code', 'forge:review', 'forge:discussion'],
+};
 
 // Exposed on the plugin settings page and used by ConfigEditor to validate
 // changes made from the review drawer. Model fields are ordinary (non-secret)
