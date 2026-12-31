@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { promisify } from 'node:util';
 import { GitService } from './git-service.js';
 import { redactSensitiveText } from './redact.js';
@@ -105,6 +106,8 @@ const DEFAULT_CONFIG = {
 
 const MAX_REVIEW_DIFF_CHARS = 100000;
 const MAX_PR_REVIEW_DIFF_CHARS = 80000;
+// 本地 git diff 必须从头部保留：审查提示词只截取前 MAX_PR_REVIEW_DIFF_CHARS 个字符。
+const MAX_PR_DIFF_STDOUT_CHARS = 4000000;
 const MAX_PR_DESCRIPTION_CHARS = 8000;
 const DSH_REVIEW_MAX_TOKENS = 4096;
 const DSH_FIX_MAX_TOKENS = 8192;
@@ -217,8 +220,8 @@ function killChild(child) {
   }
 }
 
-function runProcess(exe, args, options = {}) {
-  const { cwd, env = process.env, signal, timeoutMs = 0, input, onLine } = options;
+export function runProcess(exe, args, options = {}) {
+  const { cwd, env = process.env, signal, timeoutMs = 0, input, onLine, maxStdoutChars = 240000, stdoutFromStart = false } = options;
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -237,16 +240,21 @@ function runProcess(exe, args, options = {}) {
     let settled = false;
     let timedOut = false;
     let timer = null;
-    const collect = (chunk, isError) => {
-      const text = stripAnsi(chunk.toString('utf8'));
+    // 管道 chunk 边界可能切断多字节 UTF-8 字符（例如中文），必须用 StringDecoder 跨 chunk 拼接，
+    // 否则残缺字节会被解码成 U+FFFD，送审的 diff 源码会被破坏。
+    const decoders = [new StringDecoder('utf8'), new StringDecoder('utf8')];
+    const collectText = (raw, isError) => {
+      const text = stripAnsi(raw);
+      if (!text) return;
       if (isError) stderr = (stderr + text).slice(-240000);
-      else stdout = (stdout + text).slice(-240000);
+      else stdout = stdoutFromStart ? (stdout + text).slice(0, maxStdoutChars) : (stdout + text).slice(-maxStdoutChars);
       if (onLine) {
         for (const line of text.split(/\r?\n/)) {
           if (line.trim()) onLine(line.trim());
         }
       }
     };
+    const collect = (chunk, isError) => collectText(decoders[isError ? 1 : 0].write(chunk), isError);
     child.stdout.on('data', (chunk) => collect(chunk, false));
     child.stderr.on('data', (chunk) => collect(chunk, true));
     if (timeoutMs > 0) {
@@ -272,6 +280,8 @@ function runProcess(exe, args, options = {}) {
     });
     child.on('close', (code, closeSignal) => {
       finish();
+      collectText(decoders[0].end(), false);
+      collectText(decoders[1].end(), true);
       resolve({
         code: code ?? -1,
         signal: closeSignal,
@@ -442,6 +452,41 @@ async function resolveRepoFile(repoRoot, rel) {
   const stat = await fs.stat(real);
   if (!stat.isFile()) throw new Error(`修复目标不是普通文件：${rel}`);
   return { real, relative: relativeReal.split(path.sep).join('/') };
+}
+
+async function resolveRepoCreateTarget(repoRoot, rel) {
+  const rootReal = await fs.realpath(path.resolve(repoRoot));
+  const normalized = String(rel || '').replace(/\\/g, '/').trim();
+  if (!normalized) throw new Error('缺少目标文件路径');
+  const candidate = path.resolve(rootReal, normalized);
+  const relativeCandidate = path.relative(rootReal, candidate);
+  if (!relativeCandidate || relativeCandidate === '..' || relativeCandidate.startsWith(`..${path.sep}`) || path.isAbsolute(relativeCandidate)) {
+    throw new Error(`拒绝访问仓库范围外的路径：${rel}`);
+  }
+  const segments = relativeCandidate.split(path.sep);
+  if (segments.some((segment) => segment.toLowerCase() === '.git')) {
+    throw new Error(`拒绝访问 Git 元数据目录：${rel}`);
+  }
+  let parentReal;
+  try {
+    parentReal = await fs.realpath(path.dirname(candidate));
+  } catch {
+    throw new Error(`无法访问目标目录：${path.dirname(normalized)}`);
+  }
+  const relativeParent = path.relative(rootReal, parentReal);
+  if (relativeParent === '..' || relativeParent.startsWith(`..${path.sep}`) || path.isAbsolute(relativeParent)) {
+    throw new Error(`拒绝通过符号链接访问仓库范围外的路径：${rel}`);
+  }
+  if (relativeParent.split(path.sep).some((segment) => segment.toLowerCase() === '.git')) {
+    throw new Error(`拒绝通过链接访问 Git 元数据目录：${rel}`);
+  }
+  try {
+    await fs.stat(candidate);
+    throw new Error(`目标文件已存在：${rel}`);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  return { real: candidate, relative: segments.join('/') };
 }
 
 function buildReviewResult(payload, blockingSet, engineName = '模型') {
@@ -738,20 +783,68 @@ export function buildPrReviewComment(job) {
 }
 
 const DSH_FIX_SYSTEM_PROMPT = [
-  'You are a coding agent fixing blocking code review findings or a user-selected non-blocking suggestion. You cannot run tools, so propose precise text replacements only.',
+  'You are a coding agent fixing blocking code review findings or a user-selected non-blocking suggestion. You cannot run tools, so propose precise text replacements, file deletions, and new-file creations only.',
   'Return ONLY one JSON object, without markdown fences or extra commentary, with this shape:',
-  '{"summary":"short explanation of the fix","edits":[{"file":"relative/path","oldText":"exact text currently in the file","newText":"replacement text"}]}',
+  '{"summary":"short explanation of the fix","edits":[{"file":"relative/path","oldText":"exact text currently in the file","newText":"replacement text"},{"file":"relative/path/to/remove","delete":true},{"file":"new/file","create":true,"newText":"complete file content"}]}',
   'Rules for edits:',
-  '- Use only files listed in the supplied file contents.',
+  '- Use only files listed in the supplied file contents, the "Files available for deletion" list, or the finding file paths.',
   '- oldText must be copied verbatim from the current file and must occur exactly once. Include enough surrounding lines to make it unique.',
   '- newText is the complete replacement for oldText. Keep edits minimal and focused on the selected findings.',
-  '- Do not rename files, delete files, edit .git, or modify unrelated code.',
+  '- To remove an accidentally committed file (especially a binary workbook, archive, credential or other sensitive data file), emit {"file":"relative/path","delete":true}. Only delete files listed in the supplied "Files available for deletion" list or in the finding file paths.',
+  '- When deleting committed data files, also add or append a .gitignore rule (using oldText/newText on the supplied .gitignore, or {"file":".gitignore","create":true,"newText":"..."} if it does not exist) so the deleted files cannot be re-added. Do NOT just remove entries from an index/manifest file while leaving the binary files in the repository.',
+  '- {"file":"relative/path","create":true,"newText":"..."} creates a new file; it is skipped if the file already exists.',
+  '- Do not rename files, edit .git, or modify unrelated code.',
   '- If no safe fix can be proposed and the finding is still a real defect, return an empty edits array WITHOUT noFixNeeded and explain why in summary.',
   '- If the listed findings are already resolved in the current files or are confirmed false positives with concrete evidence (e.g. a stronger CSS/author rule already overriding the reported rule), return "edits": [], "noFixNeeded": true, "resolvedFindings": [finding numbers], and cite the exact evidence in summary. Do not invent edits for a non-existent issue.',
   '- Even when you conclude no edit is needed, you MUST still emit "noFixNeeded": true and "resolvedFindings" in the JSON; never put "no edit is needed" only in summary.',
   '- You may include "skippedFindings": [numbers] for findings that are stale or do not exist in the current files.',
   '- When checking a previous attempt, add "existingFixComplete": true only if its changes already fully resolve all listed findings and no further edits are needed.',
 ].join('\n');
+
+const DSH_CONFLICT_SYSTEM_PROMPT = [
+  'You are resolving Git merge conflicts between a PR head branch and its base branch. You cannot run tools, so return ONLY one JSON object without markdown fences or extra commentary:',
+  '{"summary":"short explanation of the conflict resolutions","resolutions":[{"file":"relative/path","hunk":0,"content":"resolved text replacing the conflict hunk"}]}',
+  'Rules:',
+  '- Provide exactly one resolution for EVERY conflict hunk listed in the prompt, using its exact file path and zero-based hunk index.',
+  '- content is the complete replacement for the entire conflict hunk, preserving both sides where they are compatible and dropping the conflict markers.',
+  '- Never include <<<<<<<, =======, or >>>>>>> lines in content.',
+  '- Keep changes minimal and focused on the supplied conflict hunks; preserve surrounding code, comments, indentation and line endings.',
+  '- Do not invent edits for files or hunks not listed in the prompt.',
+].join('\n');
+
+function parseConflictHunks(content) {
+  const lines = content.split(/(?<=\n)/);
+  const hunks = [];
+  let start = -1;
+  let middle = -1;
+  let startOffset = 0;
+  let offset = 0;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].replace(/\r?\n$/, '');
+    if (start < 0 && /^<{7}(?:\s|$)/.test(line)) {
+      start = index;
+      middle = -1;
+      startOffset = offset;
+    } else if (start >= 0 && middle < 0 && /^={7}\s*$/.test(line)) {
+      middle = index;
+    } else if (start >= 0 && middle >= 0 && /^>{7}(?:\s|$)/.test(line)) {
+      const endOffset = offset + lines[index].length;
+      hunks.push({
+        start: startOffset,
+        end: endOffset,
+        oldText: content.slice(startOffset, endOffset),
+      });
+      start = -1;
+      middle = -1;
+    }
+    offset += lines[index].length;
+  }
+  return hunks;
+}
+
+function hasConflictMarkers(content) {
+  return /^(?:<{7}(?:\s|$)|={7}\s*$|>{7}(?:\s|$))/m.test(content);
+}
 
 export class ReviewService {
   constructor(options = {}) {
@@ -768,6 +861,11 @@ export class ReviewService {
     this.prResumings = new Map();
     this.activeChildren = new Set();
     this.disposed = false;
+    this.discussionFix = null;
+  }
+
+  isDiscussionFixRunning(urlHint) {
+    return Boolean(this.discussionFix?.isRunning?.(urlHint));
   }
 
   attachLlm(llm) {
@@ -1387,7 +1485,11 @@ export class ReviewService {
       try {
         const { real } = await resolveRepoFile(repoRoot, rel);
         const raw = await fs.readFile(real, 'utf8');
-        if (raw.includes('\0')) continue;
+        if (raw.includes('\0')) {
+          const stat = await fs.stat(real);
+          parts.push(`--- BINARY FILE: ${rel} (${stat.size} bytes; cannot be text-edited; delete with {"file":"${rel}","delete":true}) ---`);
+          continue;
+        }
         const lines = blocking
           .filter((item) => String(item.file || '').replace(/\\/g, '/').trim() === rel)
           .map((item) => item.line);
@@ -1395,6 +1497,17 @@ export class ReviewService {
       } catch {
         // A finding may reference a deleted or renamed file; the diff below still supplies context.
       }
+    }
+    try {
+      const { real } = await resolveRepoFile(repoRoot, '.gitignore');
+      const raw = await fs.readFile(real, 'utf8');
+      parts.push(`--- FILE: .gitignore ---\n${truncate(raw, 12000)}\n--- END FILE: .gitignore ---`);
+    } catch {
+      parts.push('--- FILE: .gitignore (does not exist) ---\n(You may create it with {"file":".gitignore","create":true,"newText":"..."})\n--- END FILE: .gitignore ---');
+    }
+    const deletable = await this.collectDeletableFiles(job, blocking);
+    if (deletable.length > 0) {
+      parts.push(`--- FILES AVAILABLE FOR DELETION (binary, delete via {"file":"<path>","delete":true}) ---\n${deletable.map((item) => `${item.file}\t${item.size} bytes`).join('\n')}\n--- END FILES AVAILABLE FOR DELETION ---`);
     }
     if (job.kind === 'check-fix') {
       // CI repair tasks have no review scope fields; use the PR diff as a
@@ -1422,18 +1535,118 @@ export class ReviewService {
     return parts.join('\n\n');
   }
 
+  async collectDeletableFiles(job, blocking, maxFiles = 80) {
+    const repoRoot = this.fixRoot(job);
+    const candidates = new Set();
+    const base = String(job.pr?.baseSha || (job.pr?.baseBranch ? `origin/${job.pr.baseBranch}` : '')).trim();
+    const diffArgs = ['-c', 'core.quotepath=false', 'diff', '--name-only', '--diff-filter=A', '-z', '--no-color'];
+    if (base) diffArgs.push(`${base}...HEAD`);
+    try {
+      const { stdout } = await this.runPrGit(job, diffArgs, { timeoutMs: 60 * 1000 });
+      for (const rel of String(stdout || '').split('\0').filter(Boolean)) candidates.add(rel.replace(/\\/g, '/'));
+    } catch {
+      // Non-PR jobs or missing base; git status below still supplies added files.
+    }
+    try {
+      const { stdout } = await this.runPrGit(job, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', '-uall', '--no-renames'], { timeoutMs: 60 * 1000 });
+      for (const entry of String(stdout || '').split('\0').filter((item) => item.length > 3)) {
+        if (/^[?A]/.test(entry.slice(0, 2))) candidates.add(entry.slice(3).replace(/\\/g, '/'));
+      }
+    } catch {
+      // Ignore; candidates may already be populated from the diff.
+    }
+    const binaryExtRe = /\.(xlsx?|xlsb?|xlsm|pdf|docx?|pptx?|zip|rar|7z|tar|gz|png|jpe?g|gif|webp|ico|mp4|mov|exe|dll|so|dylib|sqlite|db|bin)$/i;
+    const result = [];
+    for (const rel of candidates) {
+      if (result.length >= maxFiles) break;
+      if (!rel || rel.includes('..') || rel.split('/').some((segment) => segment.toLowerCase() === '.git')) continue;
+      try {
+        const { real } = await resolveRepoFile(repoRoot, rel);
+        const stat = await fs.stat(real);
+        const handle = await fs.open(real, 'r');
+        let sample;
+        try {
+          const buffer = Buffer.alloc(4096);
+          const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+          sample = buffer.subarray(0, bytesRead);
+        } finally {
+          await handle.close();
+        }
+        if (!sample.includes(0) && !binaryExtRe.test(rel)) continue;
+        result.push({ file: rel, size: stat.size });
+      } catch {
+        // Skip unreadable paths, directories and symlinks outside the repository.
+      }
+    }
+    return result;
+  }
+
   async applyModelEdits(job, edits, options = {}) {
     const repoRoot = this.fixRoot(job);
     const pending = new Map();
+    const creations = new Map();
+    const deletions = [];
+    const deletedPaths = new Set();
     const appliedFiles = [];
     const skipped = [];
-    for (const edit of edits.slice(0, 40)) {
+    for (const edit of edits.slice(0, 120)) {
       if (!edit || typeof edit !== 'object') continue;
       const rel = String(edit.file ?? edit.path ?? '').replace(/\\/g, '/').trim();
+      const action = String(edit.action ?? edit.operation ?? '').trim().toLowerCase();
+      const isDelete = edit.delete === true || edit.delete === 'true' || action === 'delete' || action === 'remove';
+      const isCreate = edit.create === true || edit.create === 'true' || action === 'create' || action === 'add';
       const oldText = String(edit.oldText ?? edit.old_string ?? edit.old ?? '');
       const newText = String(edit.newText ?? edit.new_string ?? edit.new ?? '');
-      if (!rel || !oldText) continue;
-      const { real: full } = await resolveRepoFile(repoRoot, rel);
+      if (!rel) continue;
+      if (isDelete) {
+        let full;
+        try {
+          ({ real: full } = await resolveRepoFile(repoRoot, rel));
+        } catch (error) {
+          skipped.push(`${rel}：${error.message}`);
+          continue;
+        }
+        if (pending.has(full) || creations.has(full)) {
+          skipped.push(`${rel} 同时存在删除与其他修改，已跳过删除`);
+          continue;
+        }
+        if (deletedPaths.has(full)) {
+          appliedFiles.push(rel);
+          continue;
+        }
+        deletions.push({ full, rel });
+        deletedPaths.add(full);
+        appliedFiles.push(rel);
+        continue;
+      }
+      if (isCreate) {
+        let target;
+        try {
+          target = await resolveRepoCreateTarget(repoRoot, rel);
+        } catch (error) {
+          skipped.push(`${rel}：${error.message}`);
+          continue;
+        }
+        if (deletedPaths.has(target.real) || creations.has(target.real)) {
+          skipped.push(`${rel} 已存在同路径创建操作`);
+          continue;
+        }
+        creations.set(target.real, { content: newText, rel });
+        appliedFiles.push(rel);
+        continue;
+      }
+      if (!oldText) continue;
+      let full;
+      try {
+        ({ real: full } = await resolveRepoFile(repoRoot, rel));
+      } catch (error) {
+        skipped.push(`${rel}：${error.message}`);
+        continue;
+      }
+      if (deletedPaths.has(full)) {
+        skipped.push(`${rel} 已标记为删除，无法再替换文本`);
+        continue;
+      }
       let content = pending.has(full) ? pending.get(full) : await fs.readFile(full, 'utf8');
       const idx = content.indexOf(oldText);
       let nextContent;
@@ -1464,17 +1677,27 @@ export class ReviewService {
       const reason = `已跳过 ${skipped.length} 处无法精确定位的修改：${skipped.slice(0, 5).join('；')}`;
       if (job && Array.isArray(job.logs)) this.log(job, reason);
       if (typeof options.onSkip === 'function') options.onSkip(skipped);
-      if (pending.size === 0) throw new Error(`无法应用修复：${reason}`);
+      if (pending.size === 0 && creations.size === 0 && deletions.length === 0) throw new Error(`无法应用修复：${reason}`);
     }
-    if (pending.size === 0) return [];
+    if (pending.size === 0 && creations.size === 0 && deletions.length === 0) return [];
+    for (const { full, rel } of deletions) {
+      try {
+        await fs.unlink(full);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        if (job && Array.isArray(job.logs)) this.log(job, `删除文件时目标已不存在：${rel}`);
+      }
+    }
     for (const [full, content] of pending) await fs.writeFile(full, content, 'utf8');
+    for (const [full, { content }] of creations) await fs.writeFile(full, content, 'utf8');
     return appliedFiles;
   }
 
   async runDshFix(job, round, blocking, options = {}) {
     job.noFixNeededResult = null;
     const manual = options.mode === 'manual_advisory';
-    const findings = manual ? blocking : blocking.slice(0, 20);
+    const discussion = options.mode === 'discussion';
+    const findings = manual || discussion ? blocking : blocking.slice(0, 20);
     const fileCache = new Map();
     const findingsForPrompt = [];
     for (const item of findings) {
@@ -1494,18 +1717,20 @@ export class ReviewService {
         title: item.title,
         file: item.file,
         line: item.line,
-        description: truncate(item.description, 1000),
-        suggestion: truncate(item.suggestion, 500),
-        ...(content !== null && !findingSnippetVerified(content, item.description) ? { snippetVerified: false } : {}),
+        description: truncate(item.description, discussion ? 8000 : 1000),
+        suggestion: truncate(item.suggestion, discussion ? 2000 : 500),
+        ...(!discussion && content !== null && !findingSnippetVerified(content, item.description) ? { snippetVerified: false } : {}),
       });
     }
-    const context = await this.collectFixContext(job, blocking, manual ? Infinity : 8);
+    const context = await this.collectFixContext(job, blocking, manual || discussion ? Infinity : 8);
     const prompt = [
       `Repository: ${this.fixRoot(job)}`,
       `Branch: ${job.branch}`,
       `Round: ${round}`,
       '',
-      manual
+      discussion
+        ? `The user explicitly selected ${blocking.length} unresolved GitHub pull-request review discussion(s) for a targeted fix. Fix ONLY the concrete concerns in these discussions below with minimal, focused edits; do not change unrelated behaviour.`
+        : manual
         ? (blocking.length > 1
           ? `The user explicitly selected ${blocking.length} non-blocking review suggestions for a batch targeted fix. Fix ONLY these selected suggestions below with minimal, focused edits. Do not change code for any other finding or suggestion.`
           : 'The user explicitly selected ONE non-blocking review suggestion for a targeted fix. Fix ONLY the selected suggestion below with minimal, focused edits. Do not change code for any other finding or suggestion.')
@@ -1527,10 +1752,11 @@ export class ReviewService {
       ] : []),
       '',
       'Current file contents (use exact oldText from these files):',
+      'Supported edits: {"file":"...","oldText":"...","newText":"..."} for text replacement, {"file":"...","delete":true} to remove a committed file listed under "Files available for deletion" or in the finding file paths, and {"file":"...","create":true,"newText":"..."} to create a missing file such as .gitignore.',
       context || '(no file contents available)',
     ].join('\n');
     const raw = await this.callDshModel(job, {
-      stage: manual ? `第 ${round} 轮手动修复建议 ${formatAdvisoryNos(blocking.map((item) => item.no))}` : `第 ${round} 轮修复`,
+      stage: discussion ? `修复 ${blocking.length} 条 GitHub 讨论` : manual ? `第 ${round} 轮手动修复建议 ${formatAdvisoryNos(blocking.map((item) => item.no))}` : `第 ${round} 轮修复`,
       system: DSH_FIX_SYSTEM_PROMPT,
       prompt,
       maxTokens: DSH_FIX_MAX_TOKENS,
@@ -1568,9 +1794,9 @@ export class ReviewService {
     }
     const skipped = [];
     const applied = await this.applyModelEdits(job, edits, { onSkip: (items) => skipped.push(...items) });
-    if (applied.length === 0) throw new Error('DSH 模型返回的修改为空或缺少有效的 oldText/newText。');
+    if (applied.length === 0) throw new Error('DSH 模型返回的修改为空或缺少有效的 oldText/newText/delete/create 字段。');
     const uniqueFiles = [...new Set(applied)];
-    this.log(job, `DSH 模型已修改 ${uniqueFiles.length} 个文件：${uniqueFiles.join(', ')}`);
+    this.log(job, `DSH 模型已变更 ${uniqueFiles.length} 个文件：${uniqueFiles.join(', ')}`);
     const summary = truncate(String(payload.summary || `已修改 ${applied.length} 处代码。`), 4000);
     return skipped.length
       ? `${summary}\n已跳过 ${skipped.length} 处无法精确定位的修改：${skipped.slice(0, 3).join('；')}`
@@ -1773,6 +1999,7 @@ export class ReviewService {
     if (this.config.enabled === false) throw new Error('代码审查插件已在配置中禁用。');
     const { ref, url } = this.resolvePr(args.url);
     const existing = this.prJobs.get(url) || await this.loadPr(url);
+    if (this.isDiscussionFixRunning?.(url)) throw new Error('该 PR 正在执行 GitHub 讨论修复，请等待完成后再开始审查。');
     if (existing?.status === 'running' || this.prCommentPending(existing)) throw new Error('该 PR 已有审查任务在运行，请先等待完成或取消。');
     // A new review supersedes the previous terminal check-fix card. Active or
     // paused check-fix tasks are never touched (and keep their write lock).
@@ -1896,7 +2123,7 @@ export class ReviewService {
       const existing = running || await this.loadPr(url);
       if (existing) {
         if (existing.status !== 'running') await this.reconcileStaleAdvisories(existing);
-        if (existing.status === 'running' || this.prCommentPending(existing) || existing.manualAdvisory
+        if (this.isDiscussionFixRunning?.(url) || existing.status === 'running' || this.prCommentPending(existing) || existing.manualAdvisory
           || this.manualPushCheckpoint(existing)) return this.snapshot(existing);
         const reviewedSha = existing.pr?.headSha;
         const completed = ['clean', 'issues_found', 'max_rounds'].includes(existing.status);
@@ -2918,6 +3145,8 @@ export class ReviewService {
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', NO_COLOR: '1' },
       signal: job.abortController?.signal,
       timeoutMs: options.timeoutMs || 5 * 60 * 1000,
+      maxStdoutChars: options.maxStdoutChars,
+      stdoutFromStart: options.stdoutFromStart,
     });
     if (result.aborted || job.cancelRequested) throw abortError();
     if (result.timedOut || (result.code !== 0 && result.code !== options.allowExitCode)) {
@@ -3040,9 +3269,12 @@ export class ReviewService {
   async commitPrFix(job, round, blocking, files, options = {}) {
     if (!Array.isArray(files) || files.length === 0) throw new Error('没有可提交的修复文件。');
     const manual = options.mode === 'manual_advisory';
+    const discussion = options.mode === 'discussion';
     await this.runPrGit(job, ['add', '--', ...files], { timeoutMs: 60 * 1000 });
     const titles = blocking.map((item) => `- ${item.title}`).join('\n');
-    const subject = manual
+    const subject = discussion
+      ? 'fix(codex-review): address GitHub review discussions'
+      : manual
       ? `fix(codex-review): address advisory ${formatAdvisoryNos(blocking.map((item) => item.no))}`
       : `fix(codex-review): address round ${round} findings`;
     const message = `${subject}\n\n${titles}`.slice(0, 6000);
@@ -3053,7 +3285,7 @@ export class ReviewService {
       message: subject,
       round,
       titles: blocking.map((item) => item.title),
-      ...(manual ? { mode: 'manual_advisory', issueNo: blocking[0]?.no ?? null } : {}),
+      ...(discussion ? { mode: 'discussion' } : manual ? { mode: 'manual_advisory', issueNo: blocking[0]?.no ?? null } : {}),
     };
   }
 
@@ -3144,7 +3376,11 @@ export class ReviewService {
         base = `origin/${pr.baseBranch}`;
       }
     }
-    return (await this.runPrGit(job, ['diff', '--find-renames', `${base}...${head}`], { timeoutMs: 60 * 1000 })).stdout;
+    return (await this.runPrGit(job, ['diff', '--find-renames', `${base}...${head}`], {
+      timeoutMs: 60 * 1000,
+      maxStdoutChars: MAX_PR_DIFF_STDOUT_CHARS,
+      stdoutFromStart: true,
+    })).stdout;
   }
 
   async publishPrComment(job, ref, options = {}) {
@@ -3498,6 +3734,7 @@ export class ReviewService {
    */
   async continuePr(urlHint) {
     const { ref, url } = this.resolvePr(urlHint);
+    if (this.isDiscussionFixRunning?.(url)) throw new Error('该 PR 正在修复 GitHub 讨论，请等待完成后再继续修复。');
     const pending = this.prResumings.get(url);
     if (pending) return pending;
     const start = (async () => {
@@ -3622,6 +3859,7 @@ export class ReviewService {
       const job = this.prJobs.get(url) || await this.loadPr(url);
       if (!job) throw new Error('该 PR 没有审查记录，无法修复问题。');
       if (job.status === 'running') throw new Error('该 PR 已有审查任务在运行，请等待完成后再修复问题。');
+      if (this.isDiscussionFixRunning?.(url)) throw new Error('该 PR 正在修复 GitHub 讨论，请等待完成后再修复问题。');
       if (job.readOnly === true) throw new Error('本次审查为只读模式，无法修复问题；请重新审查。');
       if (jobId && job.jobId !== jobId) throw new Error('审查状态已变化，请刷新后重试修复问题。');
       const blockingSet = this.blockingSet();
@@ -3701,6 +3939,7 @@ export class ReviewService {
    */
   async updateBranchPr(urlHint, { method = 'merge', headSha } = {}) {
     const { ref, url } = this.resolvePr(urlHint);
+    if (this.isDiscussionFixRunning?.(url)) throw new Error('该 PR 正在修复 GitHub 讨论，请等待完成后再更新分支。');
     const job = this.prJobs.get(url) || await this.loadPr(url);
     if (job?.status === 'running') throw new Error('该 PR 正在执行审查任务，请等待完成后再更新分支。');
     if (typeof this.forge?.updateBranch !== 'function') throw new Error('当前 DSH Forge 服务不支持更新分支。');
@@ -3756,6 +3995,240 @@ export class ReviewService {
   }
 
   /**
+   * 面板内本地解决与 base 的内容冲突：
+   * 克隆隔离工作副本 → fetch base → merge（不自动提交）→ 模型逐冲突块给出解决方案
+   * → 校验冲突标记清零 → 提交并普通推送 → 基于新 head 复审一次。
+   * 任何失败都中止 merge 且不修改远端；绝不使用 force push。
+   */
+  async startPrResolveConflict(urlHint, { headSha } = {}) {
+    const { ref, url } = this.resolvePr(urlHint);
+    const job = this.prJobs.get(url) || await this.loadPr(url);
+    if (!job) throw new Error('没有找到这个 PR 的审查记录，请先开始审查。');
+    if (job.status === 'running') throw new Error('该 PR 正在执行审查任务，请等待完成后再本地解决冲突。');
+    if (this.isDiscussionFixRunning?.(url)) throw new Error('该 PR 正在修复 GitHub 讨论，请等待完成后再本地解决冲突。');
+    if (job.readOnly === true) throw new Error('本次审查为只读模式，无法在本地解决冲突并推送；请重新以自动修复模式审查。');
+    if (typeof this.forge?.fetchChecks !== 'function') {
+      throw new Error('当前 DSH Forge 服务不支持读取 PR 状态，无法本地解决冲突。');
+    }
+    const confirmedHead = String(headSha || '').trim();
+    if (!confirmedHead) throw new Error('缺少当前提交校验信息，请刷新状态后重试本地解决冲突。');
+    const snapshot = await this.forge.fetchChecks(ref);
+    if (isForgeFailure(snapshot)) throw new Error(formatForgeFailure(snapshot));
+    if (!snapshot || typeof snapshot !== 'object' || !snapshot.headSha) {
+      throw new Error('Forge 未返回该 PR 的 head 提交信息，无法本地解决冲突。');
+    }
+    if (String(snapshot.headSha) !== confirmedHead) throw new Error('PR 已有新的提交，请刷新状态后再本地解决冲突。');
+    if (snapshot.mergeability !== 'conflicting') {
+      throw new Error('当前 PR 与目标分支没有内容冲突，无需本地解决冲突；请点击「刷新状态」。');
+    }
+    if (!snapshot.headBranch || !snapshot.baseBranch) {
+      throw new Error('PR 快照缺少源分支或目标分支信息，无法本地解决冲突。');
+    }
+    job.children = new Set();
+    job.abortController = new AbortController();
+    job.cancelRequested = false;
+    job.pauseRequested = false;
+    job.error = null;
+    job.finishedAt = null;
+    job.resolvingConflict = true;
+    const previousStatus = job.status;
+    const previousPhase = job.phase;
+    const previousMessage = job.message;
+    await this.update(job, {
+      status: 'running',
+      phase: 'resolving_conflict',
+      message: `正在本地合并 ${snapshot.baseBranch} 并解决与 PR 源分支的冲突…`,
+      error: null,
+      finishedAt: null,
+      resolvingConflict: true,
+    });
+    job.promise = (async () => {
+      try {
+        const outcome = await this.runPrResolveConflict(job, ref, { confirmedHead, snapshot });
+        if (!outcome?.resolved) return;
+        job.resolvingConflict = false;
+        if (typeof this.forge?.expectChange === 'function') this.forge.expectChange(ref);
+        await this.runPrJob(job, ref, { resume: true, expectedHead: outcome.newHead });
+      } catch (error) {
+        this.logger.error?.(`[codex-review] unexpected PR resolve-conflict failure: ${error?.stack || error}`);
+        const cancelled = job.cancelRequested || error?.name === 'AbortError';
+        await this.update(job, {
+          status: cancelled ? 'cancelled' : previousStatus,
+          phase: 'done',
+          message: cancelled
+            ? '本地解决冲突已取消，远端未被修改。'
+            : `本地解决冲突失败：${truncate(String(error?.message || error), 500)}`,
+          error: null,
+          finishedAt: nowIso(),
+          resolvingConflict: false,
+        }).catch(() => {});
+      } finally {
+        const wasResolving = job.resolvingConflict === true;
+        job.resolvingConflict = false;
+        job.promise = null;
+        if (wasResolving) await this.save(job).catch(() => {});
+      }
+    })();
+    return this.snapshot(job);
+  }
+
+  async runPrResolveConflict(job, ref, { confirmedHead, snapshot }) {
+    const baseBranch = String(snapshot.baseBranch || '').trim();
+    const branch = String(snapshot.headBranch || '').trim();
+    if (!baseBranch || baseBranch.startsWith('-') || /[\s~^:?*\[\]\\]/.test(baseBranch) || baseBranch.includes('..')) {
+      throw new Error('PR 目标分支名无效或包含不安全字符，无法本地解决冲突。');
+    }
+    const handle = this.logEvent(job, {
+      source: 'review', round: null, phase: 'conflict', level: 'running',
+      text: `本地解决冲突：合并 ${baseBranch} 到 ${branch}`,
+      detail: `基于当前 head ${confirmedHead.slice(0, 10)}，使用隔离工作副本，不强制推送`,
+      next: '拉取目标分支并合并冲突',
+    });
+    let merging = false;
+    try {
+      await this.preparePrWorkspace(job, { ...job.pr, headBranch: branch, headSha: confirmedHead });
+      await this.runPrGit(job, ['fetch', 'origin', `refs/heads/${baseBranch}`], { timeoutMs: 2 * 60 * 1000 });
+      const baseHead = (await this.runPrGit(job, ['rev-parse', 'FETCH_HEAD'], { timeoutMs: 60 * 1000 })).stdout.trim();
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(baseHead)) throw new Error('未能读取目标分支的最新提交，无法本地解决冲突。');
+      this.log(job, `正在隔离工作副本中合并 ${baseBranch} @ ${baseHead.slice(0, 10)}…`);
+      const merge = await this.runPrGit(job, [
+        '-c', 'user.name=DSH Code Review', '-c', 'user.email=codex-review@localhost',
+        'merge', '--no-commit', '--no-ff', baseHead,
+      ], { timeoutMs: 3 * 60 * 1000, allowExitCode: 1 });
+      if (merge.code !== 0 && merge.code !== 1) {
+        throw new Error(`合并 ${baseBranch} 失败：${truncate(stripAnsi(merge.stderr || merge.stdout || '无输出').trim(), 1200)}`);
+      }
+      const unmerged = (await this.runPrGit(job, ['-c', 'core.quotepath=false', 'diff', '--name-only', '--diff-filter=U', '-z'], { timeoutMs: 60 * 1000 })).stdout.split('\0').filter(Boolean);
+      if (merge.code === 1 && unmerged.length === 0) {
+        throw new Error(`合并 ${baseBranch} 未完成且没有列出冲突文件：${truncate(stripAnsi(merge.stderr || merge.stdout || '无输出').trim(), 1000)}`);
+      }
+      merging = unmerged.length > 0;
+      let conflictFiles = [...unmerged];
+      if (conflictFiles.length === 0) {
+        const status = (await this.runPrGit(job, ['status', '--porcelain'], { timeoutMs: 60 * 1000 })).stdout.trim();
+        if (!status) throw new Error(`当前 PR 已包含 ${baseBranch} 的最新提交，未发现内容冲突；请点击「刷新状态」。`);
+      } else {
+        if (conflictFiles.length > 20) {
+          throw new Error(`共有 ${conflictFiles.length} 个冲突文件，超过面板自动解决上限（20 个）；请在本地或 PR 页面分批解决。`);
+        }
+        const fileParts = [];
+        const resolutions = [];
+        let totalChars = 0;
+        for (const rel of conflictFiles) {
+          const full = path.join(job.workspaceDir, rel);
+          const content = await fs.readFile(full, 'utf8');
+          if (content.includes('\0')) throw new Error(`冲突文件 ${rel} 是二进制文件，无法由模型自动解决；请在本地或 PR 页面手动处理。`);
+          const hunks = parseConflictHunks(content);
+          if (hunks.length === 0) throw new Error(`冲突文件 ${rel} 中未找到标准 Git 冲突块，已中止自动解决。`);
+          resolutions.push({ file: rel, content, hunks });
+          const excerpt = excerptFileForFix(content, [], 24000);
+          const hunkList = hunks.map((hunk, index) => `--- HUNK ${index} ---\n${truncate(hunk.oldText, 12000)}\n--- END HUNK ${index} ---`).join('\n\n');
+          totalChars += excerpt.length + hunkList.length;
+          if (totalChars > 90000) {
+            throw new Error(`冲突内容超过模型单次处理上限（90000 字符，共 ${conflictFiles.length} 个文件）；请在本地或 PR 页面手动解决。`);
+          }
+          fileParts.push(`--- FILE: ${rel} ---\n${excerpt}\n${hunkList}\n--- END FILE: ${rel} ---`);
+        }
+        const prompt = [
+          `Repository: ${job.workspaceDir}`,
+          `PR branch: ${branch}`,
+          `Base branch: ${baseBranch} @ ${baseHead.slice(0, 10)}`,
+          '',
+          'Resolve ALL Git conflict hunks below. Keep both sides where compatible and preserve running code.',
+          'Return one resolution for every (file, hunk) pair; never leave conflict markers.',
+          '',
+          fileParts.join('\n\n'),
+        ].join('\n');
+        const raw = await this.callDshModel(job, {
+          stage: '本地解决分支冲突',
+          system: DSH_CONFLICT_SYSTEM_PROMPT,
+          prompt,
+          maxTokens: DSH_FIX_MAX_TOKENS,
+        });
+        const payload = parseJsonLoose(raw);
+        if (!payload || !Array.isArray(payload.resolutions)) {
+          throw new Error(`DSH 模型未返回可解析的冲突解决结果：${truncate(raw, 800)}`);
+        }
+        const byFile = new Map();
+        for (const item of payload.resolutions) {
+          if (!item || typeof item.file !== 'string' || typeof item.content !== 'string') continue;
+          const rel = String(item.file).replace(/\\/g, '/').trim();
+          const hunk = Number(item.hunk);
+          if (!Number.isInteger(hunk) || hunk < 0) continue;
+          if (!byFile.has(rel)) byFile.set(rel, new Map());
+          byFile.get(rel).set(hunk, item.content);
+        }
+        const unresolved = [];
+        for (const entry of resolutions) {
+          const answers = byFile.get(entry.file);
+          let next = entry.content;
+          for (let index = 0; index < entry.hunks.length; index += 1) {
+            if (!answers?.has(index)) {
+              unresolved.push(`${entry.file}#${index}`);
+              continue;
+            }
+            const hunk = entry.hunks[index];
+            next = next.slice(0, hunk.start) + answers.get(index) + next.slice(hunk.end);
+          }
+          if (hasConflictMarkers(next)) {
+            throw new Error(`模型解决后 ${entry.file} 仍残留冲突标记，已中止本地解决冲突；远端未被修改。`);
+          }
+          await fs.writeFile(path.join(job.workspaceDir, entry.file), next, 'utf8');
+        }
+        if (unresolved.length > 0) {
+          throw new Error(`模型未给出 ${unresolved.length} 个冲突块的解决方案（${unresolved.slice(0, 5).join('、')}），已中止；远端未被修改。`);
+        }
+        this.log(job, `模型已解决 ${conflictFiles.length} 个冲突文件中的全部冲突块`);
+      }
+      await this.runPrGit(job, ['add', '--', ...conflictFiles], { timeoutMs: 60 * 1000 });
+      const commit = await this.runPrGit(job, [
+        '-c', 'user.name=DSH Code Review', '-c', 'user.email=codex-review@localhost',
+        'commit', '-m', `merge(codex-review): resolve conflicts with ${baseBranch}`,
+      ], { timeoutMs: 60 * 1000, allowExitCode: 1 });
+      if (commit.code !== 0) {
+        const dirty = (await this.runPrGit(job, ['status', '--porcelain'], { timeoutMs: 60 * 1000 })).stdout.trim();
+        if (!dirty) throw new Error(`本地合并 ${baseBranch} 后没有产生新提交；请点击「刷新状态」。`);
+        throw new Error(`提交冲突解决结果失败：${truncate(stripAnsi(commit.stderr || commit.stdout || '无输出').trim(), 1000)}`);
+      }
+      merging = false;
+      const localSha = (await this.runPrGit(job, ['rev-parse', 'HEAD'], { timeoutMs: 60 * 1000 })).stdout.trim();
+      const remoteHead = await this.fetchPrSourceHead(job, branch);
+      if (remoteHead !== confirmedHead) {
+        await this.restorePrFixCheckpoint(job, confirmedHead);
+        throw new Error('PR 源分支在解决冲突期间已有新提交，为避免覆盖已中止推送；请点击「刷新状态」后重试。');
+      }
+      await this.pushPrFix(job);
+      this.log(job, `冲突解决提交 ${localSha.slice(0, 10)} 已推送到 ${branch}`);
+      job.pr = { ...job.pr, headSha: localSha };
+      await this.update(job, { pr: job.pr });
+      handle.finish({
+        level: 'success',
+        text: `已本地解决与 ${baseBranch} 的冲突并推送（${conflictFiles.length} 个冲突文件）`,
+        detail: `新提交 ${localSha.slice(0, 10)}，未使用强制推送；即将基于最新提交复审`,
+        next: '正在复审最新提交',
+      });
+      return { resolved: true, newHead: localSha };
+    } catch (error) {
+      if (job.cancelRequested || error?.name === 'AbortError') {
+        handle.finish({ level: 'warning', text: '本地解决冲突已取消', detail: '远端未被修改' });
+      } else {
+        handle.finish({
+          level: 'error',
+          text: '本地解决冲突失败',
+          detail: truncate(String(error?.message || error), 1000),
+          next: '可在 PR 页面或本地手动解决冲突后点击「刷新状态」',
+          technical: String(error?.stack || error?.message || error),
+        });
+      }
+      if (merging) {
+        await this.runPrGit(job, ['merge', '--abort'], { timeoutMs: 60 * 1000 }).catch(() => {});
+      }
+      if (error?.name === 'AbortError' || job.cancelRequested) throw abortError();
+      throw error;
+    }
+  }
+
+  /**
    * 自动修复轮次因模型失败/超时/未产生改动而中止（blocked）时，允许用户手动重试同一轮：
    * 沿用原审查结论与预算，不重新调用审查模型，也不计为一次已推送的修复轮次。
    * 只在最近一次自动修复失败、且仍存在待处理阻塞问题、对应审查结论属于当前 head 时成立。
@@ -3801,6 +4274,7 @@ export class ReviewService {
       if (job.status === 'running' || this.prCommentPending(job)) {
         throw new Error('该 PR 已有审查任务在运行，请先等待完成或取消。');
       }
+      if (this.isDiscussionFixRunning?.(url)) throw new Error('该 PR 正在修复 GitHub 讨论，请等待完成后再重新推送。');
       if (this.checkFix?.isWriteActive?.(url)) {
         throw new Error('该 PR 正在执行检查修复任务，请等待完成后再重新推送。');
       }
@@ -4235,6 +4709,7 @@ export class ReviewService {
     const staleMessage = '审查或建议状态已变化，请刷新后重新确认要修复的建议。';
     if (!jobId || job.jobId !== jobId) throw new Error(staleMessage);
     if (this.prCommentPending(job)) throw new Error('审查说明仍在发布中，请稍候再修复该建议。');
+    if (this.isDiscussionFixRunning?.(url)) throw new Error('该 PR 正在修复 GitHub 讨论，请等待完成后再修复该建议。');
     if (job.status !== 'clean') {
       throw new Error('只有当前审查已通过、没有待处理阻塞问题时，才能手动修复非阻塞建议。');
     }
@@ -5346,17 +5821,20 @@ export class ReviewService {
 
   async runCodexFix(job, round, blocking, eventHandle, options = {}) {
     const manual = options.mode === 'manual_advisory';
+    const discussion = options.mode === 'discussion';
     const findingsForPrompt = blocking.map((item) => ({
       severity: item.severity,
       title: item.title,
       file: item.file,
       line: item.line,
-      description: truncate(item.description, 1000),
-      suggestion: truncate(item.suggestion, 500),
+      description: truncate(item.description, discussion ? 8000 : 1000),
+      suggestion: truncate(item.suggestion, discussion ? 2000 : 500),
     }));
     const prompt = [
       'You are a coding agent fixing code review findings in the current repository.',
-      manual
+      discussion
+        ? `Work directly in the current working directory. The user explicitly selected ${blocking.length} unresolved GitHub pull-request review discussions for a targeted fix. Fix ONLY the concrete concerns in these discussions below with minimal, focused changes; do not change unrelated behaviour.`
+        : manual
         ? (blocking.length > 1
           ? `Work directly in the current working directory. The user explicitly selected ${blocking.length} non-blocking review suggestions for a batch targeted fix. Fix ONLY the selected suggestions below with minimal, focused changes; do not address any other finding or suggestion.`
           : 'Work directly in the current working directory. The user explicitly selected ONE non-blocking review suggestion for a targeted fix. Fix ONLY the selected suggestion below with minimal, focused changes; do not address any other finding or suggestion.')
@@ -5382,7 +5860,7 @@ export class ReviewService {
       cwd: this.fixRoot(job),
       timeoutMs,
       allowBypass: this.allowBypass('fix'),
-      stage: manual ? `第 ${round} 轮手动修复建议 #${blocking[0]?.no ?? ''}` : `第 ${round} 轮修复`,
+      stage: discussion ? `修复 ${blocking.length} 条 GitHub 讨论` : manual ? `第 ${round} 轮手动修复建议 #${blocking[0]?.no ?? ''}` : `第 ${round} 轮修复`,
       eventHandle,
     });
     if (result.timedOut) {

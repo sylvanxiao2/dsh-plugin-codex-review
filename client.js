@@ -715,12 +715,15 @@ window.__ModuleLoader__.load({
           const message = data && data.error && data.error.message;
           throw new Error(message || ('代码审查服务请求失败（HTTP ' + response.status + '）'));
         }
-        return data.snapshot || null;
+        const snapshot = data.snapshot || null;
+        if (snapshot && data.discussion !== undefined) snapshot.discussion = data.discussion;
+        return snapshot;
       }
 
       return function CodexReviewPanel(props) {
         const sessionId = props.sessionId || (props.session && (props.session.id || (props.session.header && props.session.header.id)));
         const sessionCwd = props.sessionCwd || '';
+        const embedded = Boolean(props && props.embedded);
         usePanelStore();
         const [snapshot, setSnapshot] = useState(null);
         const [loaded, setLoaded] = useState(false);
@@ -971,7 +974,7 @@ window.__ModuleLoader__.load({
           setPanelStatus(sessionId, status || 'idle', meta.label, meta.color);
         }, [sessionId, status, meta.label, meta.color]);
 
-        if (!sessionId || !panelStore.open || panelStore.sessionId !== sessionId) return null;
+        if (!sessionId || (!embedded && (!panelStore.open || panelStore.sessionId !== sessionId))) return null;
 
         const running = status === 'running';
         const findings = (snapshot && Array.isArray(snapshot.findings)) ? snapshot.findings : [];
@@ -1222,6 +1225,8 @@ window.__ModuleLoader__.load({
           }, details));
         }
 
+        if (embedded) return h(React.Fragment, null, children);
+
         return h(React.Fragment, null,
           h('div', {
             key: 'backdrop',
@@ -1263,7 +1268,7 @@ window.__ModuleLoader__.load({
       return '';
     }
 
-    function createTrigger(Panel) {
+    function createTrigger(Panel, DockPanel) {
       return function CodexReviewTrigger(props) {
         usePanelStore();
         const sessionId = props.sessionId || (props.session && (props.session.id || (props.session.header && props.session.header.id)));
@@ -1330,13 +1335,71 @@ window.__ModuleLoader__.load({
         const canPortal = typeof document !== 'undefined' && ReactDOM && typeof ReactDOM.createPortal === 'function';
         return h(React.Fragment, null,
           button,
-          canPortal ? ReactDOM.createPortal(h(Panel, {
+          canPortal ? ReactDOM.createPortal(h(CodexReviewConversationDialog, {
             key: sessionId,
             sessionId,
+            Panel,
+            DockPanel,
             sessionCwd,
           }), document.body) : null,
         );
       };
+    }
+
+    // Normal conversation's "代码审查" button opens the local workspace review
+    // dialog only; PR review stays in the code review page's right rail.
+    // The shared visual language (status dot, model settings, round/log view,
+    // ghost/primary buttons) keeps the two entry points consistent.
+    function CodexReviewConversationDialog(props) {
+      usePanelStore();
+      const sessionId = props.sessionId || '';
+      const sessionCwd = props.sessionCwd || '';
+      const DockPanel = props.DockPanel || props.Panel;
+
+      if (!sessionId || !panelStore.open || panelStore.sessionId !== sessionId) return null;
+
+      const header = h('div', {
+        style: {
+          display: 'flex', alignItems: 'center', gap: 8, flex: 'none',
+          padding: '10px 14px 8px', borderBottom: softBorder,
+        },
+      },
+        h('div', { style: { fontSize: 13, fontWeight: 650, flex: 'none' } }, '代码审查'),
+        h('div', {
+          style: { fontSize: 11.5, color: 'var(--dsw-alias-label-secondary, #9ca3af)', flex: '1 1 auto', minWidth: 0 },
+        },
+          '本地工作区审查 · PR 审查请前往「代码审查」页',
+        ),
+        h('button', {
+          type: 'button', onClick: closePanel, title: '关闭（Esc）', 'aria-label': '关闭代码审查面板',
+          style: Object.assign({}, ghostButtonStyle(false), { border: '1px solid transparent', padding: '2px 6px', fontSize: 14, lineHeight: '18px' }),
+        }, '✕'),
+      );
+
+      const body = h('div', { style: { flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' } },
+        h(DockPanel, { key: sessionId, mode: 'local', sessionId, sessionCwd, embedded: true }));
+
+      return h(React.Fragment, null,
+        h('div', {
+          key: 'unified-backdrop', onClick: closePanel,
+          style: { position: 'fixed', inset: 0, zIndex: 2000, background: 'transparent' },
+        }),
+        h('div', {
+          key: 'unified-card', role: 'dialog', 'aria-label': '代码审查',
+          'data-codex-review-dialog': 'conversation',
+          style: {
+            position: 'fixed', top: 56, right: 20, zIndex: 2001,
+            width: 'min(560px, calc(100vw - 32px))', height: 'min(820px, calc(100vh - 80px))',
+            display: 'flex', flexDirection: 'column', overflow: 'hidden',
+            borderRadius: 14,
+            border: '1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 16%, transparent))',
+            background: 'var(--dsw-alias-bg-layer-2, #1f1f1f)',
+            color: 'var(--dsw-alias-label-primary, inherit)',
+            boxShadow: '0 18px 50px rgba(0, 0, 0, 0.35)',
+            fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.4,
+          },
+        }, header, body),
+      );
     }
 
     function writeStoredPrUrl(value) {
@@ -1760,6 +1823,36 @@ window.__ModuleLoader__.load({
           throw new Error(message || ('PR 审查服务请求失败（HTTP ' + response.status + '）'));
         }
         return data;
+      }
+
+      // Same-origin local review API, shared by the dock's local mode. PR mode
+      // keeps using prApi/prApiData exclusively; local mode never calls them.
+      async function reviewApi(action, extra) {
+        const payload = Object.assign({ action }, extra || {});
+        let response;
+        try {
+          response = await fetch('/codex-review/api', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+        } catch {
+          throw new Error('无法连接 DSH 的代码审查服务，请确认 DSH 正在运行。');
+        }
+        let data = null;
+        try {
+          data = await response.json();
+        } catch {
+          // Handled below with a useful status message.
+        }
+        if (!response.ok || !data || data.ok !== true) {
+          const message = data && data.error && data.error.message;
+          throw new Error(message || ('代码审查服务请求失败（HTTP ' + response.status + '）'));
+        }
+        const snapshot = data.snapshot || null;
+        if (snapshot && data.discussion !== undefined) snapshot.discussion = data.discussion;
+        return snapshot;
       }
 
       // `embedded` renders the very same review panel inside the right sidebar
@@ -3018,7 +3111,11 @@ window.__ModuleLoader__.load({
       }
 
       function CodexReviewDockPanel(props) {
-        const prUrl = String((props && props.prUrl) || '');
+        const isLocal = (props && props.mode) === 'local';
+        const embedded = Boolean(props && props.embedded);
+        const propSessionId = String((props && props.sessionId) || '');
+        const localSessionCwd = isLocal ? String((props && props.sessionCwd) || '') : '';
+        const prUrl = isLocal ? '' : String((props && props.prUrl) || '');
         const [snapshot, setSnapshot] = useState(null);
         const [loaded, setLoaded] = useState(false);
         const [busy, setBusy] = useState(false);
@@ -3042,8 +3139,41 @@ window.__ModuleLoader__.load({
         const [timelineOrder, setTimelineOrder] = useState('desc');
         const [showJump, setShowJump] = useState(false);
         const [pendingFix, setPendingFix] = useState(null);
+        const [discussion, setDiscussion] = useState(null);
+        const [discussionBusy, setDiscussionBusy] = useState(false);
+        const [discussionNotice, setDiscussionNotice] = useState('');
+        const [discussionSelected, setDiscussionSelected] = useState({});
+        const [discussionCategoryChoice, setDiscussionCategoryChoice] = useState(null);
+        const prevDiscussionStatusRef = useRef(null);
+        const discussionRef = useRef(null);
+        const discussionRunningStatus = 'running';
+        useEffect(() => { discussionRef.current = discussion; }, [discussion]);
+        useEffect(() => {
+          const prev = prevDiscussionStatusRef.current;
+          const curr = discussion && discussion.status ? String(discussion.status) : null;
+          prevDiscussionStatusRef.current = curr;
+          if (prev && curr && prev !== curr) setDiscussionCategoryChoice(null);
+        }, [discussion && discussion.status]);
         const [pendingUpdateBranch, setPendingUpdateBranch] = useState(null);
         const [updateBranchMethod, setUpdateBranchMethod] = useState('merge');
+        const [pendingResolveConflict, setPendingResolveConflict] = useState(null);
+        // Local-workspace state. PR mode leaves these unused so its behavior
+        // stays byte-for-byte equivalent to the original dock.
+        const [repoInput, setRepoInput] = useState(() => defaultRepoInput(isLocal ? readStoredRepo(propSessionId) : '', localSessionCwd));
+        const [repoSelection, setRepoSelection] = useState(() => ({
+          path: isLocal ? normalizeRepoOverride(readStoredRepo(propSessionId), localSessionCwd) : '',
+          fromStorage: true,
+        }));
+        const repoPath = repoSelection.path;
+        const effectiveRepoPath = repoPath || localSessionCwd;
+        const repoSelectionRef = useRef(repoSelection);
+        const repoContextRef = useRef(null);
+        const sessionCwdRef = useRef(localSessionCwd);
+        const stateRequestRef = useRef(0);
+        const validatedRepoRef = useRef(null);
+        const switchingRef = useRef(false);
+        const [confirmMerge, setConfirmMerge] = useState(false);
+        const [notice, setNotice] = useState('');
         const aliveRef = useRef(true);
         const pollingRef = useRef(false);
         const autoProbeRef = useRef(null);
@@ -3054,9 +3184,13 @@ window.__ModuleLoader__.load({
         // keep the latest check-fix slice until the next state poll.
         const applySnapshot = (result) => {
           if (!result) return;
+          if (result.discussion !== undefined) setDiscussion(result.discussion);
           setSnapshot((prev) => {
             const next = Object.assign({}, prev || {}, result);
             if (prev && prev.checkFix !== undefined && result.checkFix === undefined) next.checkFix = prev.checkFix;
+            if (result.phase && result.phase !== 'resolving_conflict' && result.resolvingConflict === undefined) {
+              next.resolvingConflict = false;
+            }
             return next;
           });
         };
@@ -3064,19 +3198,152 @@ window.__ModuleLoader__.load({
           if (!task) return;
           setSnapshot((prev) => Object.assign({}, prev || { prUrl }, { checkFix: task.checkFix !== undefined ? task.checkFix : task }));
         };
-        let sessionId = '';
-        try {
-          const current = ctx.uiSession && ctx.uiSession.current;
-          const binding = current && current.getSnapshot ? current.getSnapshot() : current;
-          if (binding) {
-            sessionId = String((binding.props && binding.props.sessionId) || binding.sessionId || binding.key || '');
-          }
-        } catch { sessionId = ''; }
+        let sessionId = String((props && props.sessionId) || '');
+        if (!sessionId) {
+          try {
+            const current = ctx.uiSession && ctx.uiSession.current;
+            const binding = current && current.getSnapshot ? current.getSnapshot() : current;
+            if (binding) {
+              sessionId = String((binding.props && binding.props.sessionId) || binding.sessionId || binding.key || '');
+            }
+          } catch { sessionId = ''; }
+        }
 
         useEffect(() => {
           aliveRef.current = true;
           return () => { aliveRef.current = false; };
         }, []);
+
+        const setRepoPath = useCallback((path) => {
+          const selection = { path, fromStorage: false };
+          repoSelectionRef.current = selection;
+          setRepoSelection(selection);
+        }, []);
+
+        const getRepoContext = useCallback(() => {
+          const context = repoContextRef.current;
+          if (isLocal && aliveRef.current && repoSelectionRef.current === repoSelection
+            && context && context.sessionId === sessionId && context.path === effectiveRepoPath) return context;
+          return null;
+        }, [isLocal, sessionId, effectiveRepoPath, repoSelection]);
+
+        const fetchLocalState = useCallback(async (silent) => {
+          if (!isLocal) return;
+          const context = getRepoContext();
+          if (!sessionId || !effectiveRepoPath || !context) return;
+          const request = ++stateRequestRef.current;
+          const isCurrentRequest = () => getRepoContext() === context && stateRequestRef.current === request;
+          if (!silent) {
+            setError('');
+            setNotice('');
+          }
+          try {
+            const result = await reviewApi('state', { repoPath: effectiveRepoPath });
+            if (!isCurrentRequest()) return;
+            if (result) {
+              applySnapshot(result);
+              setDiscussion(null);
+              setNotice('');
+            } else {
+              setSnapshot(null);
+              setDiscussion(null);
+            }
+          } catch (err) {
+            if (!isCurrentRequest()) return;
+            const message = dockErrorText(err);
+            if (!silent) setError(message);
+            else if (isRepoPathError(message)) {
+              if (repoPath && repoSelection.fromStorage && !switchingRef.current) {
+                try {
+                  const key = repoStorageKey(sessionId);
+                  if (key) window.localStorage.removeItem(key);
+                } catch { /* ignore */ }
+                setRepoInput(sessionCwdRef.current);
+                setRepoPath('');
+                return;
+              }
+              if (repoPath) setError(message);
+              else if (message.includes('检测到多个子仓库')) setNotice(message);
+              else setNotice('当前会话工作区未找到可审查的本地 Git 仓库。请在「仓库路径」中填写本地 Git 仓库目录，或切换到 Git 仓库后点击「刷新」。');
+            }
+          } finally {
+            if (isCurrentRequest()) setLoaded(true);
+          }
+        }, [isLocal, sessionId, effectiveRepoPath, repoPath, repoSelection, getRepoContext, setRepoPath]);
+
+        useLayoutEffect(() => {
+          sessionCwdRef.current = localSessionCwd;
+        }, [localSessionCwd]);
+
+        useEffect(() => {
+          if (!isLocal) return undefined;
+          try { window.localStorage.removeItem('codex-review:repoPath'); } catch { /* ignore */ }
+          return undefined;
+        }, [isLocal]);
+
+        useEffect(() => {
+          if (!isLocal || repoPath || !localSessionCwd) return;
+          setRepoInput(localSessionCwd);
+        }, [isLocal, localSessionCwd, repoPath]);
+
+        useLayoutEffect(() => {
+          if (!isLocal) return undefined;
+          repoContextRef.current = { sessionId, path: effectiveRepoPath };
+          const validated = validatedRepoRef.current;
+          validatedRepoRef.current = null;
+          const hasValidatedState = Boolean(validated) && validated.path === effectiveRepoPath;
+          setSnapshot(hasValidatedState ? validated.snapshot : null);
+          setLoaded(hasValidatedState);
+          setConfirmMerge(false);
+          setError('');
+          setNotice('');
+          if (!hasValidatedState) fetchLocalState(true);
+          return () => { repoContextRef.current = null; };
+        }, [isLocal, sessionId, effectiveRepoPath, fetchLocalState]);
+
+        const applyRepo = useCallback(async () => {
+          if (!isLocal) return;
+          const context = getRepoContext();
+          if (!sessionId || busy || switchingRef.current || !context) return;
+          const next = normalizeRepoOverride(repoInput, localSessionCwd);
+          const candidate = next || localSessionCwd;
+          if (!candidate) {
+            setError('会话工作区尚未就绪，请填写本地 Git 仓库目录。');
+            return;
+          }
+          if (next === repoPath) {
+            setRepoInput(candidate);
+            await fetchLocalState(false);
+            return;
+          }
+          switchingRef.current = true;
+          setBusy(true);
+          setError('');
+          setNotice('');
+          try {
+            const result = await reviewApi('state', { repoPath: candidate });
+            if (getRepoContext() !== context || !aliveRef.current) return;
+            if (!next && sessionCwdRef.current !== candidate) {
+              setError('会话工作区已变更，请重新切换。');
+              return;
+            }
+            try {
+              const key = repoStorageKey(sessionId);
+              if (key && next) window.localStorage.setItem(key, next);
+              else if (key) window.localStorage.removeItem(key);
+            } catch {
+              // The selection still works when localStorage is unavailable.
+            }
+            setRepoInput(candidate);
+            validatedRepoRef.current = { path: candidate, snapshot: result };
+            setRepoPath(next);
+          } catch (err) {
+            if (getRepoContext() === context && aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            switchingRef.current = false;
+            if (aliveRef.current) setBusy(false);
+          }
+        }, [isLocal, sessionId, localSessionCwd, repoInput, repoPath, busy, fetchLocalState, getRepoContext, setRepoPath]);
 
         useEffect(() => {
           if (!sessionId) return undefined;
@@ -3113,7 +3380,13 @@ window.__ModuleLoader__.load({
           setLogMode('key');
           setShowJump(false);
           setPendingFix(null);
+          setDiscussion(null);
+          setDiscussionBusy(false);
+          setDiscussionNotice('');
+          setDiscussionSelected({});
+          setDiscussionCategoryChoice(null);
           setPendingUpdateBranch(null);
+          setPendingResolveConflict(null);
           setUpdateBranchMethod('merge');
           followRef.current = true;
           let autoMode = true;
@@ -3163,6 +3436,19 @@ window.__ModuleLoader__.load({
                   setLoaded(true);
                 }
               }
+              // Discussion fixes run independently of the review job, so the
+              // state poll above may stop while a fix is still in progress.
+            if (discussionRef.current && discussionRef.current.status === discussionRunningStatus) {
+                try {
+                  const data = await prApiData('discussions', { url: prUrl });
+                  if (data && data.discussion && !stale && aliveRef.current) {
+                    setDiscussion(data.discussion);
+                    if (data.discussion.status !== 'running') {
+                      setDiscussionNotice(data.discussion.message || '');
+                    }
+                  }
+                } catch { /* keep the last known discussion state; next poll retries */ }
+              }
             } catch (err) {
               if (!stale && aliveRef.current) setError(dockErrorText(err));
             } finally {
@@ -3207,11 +3493,54 @@ window.__ModuleLoader__.load({
           };
         }, [prUrl, sessionId]);
 
+        // Local mode polls only while a local review job is running. It never
+        // calls the PR auto/probe/discussion endpoints.
+        useEffect(() => {
+          if (!isLocal) return undefined;
+          const localStatus = snapshot && snapshot.status;
+          if (localStatus !== 'running') return undefined;
+          const timer = setInterval(() => {
+            if (pollingRef.current) return;
+            pollingRef.current = true;
+            fetchLocalState(true).finally(() => { pollingRef.current = false; });
+          }, 1500);
+          return () => clearInterval(timer);
+        }, [isLocal, snapshot && snapshot.status, fetchLocalState]);
+
+        useEffect(() => {
+          if (isLocal && confirmMerge && snapshot && snapshot.status !== 'awaiting_merge') setConfirmMerge(false);
+        }, [isLocal, confirmMerge, snapshot && snapshot.status]);
+
+        useEffect(() => {
+          setDiscussionCategoryChoice(null);
+        }, [discussion && discussion.status]);
+
         const startReview = async () => {
-          if (!prUrl || busy) return;
+          if (busy) return;
+          if (!isLocal && !prUrl) return;
           setBusy(true);
           setError('');
+          setActionNotice('');
           try {
+            if (isLocal) {
+              const context = getRepoContext();
+              if (!sessionId || !effectiveRepoPath || switchingRef.current || !context) return;
+              const config = await reviewConfigApi({});
+              if (getRepoContext() !== context || !aliveRef.current) return;
+              const selection = await resolveModelSelection(sessionId);
+              if (getRepoContext() !== context || !aliveRef.current) return;
+              const result = await reviewApi('start', Object.assign({
+                repoPath: effectiveRepoPath,
+                engine: config.engine,
+                model: config.model,
+                maxRounds: config.maxRounds,
+              }, selection ? { modelSelection: selection } : {},
+              config.autoFix !== undefined ? { autoFix: config.autoFix === true } : {}));
+              if (getRepoContext() !== context || !aliveRef.current) return;
+              setConfirmMerge(false);
+              if (result) applySnapshot(result);
+              return;
+            }
             const config = await reviewConfigApi({});
             const selection = await resolveModelSelection(sessionId);
             let autoFix = false;
@@ -3229,7 +3558,18 @@ window.__ModuleLoader__.load({
         };
 
         const refreshState = async () => {
-          if (!prUrl || refreshing) return;
+          if (refreshing) return;
+          if (isLocal) {
+            if (!effectiveRepoPath || busy || actionBusy) return;
+            setRefreshing(true);
+            try {
+              await fetchLocalState(false);
+            } finally {
+              if (aliveRef.current) setRefreshing(false);
+            }
+            return;
+          }
+          if (!prUrl) return;
           setRefreshing(true);
           setError('');
           try {
@@ -3241,6 +3581,32 @@ window.__ModuleLoader__.load({
             if (aliveRef.current) setError(dockErrorText(err));
           } finally {
             if (aliveRef.current) setRefreshing(false);
+          }
+        };
+
+        const controlLocalReview = async (action) => {
+          if (!isLocal || busy || actionBusy || !effectiveRepoPath) return;
+          const context = getRepoContext();
+          if (!context) return;
+          setActionBusy(action);
+          setError('');
+          setActionNotice('');
+          try {
+            const extra = action === 'merge' ? { confirmed: true } : {};
+            const result = await reviewApi(action, Object.assign({ repoPath: effectiveRepoPath }, extra));
+            if (!aliveRef.current || getRepoContext() !== context) return;
+            if (result) applySnapshot(result);
+            if (action === 'merge') {
+              setConfirmMerge(false);
+              setActionNotice('已合并到目标分支。');
+            } else if (action === 'skip') {
+              setConfirmMerge(false);
+              setActionNotice('已跳过本次合并，审查结果已保留。');
+            }
+          } catch (err) {
+            if (aliveRef.current && getRepoContext() === context) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setActionBusy('');
           }
         };
 
@@ -3304,6 +3670,54 @@ window.__ModuleLoader__.load({
           }
         };
 
+        const loadDiscussions = async () => {
+          if (!prUrl || discussionBusy) return;
+          setDiscussionBusy(true);
+          setError('');
+          setDiscussionNotice('');
+          try {
+            const data = await prApiData('discussions', { url: prUrl });
+            if (!aliveRef.current) return;
+            setDiscussion((data && data.discussion) || null);
+            setDiscussionCategoryChoice('before');
+            setDiscussionSelected({});
+            setDiscussionNotice((data && data.discussion && data.discussion.message) || '');
+          } catch (err) {
+            if (aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setDiscussionBusy(false);
+          }
+        };
+
+        const toggleDiscussion = (threadId) => {
+          setDiscussionSelected((prev) => {
+            const next = Object.assign({}, prev);
+            if (next[threadId]) delete next[threadId];
+            else next[threadId] = true;
+            return next;
+          });
+        };
+
+        const controlFixDiscussions = async (threadIds) => {
+          if (!prUrl || discussionBusy || busy || actionBusy) return;
+          if (!Array.isArray(threadIds) || !threadIds.length) return;
+          setDiscussionBusy(true);
+          setError('');
+          setDiscussionNotice('');
+          try {
+            const data = await prApiData('fix-discussions', { url: prUrl, threadIds });
+            if (!aliveRef.current) return;
+            setDiscussion((data && data.discussion) || null);
+            setDiscussionCategoryChoice(null);
+            setDiscussionSelected({});
+            setDiscussionNotice((data && data.discussion && data.discussion.message) || '讨论修复已开始。');
+          } catch (err) {
+            if (aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setDiscussionBusy(false);
+          }
+        };
+
         const controlUpdateBranch = async ({ method, headSha }) => {
           if (!prUrl || busy || actionBusy) return;
           setPendingUpdateBranch(null);
@@ -3321,6 +3735,28 @@ window.__ModuleLoader__.load({
             setActionNotice(result
               ? '分支已更新，请点击「重新审查」基于最新提交审查。'
               : '分支更新请求已提交，请点击「刷新状态」获取最新快照后再重新审查。');
+          } catch (err) {
+            if (aliveRef.current) setError(dockErrorText(err));
+          } finally {
+            if (aliveRef.current) setActionBusy('');
+          }
+        };
+
+        const controlResolveConflict = async ({ headSha }) => {
+          if (!prUrl || busy || actionBusy) return;
+          setPendingResolveConflict(null);
+          if (!headSha) {
+            setError('当前快照缺少 head SHA，请点击「刷新状态」后再试。');
+            return;
+          }
+          setActionBusy('resolve-conflict');
+          setError('');
+          setActionNotice('');
+          try {
+            const result = await prApi('resolve-conflict', prUrl, undefined, { headSha });
+            if (!aliveRef.current) return;
+            applySnapshot(result);
+            setActionNotice('已开始本地合并 base 并解决冲突，完成后会自动推送并复审；可在「轮次与日志」查看进度。');
           } catch (err) {
             if (aliveRef.current) setError(dockErrorText(err));
           } finally {
@@ -3375,7 +3811,19 @@ window.__ModuleLoader__.load({
         const pr = (snapshot && snapshot.pr) || {};
         const findings = snapshot && Array.isArray(snapshot.findings) ? snapshot.findings : [];
         const blocking = snapshot && Array.isArray(snapshot.blockingFindings) ? snapshot.blockingFindings : [];
-        const rounds = snapshot && Array.isArray(snapshot.reviewRounds) ? snapshot.reviewRounds : [];
+        // Local snapshots predate the PR ledger shape: derive one review round
+        // and commit-backed fix entries so the shared dock never shows a
+        // misleading "0 轮审查 · 0 轮修复" after a local review completes.
+        const derivedRounds = isLocal && snapshot && !Array.isArray(snapshot.reviewRounds) && Number(snapshot.round) > 0
+          ? [{
+              round: Math.max(0, Number(snapshot.round) - 1),
+              findings,
+              summary: snapshot.summary || '',
+              at: snapshot.updatedAt,
+              headSha: snapshot.startHead || snapshot.commit || '',
+            }]
+          : [];
+        const rounds = snapshot && Array.isArray(snapshot.reviewRounds) ? snapshot.reviewRounds : derivedRounds;
         const checkFix = snapshot && snapshot.checkFix && typeof snapshot.checkFix === 'object' ? snapshot.checkFix : null;
         const reviewLogs = snapshot && Array.isArray(snapshot.logs) ? snapshot.logs : [];
         const fixLogs = checkFix && Array.isArray(checkFix.logs) ? checkFix.logs : [];
@@ -3386,9 +3834,19 @@ window.__ModuleLoader__.load({
         const pausedStatus = status === 'paused';
         const resumableStatus = pausedStatus || status === 'interrupted';
         const pausing = running && Boolean(snapshot && snapshot.pausing);
-        const fixRounds = snapshot && Array.isArray(snapshot.fixRounds) ? snapshot.fixRounds : [];
+        const derivedFixRounds = isLocal && snapshot && !Array.isArray(snapshot.fixRounds) && Array.isArray(snapshot.commits)
+          ? snapshot.commits.map((commit, index) => ({
+              round: Number(commit && commit.round) || index + 1,
+              status: snapshot.pushed === true ? 'pushed' : 'done',
+              pushed: snapshot.pushed === true,
+              commitSha: commit && commit.sha ? commit.sha : '',
+              message: commit && commit.message ? commit.message : '',
+            }))
+          : [];
+        const fixRounds = snapshot && Array.isArray(snapshot.fixRounds) ? snapshot.fixRounds : derivedFixRounds;
         const pushedFixCount = fixRounds.filter((item) => item && item.pushed === true).length;
         const label = dockPrLabel(snapshot, prUrl);
+        const localTarget = (snapshot && (snapshot.mergeTarget || snapshot.targetBranch)) || 'main';
 
         let badge = { tone: 'gray', label: '尚未审查', dot: DOCK_C.dim };
         if (snapshot) {
@@ -3497,6 +3955,14 @@ window.__ModuleLoader__.load({
           reviewEntries.filter((item) => item.displayRound === n).forEach((item) => timelineChronological.push({ kind: 'review', key: `review:${n}`, round: n, data: item }));
           fixEntries.filter((item) => item.round === n).forEach((item) => timelineChronological.push({ kind: 'fix', key: `fix:${n}`, round: n, data: item }));
         }
+        // Same-round manual/advisory fixes can produce several entries with the
+        // same round number; keep every fix timeline key unique for React.
+        timelineChronological.forEach((entry, index) => {
+          if (entry.kind === 'fix') {
+            const identity = entry.data && (entry.data.commitSha || entry.data.id) ? (entry.data.commitSha || entry.data.id) : 'fix';
+            entry.key = `fix:${entry.round}:${index}:${identity}`;
+          }
+        });
         const timeline = dockOrderTimeline(timelineChronological, timelineOrder);
         let summaryChips = ledgerSummary && Array.isArray(ledgerSummary.chips) ? ledgerSummary.chips : null;
         let summaryNote = ledgerSummary && ledgerSummary.note ? String(ledgerSummary.note) : '';
@@ -3520,9 +3986,12 @@ window.__ModuleLoader__.load({
               ? `阻塞问题均已解决（其中 ${noFixIssues.length} 项经模型确认无需修改）${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`
               : `阻塞问题均已解决${advisory ? `，剩 ${advisory} 条非阻塞建议` : ''}。`;
             else if (status === 'issues_found') {
-              summaryNote = snapshot && snapshot.autoFix === true && snapshot.readOnly !== true
-                ? `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，可点击「修复问题」沿用本轮结论一次处理全部阻塞问题。`
-                : `发现 ${(counts.open || 0) + (counts.still_open || 0)} 个阻塞问题，未开启自动修复。`;
+              const openBlocking = (counts.open || 0) + (counts.still_open || 0);
+              summaryNote = snapshot && snapshot.autoFix === true && snapshot.readOnly !== true && !isLocal
+                ? `发现 ${openBlocking} 个阻塞问题，可点击「修复问题」沿用本轮结论一次处理全部阻塞问题。`
+                : (isLocal && snapshot && snapshot.autoFix === true
+                  ? `发现 ${openBlocking} 个阻塞问题，已开启自动修复。`
+                  : `发现 ${openBlocking} 个阻塞问题，未开启自动修复。`);
             }
             else if (running) summaryNote = '审查进行中…';
             else if (!loaded) summaryNote = '';
@@ -3534,7 +4003,7 @@ window.__ModuleLoader__.load({
           : (doneStatus ? 0 : findings.filter(dockFindingIsBlocking).length);
         let emptyText = '';
         if (!loaded) emptyText = busy ? '正在开始审查…' : '正在加载审查状态…';
-        else if (!snapshot) emptyText = busy ? '正在开始审查…' : '尚未审查，点击「重新审查」开始。';
+        else if (!snapshot) emptyText = busy ? '正在开始审查…' : (isLocal ? '尚未审查，点击「开始审查」开始。' : '尚未审查，点击「重新审查」开始。');
         else if (doneStatus) emptyText = '未发现阻塞问题。';
         else if (running) emptyText = '正在检查，暂无待修复问题。';
         else if (pausedStatus) emptyText = '审查已暂停，暂无待修复问题。';
@@ -3565,7 +4034,7 @@ window.__ModuleLoader__.load({
             : meta.tone === 'red' ? DOCK_C.redText
               : meta.tone === 'amber' ? DOCK_C.amberText : DOCK_C.muted;
           const resolved = statusKey === 'resolved';
-          const canManualFix = snapshot?.readOnly !== true && item.canFix === true && statusKey === 'advisory';
+          const canManualFix = snapshot?.readOnly !== true && item.canFix === true && statusKey === 'advisory' && !isLocal;
           const manualFixDisabled = busy || Boolean(actionBusy) || running
             || (snapshot && (snapshot.commenting === true || snapshot.commentStatus === 'pending'));
           const manualFixLabel = item.fixLabel ? String(item.fixLabel) : '修复此建议';
@@ -3720,6 +4189,7 @@ window.__ModuleLoader__.load({
           if (retryingThisFix) { tone = 'blue'; label = '重新推送中'; }
           else if (noFixOutcome) { tone = 'green'; label = '已确认无需修改'; }
           else if (fix.pushed === true || outcome === 'pushed') { tone = 'green'; label = '已推送'; }
+          else if (isLocal && outcome === 'done') { tone = 'green'; label = '已提交'; }
           else if (outcome === 'push_failed') { tone = 'red'; label = '推送失败'; }
           else if (outcome === 'failed' || outcome === 'fix_failed') { tone = 'red'; label = '失败'; }
           else if (outcome === 'paused') { tone = 'amber'; label = '已暂停'; }
@@ -3739,7 +4209,11 @@ window.__ModuleLoader__.load({
             ? String((ledgerIssues.find((issue) => issue && Number(issue.no) === Number(fixIssueNos[0])) || {}).noFixReason || '')
             : '';
           let fact = '本轮修复尚未完成';
-          if (manualFix) {
+          if (isLocal) {
+            if (fix.commitSha) fact = `已生成修复提交 ${dockShortSha(fix.commitSha)}${fix.pushed === true ? '（已推送）' : '（本地提交）'}`;
+            else if (outcome === 'running') fact = '正在修复阻塞问题';
+            else fact = '本地修复记录';
+          } else if (manualFix) {
             if (fix.pushed === true || outcome === 'pushed') fact = `已修复建议 ${nosText} 并推送到 PR 分支，等待复审确认`;
             else if (outcome === 'push_failed') fact = `建议 ${nosText} 的修复已提交到本地，但未能推送`;
             else if (failedOutcome) fact = failedTimedOut
@@ -3836,7 +4310,7 @@ window.__ModuleLoader__.load({
             );
           }
           return h('div', {
-            key: `fix:${entry.round}`,
+            key: entry.key || `fix:${entry.round}`,
             'data-codex-review-card': 'fix',
             'data-round': String(entry.round),
             'data-fix-outcome': outcome,
@@ -3990,6 +4464,24 @@ window.__ModuleLoader__.load({
             opacity: disabled ? 0.6 : 1, cursor: disabled ? 'default' : 'pointer',
           });
         };
+        const discussionState = discussion && typeof discussion === 'object' ? discussion : null;
+        const discussionThreads = discussionState && Array.isArray(discussionState.threads)
+          ? discussionState.threads.filter((thread) => thread && thread.id && !thread.isResolved) : [];
+        const discussionRunning = Boolean(discussionState && discussionState.status === 'running');
+        const discussionLocked = discussionRunning || discussionBusy || actionDisabled || running || refreshing;
+        const discussionSelectedIds = discussionThreads.filter((thread) => discussionSelected[thread.id]).map((thread) => thread.id);
+        const discussionCanFix = Boolean(snapshot) && status === 'clean' && snapshot.readOnly !== true && snapshot.autoFix === true && !discussionRunning;
+        const discussionCategory = discussionCategoryChoice || (
+          discussionRunning ? 'during'
+            : (discussionState && ['done', 'partial', 'failed'].includes(discussionState.status)) ? 'after' : 'before'
+        );
+        const discussionProgress = discussionState && discussionState.progress && typeof discussionState.progress === 'object'
+          ? discussionState.progress : null;
+        const discussionThreadProgress = discussionState && discussionState.threadProgress && typeof discussionState.threadProgress === 'object'
+          ? discussionState.threadProgress : {};
+        const discussionStepLabels = Array.isArray(discussionProgress?.steps) && discussionProgress.steps.length
+          ? discussionProgress.steps : ['准备副本', '修复模型', '独立复审与回复', '完成'];
+        const discussionCurrentStep = Number(discussionProgress?.step) || 1;
 
         // 冲突感知与更新分支：旧快照可能没有 mergeability/branchUpdates，按 unknown/[] 处理。
         const dockPrInfo = (snapshot && snapshot.pr) || {};
@@ -4006,6 +4498,18 @@ window.__ModuleLoader__.load({
           const nextMethod = dockBranchUpdates.includes('merge') ? 'merge' : 'rebase';
           setUpdateBranchMethod(nextMethod);
           setPendingUpdateBranch({ method: nextMethod });
+        };
+        // 平台未提供自动更新分支方式且有真实内容冲突时，仍可在面板内本地合并并逐块解决冲突。
+        const dockIsResolvingConflict = Boolean(snapshot && (snapshot.resolvingConflict || snapshot.phase === 'resolving_conflict'));
+        const dockShowResolveConflict = Boolean(snapshot) && snapshot.readOnly !== true
+          && dockHasTrueConflict && Boolean(dockPrInfo.headSha);
+        const dockCanResolveConflict = Boolean(snapshot) && snapshot.readOnly !== true
+          && dockHasTrueConflict && Boolean(dockPrInfo.headSha)
+          && !dockIsResolvingConflict
+          && !['running', 'paused', 'interrupted'].includes(snapshot.status) && !actionDisabled;
+        const openResolveConflictDialog = () => {
+          if (!dockCanResolveConflict) return;
+          setPendingResolveConflict({ headSha: dockPrInfo.headSha });
         };
 
         // 「检查修复」卡片：与 docs/PR审查面板双Tab原型.html 中 ci-card 对齐。
@@ -4267,6 +4771,236 @@ window.__ModuleLoader__.load({
           );
         };
 
+        const discussionButtonStyle = (variant, disabled) => Object.assign(
+          actionStyle(variant, disabled),
+          { flex: '0 0 auto', padding: '5px 10px', whiteSpace: 'nowrap' },
+        );
+        const discussionsBlock = h('div', {
+          'data-codex-review-discussions': 'true',
+          'data-codex-review-discussion-phase': discussionCategory,
+          style: {
+            marginTop: 12, padding: '10px 12px', borderRadius: 8,
+            border: `1px solid ${DOCK_C.line}`, background: DOCK_C.panel,
+          },
+        },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+            h('div', { style: { fontSize: 12, fontWeight: 650, color: DOCK_C.text, flex: '1 1 auto' } },
+              'PR 讨论修复',
+              discussionThreads.length ? `（${discussionThreads.length} 条未解决）` : '',
+            ),
+            h('button', {
+              type: 'button', 'data-codex-review-action': 'discussions-refresh',
+              disabled: discussionBusy || actionBusy || running || discussionRunning,
+              onClick: loadDiscussions,
+              style: discussionButtonStyle('secondary', discussionBusy || actionBusy || running || discussionRunning),
+            }, discussionRunning ? '自动同步中…' : (discussionBusy ? '正在读取…' : '读取未解决讨论')),
+            discussionCategory === 'before' && discussionThreads.length ? h('button', {
+              type: 'button', 'data-codex-review-action': 'discussions-fix-selected',
+              disabled: discussionLocked || !discussionCanFix || !discussionSelectedIds.length,
+              onClick: () => controlFixDiscussions(discussionSelectedIds),
+              style: discussionButtonStyle('primary', discussionLocked || !discussionCanFix || !discussionSelectedIds.length),
+            }, `修复所选（${discussionSelectedIds.length}）`) : null,
+            discussionCategory === 'before' && discussionThreads.length ? h('button', {
+              type: 'button', 'data-codex-review-action': 'discussions-fix-all',
+              disabled: discussionLocked || !discussionCanFix,
+              onClick: () => controlFixDiscussions(discussionThreads.map((thread) => thread.id)),
+              style: discussionButtonStyle('primary', discussionLocked || !discussionCanFix),
+            }, '全部修复') : null,
+          ),
+          h('div', { style: { marginTop: 6, fontSize: 11, lineHeight: 1.55, color: DOCK_C.muted } },
+            '仅处理未解决的 PR 评论：在隔离副本中修复并验证后，只回复和解决已确认修复的线程，不会自动合并；不确定时保持未解决。',
+          ),
+          h('div', { style: { marginTop: 8, display: 'flex', gap: 4, flexWrap: 'wrap' } },
+            [['before', '修复前'], ['during', '修复中'], ['after', '修复后']].map(([key, label]) => {
+              const active = discussionCategory === key;
+              return h('button', {
+                key,
+                type: 'button',
+                'data-codex-review-discussion-tab': key,
+                onClick: () => setDiscussionCategoryChoice(key),
+                style: Object.assign({}, actionStyle(active ? 'primary' : 'secondary', false), {
+                  flex: '0 0 auto', padding: '4px 10px', whiteSpace: 'nowrap',
+                }),
+              }, label);
+            }),
+          ),
+          discussionCategory === 'during' ? h('div', {
+            'data-codex-review-discussion-steps': 'true',
+            style: { marginTop: 8, display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' },
+          }, discussionStepLabels.map((label, index) => {
+            const stepNo = index + 1;
+            const done = stepNo < discussionCurrentStep;
+            const active = stepNo === discussionCurrentStep;
+            return h('span', {
+              key: label,
+              'data-codex-review-discussion-step': done ? 'done' : (active ? 'active' : 'pending'),
+              style: {
+                fontSize: 10.5, padding: '3px 8px', borderRadius: 999,
+                border: `1px solid ${done || active ? DOCK_C.accent : DOCK_C.line}`,
+                background: done ? dockTint(DOCK_C.green, 12, DOCK_C.bg)
+                  : (active ? DOCK_BADGE.blue.bg : DOCK_C.bg),
+                color: done ? DOCK_C.greenText : (active ? DOCK_C.blueText : DOCK_C.muted),
+              },
+            }, `${done ? '✓ ' : ''}${label}`);
+          })) : null,
+          discussionState && discussionState.message ? h('div', {
+            role: 'status', 'data-codex-review-discussion-message': 'true',
+            style: { marginTop: 6, fontSize: 11, lineHeight: 1.55, color: DOCK_C.blueText, whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+          }, String(discussionState.message)) : null,
+          !discussionState && discussionNotice ? h('div', {
+            role: 'status', style: { marginTop: 6, fontSize: 11, color: DOCK_C.muted, whiteSpace: 'pre-wrap' },
+          }, discussionNotice) : null,
+          discussionCategory === 'before' ? (
+            discussionThreads.length ? h('div', { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
+              h('div', { style: { fontSize: 11, fontWeight: 650, color: DOCK_C.text } }, '待处理讨论'),
+              discussionThreads.map((thread) => {
+                const checked = Boolean(discussionSelected[thread.id]);
+                const excerpt = String(thread.body || '').replace(/\s+/g, ' ').trim();
+                return h('label', {
+                  key: thread.id, 'data-codex-review-discussion-thread': thread.id,
+                  'data-codex-review-discussion-thread-status': 'waiting',
+                  style: {
+                    display: 'flex', alignItems: 'flex-start', gap: 8, padding: '7px 8px', borderRadius: 6,
+                    border: `1px solid ${checked ? DOCK_C.accent : DOCK_C.line}`,
+                    background: checked ? DOCK_BADGE.blue.bg : DOCK_C.bg,
+                    cursor: (discussionLocked || !discussionCanFix) ? 'not-allowed' : 'pointer',
+                  },
+                },
+                  h('input', {
+                    type: 'checkbox', checked,
+                    disabled: discussionLocked || !discussionCanFix,
+                    onChange: () => toggleDiscussion(thread.id),
+                    style: { marginTop: 2, flex: 'none' },
+                  }),
+                  h('div', { style: { minWidth: 0, flex: '1 1 auto' } },
+                    h('div', { style: { fontSize: 11, color: DOCK_C.muted, overflowWrap: 'anywhere' } },
+                      `${thread.path || 'PR 讨论'}${thread.line ? ':' + thread.line : ''} · ${thread.author || 'reviewer'}`),
+                    h('div', { style: { marginTop: 2, fontSize: 11.5, color: DOCK_C.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 76, overflow: 'hidden' } },
+                      excerpt || '（无正文）'),
+                  ),
+                );
+              }),
+            ) : (discussionState ? h('div', { 'data-codex-review-discussions-empty': 'true', style: { marginTop: 8, fontSize: 11, color: DOCK_C.muted } },
+              '当前没有可修复的未解决讨论。') : null)
+          ) : null,
+          discussionCategory === 'during' ? h('div', { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
+            discussionThreads.length ? discussionThreads.map((thread) => {
+              const entry = discussionThreadProgress[thread.id] || {};
+              const status = String(entry.status || 'queued');
+              const excerpt = String(thread.body || '').replace(/\s+/g, ' ').trim();
+              return h('div', {
+                key: thread.id, 'data-codex-review-discussion-thread': thread.id,
+                'data-codex-review-discussion-thread-status': status,
+                style: { padding: '7px 8px', borderRadius: 6, border: `1px solid ${DOCK_C.line}`, background: DOCK_C.bg },
+              },
+                h('div', { style: { fontSize: 11, color: DOCK_C.muted, overflowWrap: 'anywhere' } },
+                  `${thread.path || 'PR 讨论'}${thread.line ? ':' + thread.line : ''} · ${thread.author || 'reviewer'}`),
+                h('div', { style: { marginTop: 2, fontSize: 11.5, color: DOCK_C.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 52, overflow: 'hidden' } },
+                  excerpt || '（无正文）'),
+                h('div', { style: { marginTop: 4, fontSize: 11, color: status === 'unresolved' || status === 'failed' ? DOCK_C.amberText : DOCK_C.blueText } },
+                  entry.detail || '等待修复模型处理…'),
+              );
+            }) : h('div', { style: { fontSize: 11, color: DOCK_C.muted } }, '正在同步讨论修复进度…'),
+          ) : null,
+          discussionCategory === 'after' ? (() => {
+            const resultsByThread = new Map((Array.isArray(discussionState?.results) ? discussionState.results : [])
+              .map((result) => [String(result && result.threadId), result]));
+            const threadMap = new Map(discussionThreads.map((thread) => [String(thread.id), thread]));
+            for (const [id, result] of resultsByThread) {
+              if (!threadMap.has(id)) threadMap.set(id, { id, path: result?.path || '', line: result?.line ?? null, author: '' });
+            }
+            const allRows = Array.from(threadMap.values())
+              .map((thread) => {
+                const result = resultsByThread.get(String(thread.id)) || null;
+                const entry = discussionThreadProgress[thread.id] || {};
+                const confirmed = Boolean(result && result.verified === true && result.replyOk === true && result.resolveOk === true)
+                  || entry.status === 'resolved';
+                const githubError = Boolean(result && result.verified === true && (result.error || !result.replyOk || !result.resolveOk));
+                const detail = result && (result.error || result.reason)
+                  ? (result.error || result.reason) : (entry.detail || '');
+                return Object.assign({}, { id: String(thread.id), thread, confirmed, githubError, detail });
+              });
+            const resolvedRows = allRows.filter((row) => row.confirmed);
+            const unresolvedRows = allRows.filter((row) => !row.confirmed);
+            const renderResultRow = (row) => h('div', {
+              key: row.id,
+              'data-codex-review-discussion-thread': row.id,
+              'data-codex-review-discussion-result': row.confirmed ? 'resolved' : (row.githubError ? 'github-error' : 'unresolved'),
+              style: {
+                padding: '7px 8px', borderRadius: 6, border: `1px solid ${DOCK_C.line}`,
+                background: row.confirmed ? dockTint(DOCK_C.green, 8, DOCK_C.bg) : dockTint(DOCK_C.amber, 8, DOCK_C.bg),
+                color: row.confirmed ? DOCK_C.greenText : DOCK_C.amberText, fontSize: 11, lineHeight: 1.5, overflowWrap: 'anywhere',
+              },
+            },
+              h('div', { style: { fontWeight: 600 } }, row.confirmed ? '✓ 已确认修复 · 已回复并解决' : (row.githubError ? '⚠ 复审已确认 · GitHub 回复或解决失败' : '• 保持未解决')),
+              h('div', { style: { color: DOCK_C.muted, marginTop: 2 } },
+                `${row.thread.path || 'PR 讨论'}${row.thread.line ? ':' + row.thread.line : ''} · ${row.id}`),
+              row.detail ? h('div', { style: { marginTop: 2, color: row.confirmed ? DOCK_C.greenText : DOCK_C.amberText } },
+                row.confirmed ? row.detail : (row.githubError ? `GitHub 操作失败：${row.detail}` : `复审未确认已解决：${row.detail}`)) : null,
+            );
+            return h('div', {
+              'data-codex-review-discussion-results': 'true',
+              style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 },
+            },
+              h('div', {},
+                h('div', { style: { fontSize: 11, fontWeight: 650, color: DOCK_C.greenText, marginBottom: 4 } }, `已回复并解决（${resolvedRows.length}）`),
+                resolvedRows.length ? resolvedRows.map(renderResultRow) : h('div', { style: { fontSize: 11, color: DOCK_C.muted } }, '暂无已解决讨论'),
+              ),
+              h('div', {},
+                h('div', { style: { fontSize: 11, fontWeight: 650, color: DOCK_C.amberText, marginBottom: 4 } }, `保持未解决（${unresolvedRows.length}）`),
+                unresolvedRows.length ? unresolvedRows.map(renderResultRow) : h('div', { style: { fontSize: 11, color: DOCK_C.muted } }, '暂无未解决讨论'),
+              ),
+            );
+          })() : null,
+        );
+
+        const localRepoName = (() => {
+          const raw = String((snapshot && snapshot.repoPath) || effectiveRepoPath || '').replace(/\\/g, '/');
+          const parts = raw.split('/').filter(Boolean);
+          return parts.length ? parts[parts.length - 1] : '当前工作区';
+        })();
+        const statusBadgeEl = h('span', {
+          style: {
+            display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px',
+            borderRadius: 10, fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap', lineHeight: 1.6,
+            background: badgeStyle.bg, color: badgeStyle.fg, flex: 'none',
+          },
+        },
+          h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: badge.dot, flex: 'none' } }),
+          badge.label,
+        );
+        const localRepoRow = isLocal ? h('div', {
+          'data-codex-review-local-repo': 'true',
+          style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, marginTop: 8 },
+        },
+          h('span', { style: { fontSize: 11.5, opacity: 0.62, whiteSpace: 'nowrap', flex: 'none' } }, '仓库路径'),
+          h('input', {
+            type: 'text',
+            value: repoInput,
+            placeholder: '默认使用当前会话工作区，可填写其他本地 Git 仓库目录',
+            spellCheck: false,
+            'aria-label': '仓库路径',
+            onChange: (event) => setRepoInput(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                applyRepo();
+              }
+            },
+            style: {
+              flex: '1 1 180px', minWidth: 0, color: 'inherit', fontFamily: 'inherit', fontSize: 11.5,
+              lineHeight: '18px', padding: '4px 8px', borderRadius: 8, outline: 'none',
+              border: softBorder, background: 'color-mix(in srgb, currentColor 5%, transparent)',
+            },
+          }),
+          h('button', {
+            type: 'button', disabled: busy,
+            style: ghostButtonStyle(false),
+            title: '使用填写的仓库路径；清空或填写当前工作区路径可恢复默认',
+            onClick: applyRepo,
+          }, '切换'),
+        ) : null;
+
         const reviewPane = h('div', {
           role: 'tabpanel', 'aria-label': '代码审查', 'data-codex-review-pane': 'review',
           style: {
@@ -4278,39 +5012,59 @@ window.__ModuleLoader__.load({
             'data-codex-review-scroll': 'true',
             style: { flex: '1 1 auto', minHeight: 0, minWidth: 0, overflowY: 'auto' },
           },
-            h('div', {
-              style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, minWidth: 0 },
-            },
+            isLocal ? h(React.Fragment, null,
               h('div', {
-                title: pr.title || prUrl,
+                style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, minWidth: 0 },
+              },
+                h('div', {
+                  title: effectiveRepoPath || '当前会话工作区',
+                  style: {
+                    display: 'flex', alignItems: 'baseline', gap: 5, minWidth: 0, fontSize: 12,
+                    color: DOCK_C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                  },
+                },
+                  '当前工作区：',
+                  h('b', { style: { color: DOCK_C.text, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis' } }, localRepoName),
+                  snapshot && snapshot.branch ? h('span', { style: { color: DOCK_C.muted, fontWeight: 600 } }, ' · ' + snapshot.branch) : null,
+                ),
+                statusBadgeEl,
+              ),
+              h('div', {
                 style: {
-                  display: 'flex', alignItems: 'baseline', gap: 5, minWidth: 0, fontSize: 12,
-                  color: DOCK_C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                  border: `1px dashed ${DOCK_C.line}`, background: DOCK_C.base, borderRadius: 5, padding: '5px 8px',
+                  fontSize: 10.5, color: DOCK_C.dim, lineHeight: 1.6, marginBottom: 14,
                 },
               },
-                '当前 PR：',
-                h('b', { style: { color: DOCK_C.text, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis' } }, label.repo),
-                label.num ? h('span', { style: { color: DOCK_C.muted, fontWeight: 600 } }, '#' + label.num) : null,
+                h('div', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, '来源：当前会话工作区 · 随会话切换自动重载'),
+                h('div', { title: effectiveRepoPath, style: { color: DOCK_C.runText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, effectiveRepoPath || '（尚未解析工作区）'),
+                localRepoRow,
               ),
-              h('span', {
+            ) : h(React.Fragment, null,
+              h('div', {
+                style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, minWidth: 0 },
+              },
+                h('div', {
+                  title: pr.title || prUrl,
+                  style: {
+                    display: 'flex', alignItems: 'baseline', gap: 5, minWidth: 0, fontSize: 12,
+                    color: DOCK_C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                  },
+                },
+                  '当前 PR：',
+                  h('b', { style: { color: DOCK_C.text, fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis' } }, label.repo),
+                  label.num ? h('span', { style: { color: DOCK_C.muted, fontWeight: 600 } }, '#' + label.num) : null,
+                ),
+                statusBadgeEl,
+              ),
+              h('div', {
                 style: {
-                  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px',
-                  borderRadius: 10, fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap', lineHeight: 1.6,
-                  background: badgeStyle.bg, color: badgeStyle.fg, flex: 'none',
+                  border: `1px dashed ${DOCK_C.line}`, background: DOCK_C.base, borderRadius: 5, padding: '5px 8px',
+                  fontSize: 10.5, color: DOCK_C.dim, lineHeight: 1.6, marginBottom: 14,
                 },
               },
-                h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: badge.dot, flex: 'none' } }),
-                badge.label,
+                h('div', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, '来源：当前页面 PR · 随 PR 切换自动重载'),
+                h('div', { title: prUrl, style: { color: DOCK_C.runText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, prUrl),
               ),
-            ),
-            h('div', {
-              style: {
-                border: `1px dashed ${DOCK_C.line}`, background: DOCK_C.base, borderRadius: 5, padding: '5px 8px',
-                fontSize: 10.5, color: DOCK_C.dim, lineHeight: 1.6, marginBottom: 14,
-              },
-            },
-              h('div', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, '来源：当前页面 PR · 随 PR 切换自动重载'),
-              h('div', { title: prUrl, style: { color: DOCK_C.runText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, prUrl),
             ),
             h('div', { style: { display: 'flex', gap: 4, marginBottom: 16 } },
               stepNames.map((name, index) => {
@@ -4331,6 +5085,7 @@ window.__ModuleLoader__.load({
             ),
             h('style', null, '@keyframes dsh-codex-review-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}'),
             ledgerBlock,
+            isLocal ? null : discussionsBlock,
             resumeInfo ? h('div', {
               role: 'status', 'data-codex-review-resume-note': 'true',
               style: {
@@ -4351,6 +5106,59 @@ window.__ModuleLoader__.load({
             // 检查修复卡片与开始/暂停/继续/终止操作只归入「轮次与日志」分区；
             // 代码审查分区的底部标准操作区（重新审查 / 刷新状态等）始终保留，不随 checkFix 消失。
             const buttons = [];
+            if (isLocal) {
+              if (!snapshot || (!running && status !== 'awaiting_merge')) {
+                const startDisabled = actionDisabled || !effectiveRepoPath;
+                buttons.push(h('button', {
+                  key: 'start', type: 'button', disabled: startDisabled,
+                  style: actionStyle('primary', startDisabled),
+                  onClick: startReview,
+                  'data-codex-review-action': snapshot ? 'restart' : 'start',
+                }, busy ? '处理中…' : (snapshot ? '重新审查' : '开始审查')));
+              }
+              if (running) {
+                buttons.push(h('button', {
+                  key: 'stop', type: 'button', style: actionStyle('danger', actionDisabled), disabled: actionDisabled,
+                  onClick: () => controlLocalReview('cancel'), 'data-codex-review-action': 'stop',
+                }, actionBusy === 'cancel' ? '正在终止…' : '终止审查'));
+              }
+              if (status === 'awaiting_merge' && !confirmMerge) {
+                buttons.push(h('button', {
+                  key: 'merge', type: 'button', disabled: actionDisabled,
+                  style: actionStyle('primary', actionDisabled),
+                  onClick: () => setConfirmMerge(true),
+                  'data-codex-review-action': 'merge',
+                }, `并入 ${localTarget}`));
+                buttons.push(h('button', {
+                  key: 'skip', type: 'button', disabled: actionDisabled,
+                  style: actionStyle('secondary', actionDisabled),
+                  onClick: () => controlLocalReview('skip'),
+                  'data-codex-review-action': 'skip',
+                }, '暂不合并'));
+              }
+              if (status === 'awaiting_merge' && confirmMerge) {
+                buttons.push(h('button', {
+                  key: 'confirm-merge', type: 'button', disabled: actionDisabled,
+                  style: actionStyle('primary', actionDisabled),
+                  onClick: () => controlLocalReview('merge'),
+                  'data-codex-review-action': 'confirm-merge',
+                }, actionBusy === 'merge' ? '正在合并…' : `确认合并到 ${localTarget}`));
+                buttons.push(h('button', {
+                  key: 'cancel-merge', type: 'button', disabled: actionDisabled,
+                  style: actionStyle('secondary', actionDisabled),
+                  onClick: () => setConfirmMerge(false),
+                  'data-codex-review-action': 'cancel-merge',
+                }, '再想想'));
+              }
+              const localRefreshDisabled = refreshing || actionDisabled || busy || running || !effectiveRepoPath;
+              buttons.push(h('button', {
+                key: 'refresh', type: 'button', style: actionStyle('secondary', localRefreshDisabled), disabled: localRefreshDisabled,
+                onClick: refreshState, 'data-codex-review-action': 'refresh',
+              }, refreshing ? '刷新中…' : '刷新状态'));
+              return h('div', {
+                style: { flex: 'none', display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14, paddingTop: 12, borderTop: `1px solid ${DOCK_C.lineSoft}` },
+              }, buttons);
+            }
             const resumeButton = () => h('button', {
               key: 'resume', type: 'button', style: actionStyle('primary', actionDisabled), disabled: actionDisabled,
               onClick: () => controlReview('resume'), 'data-codex-review-action': 'resume',
@@ -4699,13 +5507,24 @@ window.__ModuleLoader__.load({
         ) : null;
 
         // 冲突横幅在「代码审查」「轮次与日志」两个 Tab 上方共享，始终可见。
-        // review Tab 的按钮在底部操作区；其余视图把按钮放在横幅右侧，避免重复入口。
+        // 真内容冲突时在横幅上方显示「解决冲突」按钮（不重复出现在底部操作区）。
+        const resolveConflictBar = (dockShowResolveConflict && !dockHasBranchUpdate) ? h('div', {
+          'data-codex-review-resolve-conflict-bar': 'true',
+          style: { flex: 'none', display: 'flex', justifyContent: 'flex-end', marginBottom: 6 },
+        }, h('button', {
+          type: 'button',
+          'data-codex-review-action': 'resolve-conflict',
+          disabled: !dockCanResolveConflict,
+          title: '本地合并 base 并普通推送，完成后自动复审',
+          onClick: openResolveConflictDialog,
+          style: Object.assign(actionStyle('primary', !dockCanResolveConflict), { height: 28, padding: '0 12px', fontSize: 11.5 }),
+        }, dockIsResolvingConflict ? '解决冲突中…' : '解决冲突')) : null;
         const updateBranchBarAction = dockHasTrueConflict
           ? (/^https?:\/\//i.test(dockPrHref) ? h('a', {
             href: dockPrHref, target: '_blank', rel: 'noreferrer',
             'data-codex-review-action': 'open-pr-conflict',
             style: Object.assign(actionStyle('secondary', false), {
-              flex: '0 0 auto', padding: '5px 10px',
+              padding: '5px 10px',
               borderColor: dockTint(DOCK_C.red, 42, DOCK_C.line), color: DOCK_C.redText,
             }),
           }, '打开 PR 页面') : null)
@@ -4720,7 +5539,16 @@ window.__ModuleLoader__.load({
             onClick: openUpdateBranchDialog,
           }, '更新分支') : null);
 
-        const updateBranchBar = (dockHasBranchUpdate || dockHasTrueConflict) ? h('div', {
+        const updateBranchBar = dockIsResolvingConflict ? h('div', {
+          'data-codex-review-conflict-banner': 'resolving',
+          role: 'alert',
+          style: {
+            flex: 'none', display: 'flex', alignItems: 'center', gap: 8,
+            padding: '8px 14px', borderBottom: `1px solid ${dockTint(DOCK_C.accent, 35, DOCK_C.line)}`,
+            background: DOCK_BADGE.blue.bg,
+            color: DOCK_C.blueText, fontSize: 11, lineHeight: 1.55,
+          },
+        }, h('b', null, '正在解决冲突')) : (dockHasBranchUpdate || dockHasTrueConflict) ? h('div', {
           'data-codex-review-conflict-banner': 'true',
           role: 'alert',
           style: {
@@ -4729,14 +5557,15 @@ window.__ModuleLoader__.load({
             background: DOCK_BADGE.red.bg, color: DOCK_C.redText, fontSize: 11, lineHeight: 1.55,
           },
         },
-          h('div', { style: { flex: '1 1 180px', minWidth: 0, wordBreak: 'break-word' } },
-            h('b', null, `⚠ 与 ${dockPrInfo.baseBranch || 'main'} 有冲突`),
-            dockHasTrueConflict
-              ? h('span', { style: { marginLeft: 6, opacity: 0.9 } }, '当前平台未提供自动更新分支方式，请到 PR 页面或本地人工解决冲突，完成后点「刷新状态」。')
-              : h('span', { style: { marginLeft: 6, opacity: 0.9 } }, '可先同步 base；内容冲突仍需人工解决，更新后请点击「重新审查」。'),
-          ),
-          updateBranchBarAction,
-        ) : null;
+            h('div', { style: { flex: '1 1 180px', minWidth: 0, wordBreak: 'break-word' } },
+              h('b', null, `⚠ 与 ${dockPrInfo.baseBranch || 'main'} 有冲突`),
+              dockHasTrueConflict
+                ? h('span', { style: { marginLeft: 6, opacity: 0.9 } }, '刷新状态或打开 PR 页面查看最新合并状态。')
+                : h('span', { style: { marginLeft: 6, opacity: 0.9 } }, '可先同步 base；内容冲突仍需人工解决，更新后请点击「重新审查」。'),
+            ),
+            updateBranchBarAction,
+          ) : null;
+        const conflictBarSection = resolveConflictBar || updateBranchBar ? h('div', { style: { flex: 'none' } }, resolveConflictBar, updateBranchBar) : null;
 
         const updateBranchModal = pendingUpdateBranch ? (() => {
           const methods = ['merge', 'rebase'].filter((method) => dockBranchUpdates.includes(method));
@@ -4816,11 +5645,65 @@ window.__ModuleLoader__.load({
           );
         })() : null;
 
+        const resolveConflictModal = pendingResolveConflict ? (() => {
+          const headSha = pendingResolveConflict.headSha;
+          const cannotResolve = !headSha || Boolean(actionBusy) || !dockCanResolveConflict;
+          return h('div', {
+            'data-codex-review-resolve-conflict-modal': 'true',
+            style: {
+              position: 'absolute', inset: 0, zIndex: 61, display: 'flex', alignItems: 'center', justifyContent: 'center',
+              padding: 14, boxSizing: 'border-box', background: 'rgba(15, 23, 42, 0.42)',
+            },
+            onClick: (event) => { if (event.target === event.currentTarget) setPendingResolveConflict(null); },
+          },
+            h('div', {
+              role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'codex-review-resolve-conflict-dialog-title',
+              'data-codex-review-resolve-conflict-dialog': 'true',
+              onKeyDown: (event) => { if (event.key === 'Escape') setPendingResolveConflict(null); },
+              style: {
+                width: '100%', maxWidth: 360, maxHeight: '100%', overflow: 'auto', boxSizing: 'border-box',
+                padding: '14px 14px 12px', borderRadius: 12, background: DOCK_C.panel,
+                border: `1px solid ${DOCK_C.line}`, boxShadow: '0 12px 32px rgba(15, 23, 42, 0.26)',
+              },
+            },
+              h('div', { id: 'codex-review-resolve-conflict-dialog-title', style: { fontSize: 13, fontWeight: 700, color: DOCK_C.text } }, '解决冲突'),
+              h('div', { style: { marginTop: 8, fontSize: 11.5, lineHeight: 1.6, color: DOCK_C.text, wordBreak: 'break-word' } },
+                '本地合并 base 并普通推送，完成后自动复审。'),
+              !headSha ? h('div', {
+                style: { marginTop: 6, fontSize: 11, lineHeight: 1.6, color: DOCK_C.redText },
+              }, '当前快照缺少 head SHA，请点击「刷新状态」后再试。') : null,
+              h('div', { style: { marginTop: 12, display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+                h('button', {
+                  type: 'button', 'data-codex-review-action': 'resolve-conflict-cancel',
+                  onClick: () => setPendingResolveConflict(null),
+                  style: {
+                    padding: '5px 12px', borderRadius: 6, border: `1px solid ${DOCK_C.line}`, background: DOCK_C.button,
+                    color: DOCK_C.text, fontSize: 11.5, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
+                  },
+                }, '取消'),
+                h('button', {
+                  type: 'button', 'data-codex-review-action': 'resolve-conflict-confirm',
+                  disabled: cannotResolve,
+                  onClick: () => controlResolveConflict({ headSha }),
+                  style: {
+                    padding: '5px 12px', borderRadius: 6, border: `1px solid ${DOCK_C.red}`, background: DOCK_C.red,
+                    color: '#ffffff', fontSize: 11.5, fontWeight: 650, fontFamily: 'inherit',
+                    cursor: cannotResolve ? 'not-allowed' : 'pointer',
+                    opacity: cannotResolve ? 0.6 : 1,
+                  },
+                }, actionBusy === 'resolve-conflict' ? '解决冲突中…' : '解决冲突')),
+            ),
+          );
+        })() : null;
+
         return h('div', {
           'data-codex-review-panel': 'true',
+          'data-codex-review-mode': isLocal ? 'local' : 'pr',
+          'data-codex-review-embedded': embedded ? 'true' : 'false',
           style: {
             position: 'relative', display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, minWidth: 0,
-            background: DOCK_C.bg, color: DOCK_C.text, fontFamily: 'inherit', fontSize: 12, lineHeight: 1.5, overflow: 'hidden',
+            background: isLocal && embedded ? 'transparent' : DOCK_C.bg,
+            color: DOCK_C.text, fontFamily: 'inherit', fontSize: 12, lineHeight: 1.5, overflow: 'hidden',
           },
         },
           h('div', {
@@ -4852,7 +5735,7 @@ window.__ModuleLoader__.load({
             const statusError = (snapshot && snapshot.error) || error;
             const statusText = statusError
               ? '✗ ' + statusError
-              : (actionNotice || (actionBusy === FIX_BLOCKING_ACTION ? '正在提交修复请求…' : ''));
+              : (actionNotice || (isLocal && notice ? notice : '') || (actionBusy === FIX_BLOCKING_ACTION ? '正在提交修复请求…' : ''));
             if (!statusText) return null;
             return h('div', {
               'data-codex-review-status-banner': statusError ? 'error' : 'info',
@@ -4865,10 +5748,11 @@ window.__ModuleLoader__.load({
               },
             }, statusText);
           })(),
-          updateBranchBar,
+          isLocal ? null : conflictBarSection,
           pane,
-          fixDialog,
-          updateBranchModal,
+          isLocal ? null : fixDialog,
+          isLocal ? null : updateBranchModal,
+          isLocal ? null : resolveConflictModal,
         );
       }
       return {
@@ -5246,8 +6130,8 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         installReviewWording(ctx);
         const Panel = createPanel(ctx);
-        const Trigger = createTrigger(Panel);
         const { Overlay: PrOverlay, Panel: PrPanel, DockPanel } = createPrOverlay(ctx);
+        const Trigger = createTrigger(Panel, DockPanel);
         const PrCardAction = createPrCardAction(ctx);
         ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
           name: 'conversation.session.header.utilities',

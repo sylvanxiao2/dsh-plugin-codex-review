@@ -646,6 +646,9 @@ export class CheckFixService {
     if (existing && ACTIVE_PHASES.has(existing.phase)) return this.snapshot(existing);
     if (existing?.phase === 'paused') throw new Error('该 PR 的检查修复已暂停，请先点击「继续」或「终止」。');
     const reviewJob = this.review.prJobs.get(prKey) || await this.review.loadPr(prKey);
+    if (this.review.isDiscussionFixRunning?.(prKey)) {
+      throw new Error('该 PR 正在修复 GitHub 讨论，请等待完成后再修复检查失败。');
+    }
     if (reviewJob?.status === 'running' && reviewJob.autoFix === true) {
       throw new Error('该 PR 正在进行自动修复审查，请等待其结束后再修复检查失败。');
     }
