@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// package.json#scripts.test 未列入独立用例文件前，由本用例带入 inject 声明回归守卫，
+// 确保每次 `npm test` 都实际执行 test/inject-declaration.test.mjs。
+import './inject-declaration.test.mjs';
 
 // Release guard: a published tarball only contains package.json#files. A runtime
 // module missing from that allow-list works locally but makes the npm package

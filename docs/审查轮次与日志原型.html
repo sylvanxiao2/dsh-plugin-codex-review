@@ -101,6 +101,76 @@ button{font-family:inherit}
 .conflict-banner .cb-meta{font-family:var(--mono);font-size:10px;color:var(--text-3);margin-top:4px;word-break:break-all}
 .conflict-banner.warn{border-color:var(--amber-bd);background:var(--amber-bg);color:var(--amber-fg)}
 .conflict-banner.ok{border-color:var(--green-bd);background:var(--green-bg);color:var(--green-fg)}
+.conflict-banner.run{border-color:var(--blue-bd);background:var(--blue-bg);color:var(--blue-fg)}
+.resolve-conflict-bar{display:flex;justify-content:flex-end;margin-bottom:6px}
+.resolve-conflict-bar .btn{height:28px;padding:0 12px;font-size:11.5px}
+.resolve-conflict-bar .btn[disabled]{opacity:.65;cursor:default}
+.discussion-card{margin:10px 0 10px;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.dsc-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dsc-title{font-size:12px;font-weight:700;color:var(--text);flex:1 1 auto}
+.dsc-btn{appearance:none;height:26px;padding:0 9px;border-radius:7px;border:1px solid var(--line);background:var(--dock-bg);color:var(--text-2);font-size:11px;font-weight:600;white-space:nowrap;cursor:pointer}
+.dsc-btn.primary{background:var(--primary-bg);border-color:var(--primary-bg);color:var(--primary-fg)}
+.dsc-btn:disabled{opacity:.55;cursor:not-allowed}
+.dsc-desc{margin-top:6px;font-size:10.5px;line-height:1.55;color:var(--text-3)}
+.dsc-progress{margin-top:8px;padding:7px 8px;border:1px solid var(--blue-bd);border-radius:8px;background:var(--blue-bg)}
+.dsc-progress.done{border-color:var(--green-bd);background:var(--green-bg)}
+.dsc-progress-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;font-weight:700;color:var(--blue-fg)}
+.dsc-progress.done .dsc-progress-top{color:var(--green-fg)}
+.dsc-progress-pct{font-family:var(--mono);font-size:10.5px}
+.dsc-track{height:5px;border-radius:3px;background:rgba(59,130,246,.18);margin-top:6px;overflow:hidden}
+.dsc-fill{height:100%;border-radius:3px;background:var(--accent);transition:width .25s}
+.dsc-progress.done .dsc-fill{background:#1fa463}
+.dsc-stages{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:6px}
+.dsc-stage{font-size:9.5px;line-height:1.5;text-align:center;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsc-stage.done{color:var(--green-fg);font-weight:600}
+.dsc-stage.active{color:var(--blue-fg);font-weight:700}
+.dsc-msg{margin-top:6px;font-size:10.5px;line-height:1.5;color:var(--blue-fg);word-break:break-word}
+.dsc-progress.done .dsc-msg{color:var(--green-fg)}
+.dsc-list{margin-top:8px;display:flex;flex-direction:column;gap:6px}
+.dsc-item{padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:var(--dock-bg)}
+.dsc-item.running{border-color:var(--accent);background:var(--blue-bg)}
+.dsc-item.resolved{border-color:var(--green-bd);background:var(--green-bg)}
+.dsc-item.unresolved{border-color:var(--amber-bd);background:var(--amber-bg)}
+.dsc-item.failed{border-color:var(--red-bd);background:var(--red-bg)}
+.dsc-item-top{display:flex;align-items:flex-start;gap:6px}
+.dsc-item input{margin:2px 0 0;flex:none;accent-color:var(--accent)}
+.dsc-item-body{flex:1;min-width:0}
+.dsc-meta{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:10px;color:var(--text-3);line-height:1.45;overflow-wrap:anywhere}
+.dsc-path{font-family:var(--mono);font-size:9.5px}
+.dsc-status{margin-left:auto;display:inline-flex;align-items:center;gap:3px;font-size:9.5px;font-weight:700;line-height:1;padding:3px 6px;border-radius:99px;white-space:nowrap}
+.dsc-status.wait{background:var(--gray-bg);color:var(--gray-fg)}
+.dsc-status.queued{background:var(--indigo-bg);color:var(--indigo-fg)}
+.dsc-status.running{background:var(--blue-bg);color:var(--blue-fg)}
+.dsc-status.resolved{background:var(--green-bg);color:var(--green-fg)}
+.dsc-status.unresolved{background:var(--amber-bg);color:var(--amber-fg)}
+.dsc-status.failed{background:var(--red-bg);color:var(--red-fg)}
+.dsc-excerpt{margin-top:3px;font-size:10.5px;line-height:1.45;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsc-detail{margin-top:3px;font-size:10px;line-height:1.45;color:var(--text-3);word-break:break-word}
+.dsc-summary{margin-top:8px;padding-top:7px;border-top:1px dashed var(--line);font-size:10.5px;line-height:1.5;color:var(--text-2)}
+/* v3.8.11 分类视图：按场景分组，减少零散状态徽标 */
+.dsc-cats{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:8px;padding:3px;border-radius:8px;background:var(--gray-bg)}
+.dsc-cat{appearance:none;border:0;border-radius:6px;background:transparent;color:var(--text-3);font-size:10.5px;font-weight:600;padding:5px 4px;cursor:pointer}
+.dsc-cat.active{background:var(--dock-bg);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.dsc-flow{display:flex;align-items:center;gap:4px;margin-top:8px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--dock-bg);font-size:10px;color:var(--text-3)}
+.dsc-flow-step{flex:1;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dsc-flow-step.done{color:var(--green-fg);font-weight:600}
+.dsc-flow-step.active{color:var(--blue-fg);font-weight:700}
+.dsc-flow-arrow{color:var(--text-3);font-size:9px}
+.dsc-groups{margin-top:8px;display:flex;flex-direction:column;gap:8px}
+.dsc-group{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.dsc-group-head{display:flex;align-items:center;gap:6px;padding:6px 8px;font-size:10.5px;font-weight:700;background:var(--gray-bg);color:var(--text-2)}
+.dsc-group-head.blue{background:var(--blue-bg);color:var(--blue-fg)}
+.dsc-group-head.green{background:var(--green-bg);color:var(--green-fg)}
+.dsc-group-head.amber{background:var(--amber-bg);color:var(--amber-fg)}
+.dsc-group-count{margin-left:auto;font-family:var(--mono);font-size:10px}
+.dsc-group-body{padding:6px;display:flex;flex-direction:column;gap:5px;background:var(--dock-bg)}
+.dsc-row{display:flex;align-items:flex-start;gap:6px;padding:6px 7px;border:1px solid var(--line);border-radius:6px}
+.dsc-row input{margin:2px 0 0;flex:none;accent-color:var(--accent)}
+.dsc-row-body{flex:1;min-width:0}
+.dsc-row-meta{font-size:10px;color:var(--text-3);overflow-wrap:anywhere}
+.dsc-row-meta .dsc-path{font-family:var(--mono);font-size:9.5px;color:var(--text-2)}
+.dsc-row-text{margin-top:2px;font-size:10.5px;line-height:1.45;color:var(--text)}
+.dsc-row-note{margin-top:2px;font-size:10px;line-height:1.45;color:var(--text-3)}
 .branch-methods{display:flex;flex-direction:column;gap:6px;margin:8px 0 4px}
 .branch-method{display:flex;align-items:flex-start;gap:7px;padding:8px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface);cursor:pointer;font-size:11.5px;line-height:1.5}
 .branch-method.active{border-color:var(--accent);background:var(--blue-bg)}
@@ -122,6 +192,10 @@ button{font-family:inherit}
 .source-box{border:1px dashed var(--line);border-radius:8px;padding:7px 10px;margin-bottom:11px;background:var(--surface)}
 .source-box .s1{font-size:11px;color:var(--text-2);line-height:1.5}
 .source-box .s2{font-size:10.5px;color:var(--text-3);font-family:var(--mono);line-height:1.5;word-break:break-all}
+.local-repo-row{display:flex;align-items:center;gap:8px;margin-bottom:11px;font-size:11px;color:var(--text-2)}
+.local-repo-row label{white-space:nowrap;font-weight:600}
+.local-repo-row input{flex:1;min-width:0;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--text);padding:0 8px;font-size:11px}
+.local-repo-row button{height:28px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--dock-bg);color:var(--text-2);font-size:11px;cursor:default}
 .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:12px}
 .step .bar{height:5px;border-radius:3px;background:var(--line);margin-bottom:5px}
 .step .lbl{text-align:center;font-size:10px;color:var(--text-3);line-height:1.2}
@@ -311,7 +385,7 @@ button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;t
       <div class="dock-head">
         <div class="tabs" role="tablist">
           <button class="tab" type="button" role="tab" data-tab="review" id="tabReview"><span class="dot"></span>代码审查</button>
-          <button class="tab" type="button" role="tab" data-tab="logs" id="tabLogs"><span class="dot hollow"></span>审查日志<span class="cnt" id="logCount">0</span></button>
+          <button class="tab" type="button" role="tab" data-tab="logs" id="tabLogs"><span class="dot hollow"></span>轮次与日志<span class="cnt" id="logCount">0</span></button>
         </div>
         <button class="settings-btn" type="button" data-action="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>模型设置</button>
       </div>
@@ -346,6 +420,16 @@ button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;t
           <div class="modal-actions">
             <button class="btn" type="button" data-branch-modal="cancel">取消</button>
             <button class="btn primary" type="button" data-branch-modal="confirm" id="branchModalConfirm">确认更新分支</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-mask hidden" id="resolveConflictModal" role="dialog" aria-modal="true" aria-labelledby="resolveConflictTitle">
+        <div class="modal">
+          <div class="modal-title" id="resolveConflictTitle">解决冲突</div>
+          <p class="modal-body">本地合并 base 并普通推送，完成后自动复审。</p>
+          <div class="modal-actions">
+            <button class="btn" type="button" data-resolve-modal="cancel">取消</button>
+            <button class="btn primary" type="button" data-resolve-modal="confirm">解决冲突</button>
           </div>
         </div>
       </div>
@@ -1617,16 +1701,64 @@ DATA.branch_true_conflict = Object.assign(branchBaseScenario(), {
 DATA.branch_manual_conflict = Object.assign(branchBaseScenario(), {
   label:'真冲突 · 人工解决',
   name:'与 main 有内容冲突 · 平台不支持自动更新（v3.8.6）',
-  desc:'mergeability=conflicting 且 branchUpdates 为空：Forge 明确无法自动更新分支；不显示「更新分支」，改为「打开 PR 页面」引导人工解决冲突后刷新状态。',
+  desc:'mergeability=conflicting 且 branchUpdates 为空：冲突提示上方显示「解决冲突」按钮，点击后在本地合并并普通推送，不显示无效的「更新分支」。',
   mergeability:'conflicting',
   branchUpdates:[],
   headSha:'8c41e2d',
   ref:'feature/acceptance-filter → main',
   readOnly:false,
   running:false,
-  conflict:{ tone:'warn', title:'⚠ 与 main 有内容冲突',
-    body:'当前平台未提供自动更新分支方式，请到 PR 页面或本地人工解决冲突，完成后点「刷新状态」。面板不显示无效的「更新分支」按钮。',
-    meta:'mergeability: conflicting · branchUpdates: [] · 不支持自动更新分支' },
+  conflict:{ tone:'warn', title:'⚠ 与 main 有冲突', body:'', meta:'' },
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:'',action:'refresh-status'} ]
+});
+
+DATA.branch_conflict_resolving = Object.assign({}, DATA.branch_manual_conflict, {
+  label:'解决冲突 · 进行中',
+  name:'解决冲突 · 本地合并 base 中（v3.8.7）',
+  desc:'点击「解决冲突」确认后的进行中状态：按钮禁用并显示进度，冲突横幅保留在原位。',
+  badge:{ tone:'blue', spin:true, text:'解决冲突中' },
+  note:{ tone:'blue', text:'正在本地合并 base 并解决冲突文件，完成后普通推送并自动复审；不 force push。' },
+  steps:['done','active','done',''],
+  conflict:{ tone:'run', title:'正在解决冲突', body:'', meta:'' },
+  resolving:true,
+  buttons:[ {label:'重新审查',cls:'primary',disabled:true}, {label:'刷新状态',cls:'',disabled:true} ]
+});
+
+DATA.branch_conflict_resolve_success = Object.assign({}, DATA.branch_manual_conflict, {
+  label:'解决冲突 · 成功',
+  name:'解决冲突完成 · 已推送并自动复审（v3.8.7）',
+  desc:'本地合并 base 成功、普通推送完成，冲突横幅收起，自动进入一轮复审。',
+  badge:{ tone:'green', text:'冲突已解决 · 复审通过' },
+  note:{ tone:'green', text:'已本地合并 base 并普通推送（headSha d4e7b02），第 3 轮复审通过。' },
+  chips:[ {tone:'ok',label:'已解决 1'}, {tone:'adv',label:'建议 1'} ],
+  mergeability:'mergeable',
+  headSha:'d4e7b02',
+  conflict:null,
+  steps:['done','done','done','done'],
+  timeline:[
+    { type:'review', round:2, verdict:{tone:'amber',text:'有冲突'}, meta:'提交 8c41e2d · 22:03:02', sub:'base 已有新提交 · 冲突',
+      items:[ { id:'#4', title:T.D, sev:'高', sevCls:'high', st:'resolved', note:'解决冲突后已解决' } ] },
+    { type:'fix', round:3, kind:'解决冲突', state:{tone:'ok',text:'已推送'}, summary:'本地合并 base 的冲突文件，普通推送（无 force push）',
+      meta:[ {text:'headSha d4e7b02',tone:'ok'}, {text:'自动复审',tone:'ok'} ] },
+    { type:'review', round:3, verdict:{tone:'green',text:'复审通过'}, meta:'提交 d4e7b02 · 22:10:15', sub:'基于解决冲突后的最新提交',
+      items:[ { id:'#4', title:T.D, sev:'高', sevCls:'high', st:'resolved' } ] }
+  ],
+  logs:[
+    { title:'第 3 轮 · 解决冲突', time:'22:09:40 – 22:10:15', events:[
+      { level:'info', text:'用户在冲突提示上方点击「解决冲突」并确认', time:'22:09:40' },
+      { level:'ok', text:'本地合并 base 并完成冲突文件合并，普通推送成功', detail:'headSha: 8c41e2d → d4e7b02 · 无 force push', time:'22:10:02' },
+      { level:'ok', text:'自动进入第 3 轮定向复审并通过', time:'22:10:15' }
+    ] }
+  ],
+  buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:'',action:'refresh-status'} ]
+});
+
+DATA.branch_conflict_resolve_failed = Object.assign({}, DATA.branch_manual_conflict, {
+  label:'解决冲突 · 失败',
+  name:'解决冲突失败 · 未推送，可重试（v3.8.7）',
+  desc:'冲突文件无法自动解决或校验失败：不推送、不改写远端，仍保留「解决冲突」入口供重试。',
+  conflict:{ tone:'red', title:'⚠ 解决冲突失败', body:'', meta:'' },
+  note:{ tone:'red', text:'部分冲突文件无法自动解决，未推送任何提交；可重试或到 PR 页面人工处理。' },
   buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:'',action:'refresh-status'} ]
 });
 
@@ -1924,9 +2056,172 @@ DATA.manual_review_retry_passed = {
 };
 
 /* ================= 状态 ================= */
+/* ================= v3.8.11 提案：讨论修复全过程持续状态（原型场景） ================= */
+function discussionBaseScenario(d){
+  return {
+    allowAdvisoryFix:false,
+    badge:{ tone:d.running ? 'blue' : 'green', spin:Boolean(d.running), text:d.running ? '讨论修复中' : '审查通过' },
+    steps:d.running ? ['done','active','todo','todo'] : ['done','done','done','done'],
+    ledgerSub:'1 轮审查 · 0 轮修复',
+    chips:[ {tone:'ok',label:'阻塞 0'}, {tone:'adv',label:'建议 0'} ],
+    note:{ tone:'blue', text:'本页 PR 审查已通过；「PR 讨论修复」用于逐条处理 GitHub 上未解决的审查讨论，不自动合并 PR。' },
+    timeline:[
+      { type:'review', round:1, verdict:{tone:'green',text:'审查通过'}, meta:'提交 99e552d · 13:39:57', sub:'0 项阻塞 · 0 条建议', items:[
+        { id:'#1', title:'pageName 丢失 handover 标题特例', sev:'低', sevCls:'low', st:'resolved', note:'第 1 轮审查未再报告' }
+      ] }
+    ],
+    buttons:[ {label:'重新审查',cls:'primary'}, {label:'刷新状态',cls:'',action:'refresh-status'} ],
+    logs:[
+      { title:'PR 讨论修复 · 状态同步', time:'13:42:10 – 13:44:02', events:[
+        { level:'info', time:'13:42:10', text:'读取 6 条未解决 GitHub 讨论，进入修复准备' },
+        { level:'run', time:'13:43:36', text:'修复模型处理中，threadStatus 每步持久化，面板 1.5s 自动同步' },
+        { level:'ok', time:'13:44:02', text:'复审与逐条回复结果直接落在原讨论行内，无需点击「读取未解决讨论」才显示' }
+      ] }
+    ],
+    discussion:d
+  };
+}
+var DISCUSSION_THREADS = [
+  { id:'DT-1', path:'server/actions/strategy-meetings.ts', line:121, author:'reviewer-a',
+    body:'Protect published meeting evidence from ordinary deletion：已发布会议证据不应被普通删除路径抹除。',
+    states:{ idle:'waiting', running:'resolved', verifying:'resolved', done:'resolved' },
+    details:{ idle:'未选中', running:'已确认修复 · 已回复并解决', verifying:'已确认修复 · 已回复并解决', done:'已确认修复 · 已回复并解决' } },
+  { id:'DT-2', path:'domain/strategy-meeting.ts', line:420, author:'reviewer-b',
+    body:'chatgpt-codex-connector：开会前必须校验参与者是否具备编辑权限。',
+    states:{ idle:'waiting', running:'resolved', verifying:'resolved', done:'resolved' },
+    details:{ idle:'未选中', running:'已确认修复 · 已回复并解决', verifying:'已确认修复 · 已回复并解决', done:'已确认修复 · 已回复并解决' } },
+  { id:'DT-3', path:'server/services/meeting-access.ts', line:88, author:'reviewer-c',
+    body:'删除已发布会议时应改为归档，并保留审计记录。',
+    states:{ idle:'waiting', running:'running', verifying:'resolving', done:'resolved' },
+    details:{ idle:'未选中', running:'正在隔离副本中修复此条讨论', verifying:'复审已确认，正在回复并标记解决…', done:'已确认修复 · 已回复并解决' } },
+  { id:'DT-4', path:'web/components/MeetingCard.tsx', line:214, author:'reviewer-d',
+    body:'旧会议列表在删除后未刷新，仍显示已删除项。',
+    states:{ idle:'waiting', running:'queued', verifying:'resolving', done:'resolved' },
+    details:{ idle:'未选中', running:'等待修复模型处理（队列第 2 条）', verifying:'复审已确认，正在回复并标记解决…', done:'已确认修复 · 已回复并解决' } },
+  { id:'DT-5', path:'server/jobs/sync-meetings.ts', line:57, author:'reviewer-e',
+    body:'同步失败时缺少重试退避，可能短时间打满下游接口。',
+    states:{ idle:'waiting', running:'queued', verifying:'unresolved', done:'unresolved' },
+    details:{ idle:'未选中', running:'等待修复模型处理（队列第 3 条）', verifying:'复审未确认已解决，保持未解决', done:'复审未确认已解决：现有测试未覆盖错误重试路径' } },
+  { id:'DT-6', path:'docs/api/meetings.md', line:19, author:'reviewer-f',
+    body:'文档中归档接口的状态码与实现不一致。',
+    states:{ idle:'waiting', running:'queued', verifying:'unresolved', done:'unresolved' },
+    details:{ idle:'未选中', running:'等待修复模型处理（队列第 4 条）', verifying:'复审未确认已解决，保持未解决', done:'复审未确认已解决：改动涉及文档口径，需人工确认' } }
+];
+function buildDiscussionScenario(key, phase){
+  var map = {
+    idle: {
+      label:'讨论修复 · 待开始', name:'PR 讨论修复 · 待开始（v3.8.11 提案）',
+      desc:'场景分类①修复前：拉取全部未解决讨论，勾选后发起修复。',
+      points:['场景按「修复前 / 修复中 / 修复后」三类组织，点分类可切换查看。','本类只显示「待处理讨论」一个分组，不堆叠状态徽标。'],
+      title:'PR 讨论修复（6 条未解决）', pct:0, stage:'idle', running:false,
+      message:'仅处理未解决的 PR 评论；修复后状态会自动持续显示，不自动合并 PR。', summary:'', refreshLabel:'读取未解决讨论', actionLabel:'全部修复',
+      stages:['todo','todo','todo','todo'], progress:false, action:'discussion-start'
+    },
+    running: {
+      label:'讨论修复 · 修复中', name:'PR 讨论修复 · 修复中持续状态（v3.8.11 提案）',
+      desc:'场景分类②修复中：展示当前流程与「处理队列 / 已处理」两组，自动同步。',
+      points:['三条流程步骤（准备副本 → 修复模型 → 独立复审与回复）高亮当前阶段。','队列中每行只显示当前动作说明，运行中禁用勾选与修复按钮。'],
+      title:'PR 讨论修复（6 条 · 修复中）', pct:38, stage:'running', running:true,
+      message:'正在调用修复模型处理 6 条讨论，1.5s 自动同步，无需手动读取。',
+      summary:'自动同步中 · 已解决 2 · 修复中 1 · 排队中 3', refreshLabel:'自动同步中…', actionLabel:'正在修复讨论…',
+      stages:['done','active','todo','todo'], progress:true, action:''
+    },
+    verifying: {
+      label:'讨论修复 · 复审与回复', name:'PR 讨论修复 · 复审与逐条回复（v3.8.11 提案）',
+      desc:'场景分类②修复中（后半段）：复审与逐条回复，按结果分为三组。',
+      points:['仅「复审与回复中 / 已回复并解决 / 保持未解决」三组，结果直接落在原行。','未确认解决的讨论写明理由，不自动回复或强制解决。'],
+      title:'PR 讨论修复（6 条 · 回复解决中）', pct:78, stage:'verifying', running:true,
+      message:'提交 c71e4a9 已推送，正在逐条回复并标记解决讨论…',
+      summary:'自动同步中 · 已回复并解决 2 · 回复中 2 · 保持未解决 2', refreshLabel:'自动同步中…', actionLabel:'正在修复讨论…',
+      stages:['done','done','done','active'], progress:true, action:''
+    },
+    done: {
+      label:'讨论修复 · 完成态', name:'PR 讨论修复 · 完成态（v3.8.11 提案）',
+      desc:'场景分类③修复后：只剩「已回复并解决 / 保持未解决」两组，原因附在行内。',
+      points:['结果与讨论行一一对应，不必再点「读取未解决讨论」才看到成功与未解决。','「读取未解决讨论」仅用于重新向 GitHub 拉取最新列表。'],
+      title:'PR 讨论修复（2 条未解决）', pct:100, stage:'done', running:false,
+      message:'本次修复完成：4 条已回复并解决，2 条保持未解决（附理由）。',
+      summary:'已回复并解决 4 · 保持未解决 2（未自动合并 PR）', refreshLabel:'读取未解决讨论', actionLabel:'修复所选（2）',
+      stages:['done','done','done','done'], progress:true, action:''
+    }
+  };
+  var cfg = map[phase];
+  var threads = DISCUSSION_THREADS.map(function(t){
+    var st = t.states[phase];
+    return { id:t.id, path:t.path, line:t.line, author:t.author, body:t.body, status:st, detail:t.details[phase] };
+  });
+  var groups = [];
+  if (phase === 'idle') {
+    groups = [{ tone:'', title:'待处理讨论', threads:threads }];
+  } else if (phase === 'running') {
+    groups = [
+      { tone:'blue', title:'处理队列（修复中 / 排队中）', threads:threads.filter(function(t){ return t.status === 'running' || t.status === 'queued'; }) },
+      { tone:'green', title:'已处理', threads:threads.filter(function(t){ return t.status === 'resolved'; }) }
+    ];
+  } else if (phase === 'verifying') {
+    groups = [
+      { tone:'blue', title:'复审与回复中', threads:threads.filter(function(t){ return t.status === 'resolving'; }) },
+      { tone:'green', title:'已回复并解决', threads:threads.filter(function(t){ return t.status === 'resolved'; }) },
+      { tone:'amber', title:'保持未解决', threads:threads.filter(function(t){ return t.status === 'unresolved' || t.status === 'failed'; }) }
+    ];
+  } else {
+    groups = [
+      { tone:'green', title:'已回复并解决', threads:threads.filter(function(t){ return t.status === 'resolved'; }) },
+      { tone:'amber', title:'保持未解决', threads:threads.filter(function(t){ return t.status === 'unresolved' || t.status === 'failed'; }) }
+    ];
+  }
+  var flowNames = phase === 'idle'
+    ? ['读取讨论','勾选讨论','发起修复']
+    : ['准备副本','修复模型','独立复审与回复'];
+  var flowStates = phase === 'idle' ? ['done','todo','todo']
+    : (phase === 'running' ? ['done','active','todo']
+    : (phase === 'verifying' ? ['done','done','active'] : ['done','done','done']));
+  var discussion = {
+    title:cfg.title, desc:'仅处理未解决的 PR 评论：在隔离副本中修复并验证后，只回复和解决已确认修复的线程，不会自动合并；不确定时保持未解决。',
+    refreshLabel:cfg.refreshLabel, actionLabel:cfg.actionLabel, action:cfg.action,
+    running:cfg.running, progress:cfg.progress, pct:cfg.pct, stages:cfg.stages,
+    message:cfg.message, summary:cfg.summary, threads:threads, groups:groups,
+    category:phase === 'idle' ? 'before' : (phase === 'done' ? 'after' : 'during'),
+    flowNames:flowNames, flowStates:flowStates,
+    selected:phase === 'idle' ? 0 : (phase === 'done' ? 2 : 6)
+  };
+  var scenario = discussionBaseScenario(discussion);
+  scenario.label = cfg.label;
+  scenario.name = cfg.name;
+  scenario.desc = cfg.desc;
+  scenario.points = cfg.points;
+  return scenario;
+}
+Object.assign(DATA, {
+  discussion_idle:buildDiscussionScenario('discussion_idle','idle'),
+  discussion_running:buildDiscussionScenario('discussion_running','running'),
+  discussion_verifying:buildDiscussionScenario('discussion_verifying','verifying'),
+  discussion_done:buildDiscussionScenario('discussion_done','done')
+});
+/* 本地对话入口（v3.9.x 复用 DockPanel 的 local 模式）：沿用同一审查窗口骨架，
+   只换数据源/动作映射，不渲染 PR 讨论修复与 PR 专属按钮。 */
+DATA.local_dialog = Object.assign({}, DATA.passed, {
+  label:'本地对话 · 复用 Dock 窗口',
+  name:'本地工作区 · 复用 Dock 窗口',
+  desc:'普通对话顶部「代码审查」弹出窗口复用与 PR 详情相同的 CodexReviewDockPanel（mode:local）：代码审查 / 轮次与日志 / 模型设置、状态步骤条与轮次时间线；来源显示当前会话工作区与仓库路径。PR 讨论修复与 PR 专属动作不显示，打开只读取状态，不自动开始审查。',
+  local:true,
+  localWorkspace:'shop-api',
+  localRepo:'D:\\BaiduSyncdisk\\project\\DSH插件\\代码审查',
+  allowAdvisoryFix:false,
+  buttons:[ {label:'重新审查',cls:'primary',action:'local-restart'}, {label:'刷新状态',cls:'',action:'local-refresh'} ],
+  points:[
+    '普通对话顶部「代码审查」弹层内部直接复用 CodexReviewDockPanel（local 模式），结构、tab、状态徽标、步骤条、轮次时间线与问题区与「代码审查」页 PR 审查窗口一致。',
+    '本地来源区显示「当前工作区」及仓库路径输入/切换，保留会话 cwd 解析与 per-session 仓库覆盖；不显示「当前 PR」或 PR 链接。',
+    '本地只渲染开始/重新审查、终止/取消、刷新状态与 awaiting_merge 的两步合并确认；PR 讨论修复、暂停审查、更新分支、解决冲突、重试推送、一键修复建议等 PR-only 能力不显示也不调用 prApi。',
+    '「轮次与日志」「模型设置」复用同一 Dock 说明：本地 snapshot 缺 reviewRounds/fixRounds 时由 round/findings/summary 与 commits 在客户端派生；模型设置仍走共享 ModelSettings/config。'
+  ]
+});
+
+/* ================= 状态 ================= */
 const params = new URLSearchParams(location.search);
+const localMode = params.get('local') === '1';
 const state = {
-  cur: DATA[params.get('sc')] ? params.get('sc') : 'passed',
+  cur: localMode ? 'local_dialog' : (DATA[params.get('sc')] ? params.get('sc') : 'passed'),
   tab: params.get('tab') === 'logs' ? 'logs' : 'review',
   timelineOrder: params.get('order') === 'asc' ? 'asc' : 'desc',
   showAll: params.get('all') === '1',
@@ -1945,6 +2240,7 @@ const toastEl = document.getElementById('toast');
 const themeBtn = document.getElementById('themeBtn');
 const fixModal = document.getElementById('fixModal');
 const branchModal = document.getElementById('branchModal');
+const resolveConflictModal = document.getElementById('resolveConflictModal');
 
 function esc(s){
   return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -1993,6 +2289,14 @@ function openBranchModal(d){
 }
 function closeBranchModal(){
   branchModal.classList.add('hidden');
+}
+function openResolveConflictModal(){
+  resolveConflictModal.classList.remove('hidden');
+  const confirmBtn = resolveConflictModal.querySelector('[data-resolve-modal="confirm"]');
+  if (confirmBtn && confirmBtn.focus) confirmBtn.focus();
+}
+function closeResolveConflictModal(){
+  resolveConflictModal.classList.add('hidden');
 }
 
 /* ================= 渲染：代码审查 ================= */
@@ -2048,13 +2352,25 @@ function renderReview(d){
     [['desc', '倒序', '最新轮次在前'], ['asc', '正序', '最早轮次在前']].map(function(o){
       return '<button class="seg-btn' + (state.timelineOrder === o[0] ? ' active' : '') + '" type="button" data-sort="' + o[0] + '" aria-pressed="' + (state.timelineOrder === o[0]) + '" title="' + o[2] + '">' + o[1] + '</button>';
     }).join('') + '</span></span>';
-  html += '<div class="pr-row"><div class="pr-left">当前 PR:<span class="pr-name">strategy #57</span></div>' +
-          '<span class="badge ' + d.badge.tone + '">' + (d.badge.spin ? '<span class="spin"></span>' : '<span class="bdot"></span>') + esc(d.badge.text) + '</span></div>';
-  html += '<div class="source-box"><div class="s1">来源：当前页面 PR · 随 PR 切换自动重载</div><div class="s2">' + esc(PR_URL) + '</div></div>';
+  if (d.local) {
+    html += '<div class="pr-row"><div class="pr-left">当前工作区:<span class="pr-name">' + esc(d.localWorkspace || '本地工作区') + '</span></div>' +
+            '<span class="badge ' + d.badge.tone + '">' + (d.badge.spin ? '<span class="spin"></span>' : '<span class="bdot"></span>') + esc(d.badge.text) + '</span></div>';
+    html += '<div class="source-box"><div class="s1">来源：当前会话工作区 · 随会话切换自动重载</div><div class="s2">' + esc(d.localRepo || '') + '</div></div>';
+    html += '<div class="local-repo-row" data-local-repo="true"><label>仓库路径</label><input aria-label="仓库路径" value="' + esc(d.localRepo || '') + '" readonly /><button type="button" disabled>切换</button></div>';
+  } else {
+    html += '<div class="pr-row"><div class="pr-left">当前 PR:<span class="pr-name">strategy #57</span></div>' +
+            '<span class="badge ' + d.badge.tone + '">' + (d.badge.spin ? '<span class="spin"></span>' : '<span class="bdot"></span>') + esc(d.badge.text) + '</span></div>';
+    html += '<div class="source-box"><div class="s1">来源：当前页面 PR · 随 PR 切换自动重载</div><div class="s2">' + esc(PR_URL) + '</div></div>';
+  }
   if (d.conflict) {
     const c = d.conflict;
+    const canAutoUpdate = Array.isArray(d.branchUpdates) && d.branchUpdates.length > 0;
+    if (d.mergeability === 'conflicting' && !canAutoUpdate && !d.readOnly && !d.running) {
+      const label = d.resolving ? '<span class="spin"></span> 解决冲突中…' : '解决冲突';
+      html += '<div class="resolve-conflict-bar"><button class="btn primary" type="button" data-action="resolve-conflict"' + (d.resolving ? ' disabled aria-disabled="true"' : '') + '>' + label + '</button></div>';
+    }
     html += '<div class="conflict-banner ' + (c.tone || 'red') + '" role="alert">' +
-      '<span class="cb-ico">' + (c.tone === 'ok' ? '✓' : c.tone === 'warn' ? '!' : '✕') + '</span>' +
+      '<span class="cb-ico">' + (c.tone === 'run' ? '<span class="spin"></span>' : c.tone === 'ok' ? '✓' : c.tone === 'warn' ? '!' : '✕') + '</span>' +
       '<div><div class="cb-title">' + esc(c.title) + '</div>' +
       '<div class="cb-body">' + esc(c.body) + '</div>' +
       (c.meta ? '<div class="cb-meta">' + esc(c.meta) + '</div>' : '') + '</div></div>';
@@ -2071,7 +2387,57 @@ function renderReview(d){
   ordered.forEach(function(entry){
     html += entry.c.type === 'review' ? reviewCardHtml(entry.c, entry.idx, d) : fixCardHtml(entry.c);
   });
+  if (d.discussion && !d.local) html += renderDiscussions(d.discussion);
   return html;
+}
+
+/* ================= 渲染：PR 讨论修复持续状态 ================= */
+var DSC_STATUS_LABEL = {
+  waiting:'待处理', queued:'排队中', running:'修复中', resolving:'回复并解决中',
+  resolved:'已回复并解决', unresolved:'保持未解决', failed:'失败'
+};
+var DSC_STATUS_ICON = {
+  waiting:'•', queued:'…', running:'<span class="spin"></span>', resolving:'<span class="spin"></span>',
+  resolved:'✓', unresolved:'!', failed:'✕'
+};
+function renderDiscussions(d){
+  var html = '<div class="discussion-card" data-codex-review-discussions="true">';
+  html += '<div class="dsc-head"><span class="dsc-title">' + esc(d.title) + '</span>' +
+    '<button class="dsc-btn" type="button" data-discussion-action="refresh"' + (d.running ? ' disabled aria-disabled="true"' : '') + '>' + esc(d.refreshLabel) + '</button>' +
+    (d.actionLabel ? '<button class="dsc-btn primary" type="button" data-discussion-action="' + esc(d.action || 'start') + '"' + (d.running ? ' disabled aria-disabled="true"' : '') + '>' + esc(d.actionLabel) + '</button>' : '') +
+    '</div>';
+  html += '<div class="dsc-cats">' +
+    [['before','① 修复前'],['during','② 修复中'],['after','③ 修复后']].map(function(c){
+      return '<button type="button" class="dsc-cat' + (d.category === c[0] ? ' active' : '') + '" data-discussion-action="cat-' + c[0] + '">' + c[1] + '</button>';
+    }).join('') + '</div>';
+  html += '<div class="dsc-progress' + (d.pct === 100 ? ' done' : '') + '" data-codex-review-discussion-progress="true">' +
+    '<div class="dsc-progress-top"><span>' + (d.running ? '<span class="spin"></span> ' + esc(d.category === 'during' ? '自动同步当前流程' : '自动同步中') : '✓ ' + esc(d.category === 'after' ? '流程已结束，状态已保留' : '已就绪')) + '</span><span class="dsc-progress-pct">' + (d.category === 'before' ? '待开始' : d.pct + '%') + '</span></div>' +
+    '<div class="dsc-flow">' + d.flowNames.map(function(n, i){
+      return (i ? '<span class="dsc-flow-arrow">→</span>' : '') + '<span class="dsc-flow-step ' + d.flowStates[i] + '">' + esc(n) + '</span>';
+    }).join('') + '</div>' +
+    (d.message ? '<div class="dsc-msg" role="status">' + esc(d.message) + '</div>' : '') +
+    '</div>';
+  html += '<div class="dsc-groups">';
+  d.groups.forEach(function(g){
+    if (!g.threads.length) return;
+    html += '<div class="dsc-group" data-codex-review-discussion-group="' + esc(g.title) + '">' +
+      '<div class="dsc-group-head ' + esc(g.tone) + '"><span>' + esc(g.title) + '</span><span class="dsc-group-count">' + g.threads.length + ' 条</span></div>' +
+      '<div class="dsc-group-body">';
+    g.threads.forEach(function(t){
+      var checked = !d.running && (t.status === 'unresolved' || t.status === 'failed');
+      html += '<div class="dsc-row" data-codex-review-discussion-thread="' + esc(t.id) + '" data-status="' + esc(t.status) + '">' +
+        '<input type="checkbox"' + (d.running ? ' disabled' : '') + (checked ? ' checked' : '') + ' />' +
+        '<div class="dsc-row-body">' +
+        '<div class="dsc-row-meta"><span class="dsc-path">' + esc(t.path) + (t.line ? ':' + t.line : '') + '</span> · ' + esc(t.author) + '</div>' +
+        '<div class="dsc-row-text">' + esc(t.body) + '</div>' +
+        (t.detail && d.category !== 'before' ? '<div class="dsc-row-note">' + esc(t.detail) + '</div>' : '') +
+        '</div></div>';
+    });
+    html += '</div></div>';
+  });
+  html += '</div>';
+  if (d.summary) html += '<div class="dsc-summary">' + esc(d.summary) + '</div>';
+  return html + '</div>';
 }
 
 /* ================= 渲染：审查日志 ================= */
@@ -2136,10 +2502,11 @@ function renderSide(d){
       '<li><b>手动修复建议</b>：只处理选中的一条非阻塞建议，无论从哪一轮卡片点击，都是针对同一问题编号的当前状态、基于最新提交；同一任务与历史继续。状态 建议 → 修复中 → 待复审 → 复审未再报告则已解决，仍报告则回到「建议」并注明「已尝试手动修复」，此时各轮卡片都显示「再次修复」。任务正在自动修复或等待复审时不显示按钮，避免并发操作；默认不会自动修所有建议，也不会自动合并 PR。</li>' +
       '<li><b>一键修复全部建议</b>：当审查通过、没有待处理阻塞问题且最新一轮有至少 2 条可修复的非阻塞建议时，底部提供「修复全部建议（N 条）」。确认框列出全部目标编号与标题；确认后一次修复、一次测试、一次提交推送、只做一轮复审，同一任务与问题编号继续。若部分建议仍被报告，仅这些建议回到「建议 · 非阻塞」并可再次修复；推送失败或复审未完成不会标为已解决。</li>' +
       '<li><b>修复问题（v3.7.0 需求变更）</b>：只要存在未解决的阻塞问题（台账 open/still_open 的阻塞项）且非只读，底部就显示主按钮「修复问题」，不再受自动修复轮次预算或单任务 10 轮上限约束。点击后沿用最新一轮审查结论，一次修复全部未解决阻塞问题，推送后做一轮复审，复审后无论结果如何都停下等待用户再次点击——修好了停在「审查通过」，仍有阻塞则停在「待修复」且按钮继续可用。不重新调用审查模型、不新建任务、不追加预算，问题编号与历史轮次保持不变；只读时不显示。自动修复循环的单任务 10 轮预算规则仍保留，但不再限制用户手动点击「修复问题」。</li>' +
-      '<li><b>冲突感知与更新分支（v3.8.0 方案A，v3.8.6 修正）</b>：仅当 Forge 的 branchUpdates 非空、且非 running、非 readOnly 时显示「更新分支」按钮；点击后经二次确认选择 merge / rebase，复用 ctx.forge.updateBranch(ref, {method, headSha}) 同步 base。mergeability=conflicting 且 branchUpdates 为空表示真内容冲突，平台不支持自动更新分支，此时不显示「更新分支」，改为「打开 PR 页面」引导人工解决后「刷新状态」。headSha 校验过期/远端漂移时提示刷新；Forge 自动合并失败（真冲突）引导人工解决；成功后引导「重新审查」。不自动解冲突内容、不 force push、不自动合并 PR；自动修复循环 10 轮预算与 v3.7.0「修复问题」语义不变。只读或旧快照无字段时不显示按钮。「审查通过」只代表代码审查结论，不等于 Git 合并状态；人工解决冲突后点「刷新状态」，即使 head 未变也必须重新同步 Forge 的 mergeability / branchUpdates 并收起过期冲突横幅，不重跑模型审查、不重置 10 轮预算（v3.8.6 补强，场景「真冲突 · 刷新后已解决」）。</li>' +
+      '<li><b>冲突感知与更新分支（v3.8.0 方案A，v3.8.6 / v3.8.7 补强）</b>：仅当 Forge 的 branchUpdates 非空、且非 running、非 readOnly 时显示「更新分支」按钮；点击后经二次确认选择 merge / rebase，复用 ctx.forge.updateBranch(ref, {method, headSha}) 同步 base。mergeability=conflicting 且 branchUpdates 为空表示真内容冲突，在冲突提示上方显示「解决冲突」按钮（横幅只保留「⚠ 与 main 有冲突」）；点击后确认 → 进行中 → 本地合并 base 并普通推送（不 force push）→ 自动复审，失败可重试。headSha 校验过期/远端漂移时提示刷新；Forge 自动合并失败（真冲突）引导人工解决；成功后引导「重新审查」。不自动合并 PR；自动修复循环 10 轮预算与 v3.7.0「修复问题」语义不变。只读或旧快照无字段时不显示按钮。「审查通过」只代表代码审查结论，不等于 Git 合并状态；人工解决冲突后点「刷新状态」，即使 head 未变也必须重新同步 Forge 的 mergeability / branchUpdates 并收起过期冲突横幅，不重跑模型审查、不重置 10 轮预算（v3.8.6 补强，场景「真冲突 · 刷新后已解决」）。</li>' +
       '<li><b>已确认无需修改（v3.8.4 缺陷修复）</b>：修复模型发现原阻塞问题在当前文件中已解决/属误报并返回空 edits + noFixNeeded:true + resolvedFindings + 证据摘要时，runDshFix 不再抛「DSH 模型未提出可应用的代码修改」；runPrJob 按证据把确认的问题收口为 resolved（lastFixMode=no_fix_needed、noFixReason=summary、resolvedByRound=本轮），修复卡与审查卡均显示「已确认无需修改：<证据摘要>」，审查记录摘要显示「其中 N 项经模型确认无需修改」。全部确认时 client.js 对 fixRounds[].status=no_fix_needed 显示绿色「已确认无需修改」状态卡与「无需推送」标签，fixRecord.status=no_fix_needed、pushed=false、job.status=clean、error=null，不推送、不追加复审、无红色错误横幅、不显示「修复问题」按钮，正常发布审查说明；部分确认时其余问题回到 open 并收口 blocked 且给出明确提示；普通空 edits（不带 noFixNeeded）仍按真实缺陷报错；check-fix-service.js 检查失败修复流程暂不适用。</li>' +
       '<li><b>重试复审（v3.8.5 手动修复复审 model_busy）</b>：手动修复已推送但复审因 DSH 模型繁忙（model_busy / 429 code 14003）失败时，修复提交保留、建议保持非阻塞、不新建任务、不消耗自动修复轮次预算；底部显示「重试复审」主按钮，沿用已推送提交只重跑一轮复审，仍繁忙时按钮继续可用，可等待约 1 分钟或切换低负载模型后重试；只读状态不显示。</li>' +
       '<li><b>重新推送（v3.6.11 需求调整）</b>：当①自动修复因推送失败停止（`push_failed`），或②手动定向修复推送失败但任务保持 `clean`、最近一轮有未推送的本地修复检查点（`mode:manual_advisory` + `status:push_failed` + `pushed:false` + `commitSha`）时，底部提供主按钮「重新推送」。点击后在同一任务内继续，复用保留的本地提交，不重新调用模型、测试或重新克隆：先获取远端最新提交，若远端领先则把本地修复提交变基到远端最新，再用普通推送（不使用 force）推送；成功后自动修复进入下一轮复审，手动定向修复仅执行一轮定向复审、不进入自动修复循环、不改动其他建议。变基冲突或再次推送失败时，自动中止变基并恢复本地修复提交，自动修复保持「推送失败」、手动修复保持 `clean` 与非阻塞建议，均允许再次重试。推送或复审期间禁用主按钮，防止重复触发；「重新审查」仍保留为次按钮（会丢弃本地未推送提交，需二次确认）。</li>' +
+      '<li><b>讨论修复按场景分类持续显示（v3.8.11 原型提案）</b>：卡片按「① 修复前 / ② 修复中 / ③ 修复后」三个场景分类组织，每类只展示相关流程（3 步高亮当前阶段）与 1–3 个结果分组（如「处理队列 / 已处理」「已回复并解决 / 保持未解决」），不堆叠零散状态徽标；每条讨论行内显示当前动作或未解决理由。后端每步持久化 threadStatus，面板 1.5s 轮询自动同步，刷新页面也能恢复；「读取未解决讨论」仅用于重新拉取 GitHub 列表，运行中禁用勾选与修复按钮，不自动合并 PR。</li>' +
       '<li><b>默认密度</b>：全部轮次默认展开，单张卡片可折叠（仅本次前端会话）；修复卡只展示事实摘要与提交/测试/推送标签，不展开模型原文。</li>' +
       '<li><b>日志入口</b>：默认「关键事件」；可切「含技术输出」展开全部并隐藏单事件按钮，也可单条展开「技术详情」。</li>' +
       '<li><b>PR 评论区同步（已确认提前至本期）</b>：评论使用与面板相同的问题结果表 + 逐轮记录；推送失败写明原因、本地提交 sha 与尚未复审。</li>' +
@@ -2181,8 +2548,10 @@ function render(){
     const trueConflict = d.mergeability === 'conflicting' && !canAutoUpdate;
     const branchBtn = canAutoUpdate && !d.readOnly && !d.running
       ? '<button class="btn primary wide" type="button" data-action="update-branch">↻ 更新分支</button>'
-      : (trueConflict ? '<button class="btn wide" type="button" data-action="open-pr-conflict">↗ 打开 PR 页面</button>' : '');
-    footEl.innerHTML = batchBtn + branchBtn + d.buttons.map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '"' + (b.disabled ? ' disabled aria-disabled="true"' : '') + '>' + esc(b.label) + '</button>'; }).join('');
+      : '';
+    const localActionAllowed = { 'local-restart':1, 'local-refresh':1 };
+    const buttonsHtml = (d.buttons || []).filter(function(b){ return !d.local || localActionAllowed[b.action]; }).map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '"' + (b.disabled ? ' disabled aria-disabled="true"' : '') + '>' + esc(b.label) + '</button>'; }).join('');
+    footEl.innerHTML = (d.local ? '' : batchBtn + branchBtn) + buttonsHtml;
   } else {
     paneEl.innerHTML = renderLogs(d);
     footEl.classList.add('hidden');
@@ -2210,9 +2579,13 @@ function showToast(msg){
 document.addEventListener('click', function(e){
   if (e.target === fixModal) { closeFixModal(); return; }
   if (e.target === branchModal) { closeBranchModal(); return; }
-  const t = e.target.closest ? e.target.closest('[data-sc],[data-tab],[data-card],[data-tech],[data-all],[data-sort],[data-action],[data-fix],[data-modal],[data-branch-modal],#themeBtn') : null;
+  if (e.target === resolveConflictModal) { closeResolveConflictModal(); return; }
+  const t = e.target.closest ? e.target.closest('[data-sc],[data-tab],[data-card],[data-tech],[data-all],[data-sort],[data-action],[data-discussion-action],[data-fix],[data-modal],[data-branch-modal],#themeBtn') : null;
   if (!t) return;
   const d = DATA[state.cur];
+  if (d.local && t.dataset.action === 'local-restart') { showToast('原型演示：重新审查当前本地工作区（只读演示，不调用真实模型）'); return; }
+  if (d.local && t.dataset.action === 'local-refresh') { showToast('原型演示：已刷新本地审查状态（只读演示）'); return; }
+  if (d.local && t.dataset.action === 'settings') { showToast('原型演示：模型设置复用共享 ModelSettings 面板'); return; }
   if (t.id === 'themeBtn') {
     const dark = document.documentElement.getAttribute('data-theme') === 'dark';
     document.documentElement.setAttribute('data-theme', dark ? '' : 'dark');
@@ -2318,6 +2691,7 @@ document.addEventListener('click', function(e){
     return;
   }
   if (t.dataset.action === 'update-branch') { openBranchModal(d); return; }
+  if (t.dataset.action === 'resolve-conflict') { openResolveConflictModal(); return; }
   if (t.dataset.action === 'open-pr-conflict') {
     state.cur = 'branch_conflict_resolved'; state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
     render();
@@ -2356,6 +2730,53 @@ document.addEventListener('click', function(e){
     showToast('原型演示：ctx.forge.updateBranch(ref, {method:' + method + ', headSha:' + sha + '}) 成功，请点击「重新审查」');
     return;
   }
+  if (t.dataset.resolveModal === 'cancel') { closeResolveConflictModal(); return; }
+  if (t.dataset.resolveModal === 'confirm') {
+    closeResolveConflictModal();
+    clearRetryTimers();
+    state.cur = 'branch_conflict_resolving'; state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+    render();
+    showToast('正在解决冲突：本地合并 base 中…');
+    retryTimers.push(setTimeout(function(){
+      if (state.cur !== 'branch_conflict_resolving') return;
+      state.cur = 'branch_conflict_resolve_success'; render();
+      showToast('解决冲突完成：已普通推送并自动复审通过（不 force push）');
+    }, 1500));
+    return;
+  }
+  if (t.dataset.discussionAction) {
+    var da = t.dataset.discussionAction;
+    if (da === 'refresh') {
+      showToast('原型演示：状态已通过 1.5s 轮询自动同步，无需手动点「读取未解决讨论」');
+      return;
+    }
+    if (da === 'cat-before' || da === 'cat-during' || da === 'cat-after') {
+      clearRetryTimers();
+      state.cur = da === 'cat-before' ? 'discussion_idle' : (da === 'cat-during' ? 'discussion_running' : 'discussion_done');
+      state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+      render();
+      return;
+    }
+    if (da === 'start' || da === 'discussion-start') {
+      clearRetryTimers();
+      state.cur = 'discussion_running'; state.tab = 'review'; state.openTech.clear(); state.collapsed.clear();
+      render();
+      showToast('已发起讨论修复：状态将自动持续显示，不需要再点读取');
+      retryTimers.push(setTimeout(function(){
+        if (state.cur !== 'discussion_running') return;
+        state.cur = 'discussion_verifying'; render();
+        showToast('自动同步：已推送修复提交，进入独立复审与逐条回复');
+        retryTimers.push(setTimeout(function(){
+          if (state.cur !== 'discussion_verifying') return;
+          state.cur = 'discussion_done'; render();
+          showToast('自动同步：修复完成，4 条已解决、2 条保持未解决（结果已在各行显示）');
+        }, 1800));
+      }, 1800));
+      return;
+    }
+    showToast('原型演示：讨论修复按钮不执行真实操作');
+    return;
+  }
   if (t.dataset.action === 'demo') { showToast('原型演示：按钮不执行真实操作'); return; }
   if (t.dataset.action === 'settings') { showToast('原型演示：模型设置沿用现有面板'); return; }
 });
@@ -2371,6 +2792,7 @@ document.addEventListener('change', function(e){
 
 document.addEventListener('keydown', function(e){
   if (e.key === 'Escape' && !fixModal.classList.contains('hidden')) closeFixModal();
+  if (e.key === 'Escape' && !resolveConflictModal.classList.contains('hidden')) closeResolveConflictModal();
   if (e.key === 'Escape' && !branchModal.classList.contains('hidden')) closeBranchModal();
 });
 

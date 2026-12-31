@@ -576,7 +576,10 @@ test('dock panel never reads a top-level const before its declaration (no render
     const pattern = new RegExp('(?<![.\\w$])' + name.replace(/\$/g, '\\$') + '\\b(?!\\s*:)');
     for (let i = start + 1; i < line - 1; i += 1) {
       if (lines[i].trim().startsWith('//')) continue;
-      if (pattern.test(lines[i])) {
+      // Strip quoted string literals so status names such as 'running' are not mistaken
+      // for reads of a later `const running = ...` declaration.
+      const code = lines[i].replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g, "''");
+      if (pattern.test(code)) {
         violations.push(`${name} declared at line ${line} but read at line ${i + 1}: ${lines[i].trim().slice(0, 120)}`);
         break;
       }
@@ -641,18 +644,108 @@ test('prototype demonstrates one-click fix for all advisories with a single fix 
   assert.match(prototype, /<li><b>一键修复全部建议<\/b>/);
 });
 
-test('dock panel hides update-branch when Forge offers no branch update methods and guides manual conflict resolution', () => {
+test('dock panel offers resolve-conflict above the banner when Forge offers no branch update methods', () => {
   const panelStart = source.indexOf('function CodexReviewDockPanel(');
   const panelEnd = source.indexOf('return {', panelStart);
   const panel = source.slice(panelStart, panelEnd);
   assert.match(panel, /const dockHasBranchUpdate = dockBranchUpdates\.length > 0;/);
   assert.match(panel, /const dockHasTrueConflict = dockPrInfo\.mergeability === 'conflicting' && dockBranchUpdates\.length === 0;/);
   assert.match(panel, /if \(!dockCanUpdateBranch \|\| dockBranchUpdates\.length === 0\) return;/);
+  assert.match(panel, /const dockShowResolveConflict = Boolean\(snapshot\) && snapshot\.readOnly !== true/);
+  assert.match(panel, /'data-codex-review-resolve-conflict-bar': 'true'/);
+  assert.match(panel, /'data-codex-review-action': 'resolve-conflict'/);
   assert.match(panel, /'data-codex-review-action': 'open-pr-conflict'/);
-  assert.match(panel, /当前平台未提供自动更新分支方式，请到 PR 页面或本地人工解决冲突/);
+  assert.match(panel, /本地合并 base 并普通推送，完成后自动复审。/);
+  assert.match(panel, /刷新状态或打开 PR 页面查看最新合并状态。/);
   assert.doesNotMatch(panel, /const dockHasBranchUpdate = dockPrInfo\.mergeability === 'conflicting'/);
   assert.doesNotMatch(panel, /: \['merge'\];/);
-  const updateButtonPos = panel.indexOf("'data-codex-review-action': 'update-branch'");
+  const resolveButtonPos = panel.indexOf("'data-codex-review-action': 'resolve-conflict'");
   const conflictButtonPos = panel.indexOf("'data-codex-review-action': 'open-pr-conflict'");
-  assert.ok(updateButtonPos > 0 && conflictButtonPos > updateButtonPos, 'conflict banner should offer manual PR link after bottom branch actions');
+  assert.ok(resolveButtonPos > 0 && conflictButtonPos > resolveButtonPos, 'resolve-conflict button should appear above the conflict banner');
+});
+
+test('dock panel separates PR discussion fix into before/during/after states with step progress', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  assert.match(panel, /'data-codex-review-discussion-phase': discussionCategory/);
+  assert.match(panel, /const discussionCategory = discussionCategoryChoice \|\| \(/);
+  assert.match(panel, /\[\['before', '修复前'\], \['during', '修复中'\], \['after', '修复后'\]\]/);
+  assert.match(panel, /'data-codex-review-discussion-steps': 'true'/);
+  assert.match(panel, /discussionStepLabels\.map\(\(label, index\)/);
+  assert.match(panel, /'data-codex-review-discussion-thread-status': 'waiting'/);
+  assert.match(panel, /'data-codex-review-discussion-thread-status': status/);
+  assert.match(panel, /'data-codex-review-discussion-results': 'true'/);
+  assert.match(panel, /已回复并解决（\$\{resolvedRows\.length\}）/);
+  assert.match(panel, /保持未解决（\$\{unresolvedRows\.length\}）/);
+  assert.match(panel, /discussionRunning \? '自动同步中…'/);
+  const beforePos = panel.indexOf("discussionCategory === 'before' ? (");
+  const duringPos = panel.indexOf("discussionCategory === 'during' ? h('div', { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 } },");
+  const afterPos = panel.indexOf("discussionCategory === 'after' ? (() => {");
+  assert.ok(beforePos > 0 && duringPos > beforePos && afterPos > duringPos, 'discussion phases should render in order');
+});
+
+test('dock panel reloads discussions into selectable before state and resets phase on status transition', () => {
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  const panel = source.slice(panelStart, panelEnd);
+  assert.match(panel, /const prevDiscussionStatusRef = useRef\(null\);/);
+  assert.match(panel, /if \(prev && curr && prev !== curr\) setDiscussionCategoryChoice\(null\);/);
+  assert.match(panel, /const discussionCurrentStep = Number\(discussionProgress\?\.step\) \|\| 1;/);
+  assert.match(panel, /const threadMap = new Map\(discussionThreads\.map\(/);
+  const loadPos = source.indexOf('const loadDiscussions =');
+  const resetPos = source.indexOf("setDiscussionCategoryChoice('before')", loadPos);
+  const controlPos = source.indexOf('const controlFixDiscussions =');
+  assert.ok(loadPos > 0 && resetPos > loadPos && resetPos < controlPos, 'reload should reset category to before');
+  assert.match(source.slice(controlPos, controlPos + 600), /setDiscussionCategoryChoice\(null\)/, 'starting fix should resume automatic phase tracking');
+});
+
+test('prototypes show the local conversation review reusing DockPanel local mode without PR-only capabilities', () => {
+  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  assert.match(prototype, /DATA\.local_dialog = Object\.assign\(\{\}, DATA\.passed, \{/);
+  assert.match(prototype, /local:true,/);
+  assert.match(prototype, /localWorkspace:'shop-api'/);
+  assert.match(prototype, /localRepo:'D:\\\\BaiduSyncdisk\\\\project\\\\DSH插件\\\\代码审查'/);
+  assert.match(prototype, /来源：当前会话工作区 · 随会话切换自动重载/);
+  assert.match(prototype, /<div class="local-repo-row" data-local-repo="true"><label>仓库路径<\/label><input aria-label="仓库路径"/);
+  assert.match(prototype, /const localMode = params\.get\('local'\) === '1';/);
+  assert.match(prototype, /cur: localMode \? 'local_dialog' :/);
+  assert.match(prototype, /if \(d\.discussion && !d\.local\) html \+= renderDiscussions\(d\.discussion\);/);
+  assert.match(prototype, /const localActionAllowed = \{ 'local-restart':1, 'local-refresh':1 \};/);
+  assert.match(prototype, /footEl\.innerHTML = \(d\.local \? '' : batchBtn \+ branchBtn\) \+ buttonsHtml;/);
+  assert.match(prototype, /local-restart/);
+  assert.match(prototype, /local-refresh/);
+  assert.doesNotMatch(prototype.slice(prototype.indexOf('DATA.local_dialog ='), prototype.indexOf('/* ================= 状态')), /discussion:|PR 讨论修复：|fix-blocking|retry-push|fix-all|update-branch|resolve-conflict|pause|resume/);
+  const embedded = fs.readFileSync(new URL('../docs/原型.html', import.meta.url), 'utf8');
+  const templateStart = embedded.indexOf('<template id="proto-rounds">');
+  const templateEnd = embedded.indexOf('</template>', templateStart);
+  const roundsTemplate = embedded.slice(templateStart, templateEnd);
+  assert.match(roundsTemplate, /DATA\.local_dialog = Object\.assign\(\{\}, DATA\.passed, \{/);
+  assert.match(roundsTemplate, /const localMode = params\.get\('local'\) === '1';/);
+  assert.match(roundsTemplate, /<button class="tab" type="button" role="tab" data-tab="logs" id="tabLogs"><span class="dot hollow"><\/span>轮次与日志/);
+});
+
+test('normal conversation trigger opens a single local workspace review dialog', () => {
+  assert.match(source, /function createTrigger\(Panel, DockPanel\)/);
+  const triggerStart = source.indexOf('function createTrigger(Panel, DockPanel)');
+  const dialogStart = source.indexOf('function CodexReviewConversationDialog(props)');
+  const trigger = source.slice(triggerStart, dialogStart);
+  assert.match(trigger, /ReactDOM\.createPortal\(h\(CodexReviewConversationDialog, \{/);
+  assert.match(trigger, /Panel,\n\s*DockPanel,\n\s*sessionCwd,/);
+  assert.match(source, /const Trigger = createTrigger\(Panel, DockPanel\);/);
+  const dialogEnd = source.indexOf('function writeStoredPrUrl', dialogStart);
+  const dialog = source.slice(dialogStart, dialogEnd);
+  assert.match(dialog, /h\(DockPanel, \{ key: sessionId, mode: 'local', sessionId, sessionCwd, embedded: true \}\)/);
+  assert.match(dialog, /const DockPanel = props\.DockPanel \|\| props\.Panel;/);
+  assert.match(dialog, /'data-codex-review-dialog': 'conversation'/);
+  assert.doesNotMatch(dialog, /data-codex-review-dialog-mode|PR 审查窗口|打开 PR|prUiStore\.getSelected/);
+  assert.match(dialog, /本地工作区审查 · PR 审查请前往「代码审查」页/);
+});
+
+test('conversation panel supports embedded rendering with session-scoped cwd', () => {
+  const panelStart = source.indexOf('return function CodexReviewPanel(props)');
+  const panel = source.slice(panelStart, panelStart + 1200);
+  assert.match(panel, /const embedded = Boolean\(props && props\.embedded\);/);
+  assert.match(source, /if \(embedded\) return h\(React\.Fragment, null, children\);/);
+  assert.match(source, /let sessionId = String\(\(props && props\.sessionId\) \|\| ''\);/);
 });

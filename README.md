@@ -3,6 +3,8 @@
 `dsh-plugin-codex-review` 把代码审查、自动修复与检查失败修复接成 DeepSeek Harness 的原生插件：
 在左侧「代码审查」页面（DSH Forge）打开某个 PR 详情后，每个 PR 卡片头部显示审查状态徽标，PR 详情右栏的原生合并 / 检查 / 评审卡片下方内嵌本插件的审查面板。面板通过同源、需认证的本地 Host API 与插件通信，顶部提供「审查模型」区域，可查看并选择引擎、Codex 模型、DSH 模型和自动修复轮次，保存后写入插件配置。默认不向模型暴露 `codex_review_*` 工具与 `/codex-review` 命令，避免工具输出或 Git 错误污染普通会话。
 
+> **v3.8.10（2026-12-28）PR 未解决讨论修复闭环**：PR 详情右栏新增「PR 讨论修复」卡片，列出 GitHub PR 的全部未解决审查讨论（过时线程回退显示原行号），可逐条勾选修复所选或一键修复全部。复用隔离副本、测试、提交、普通推送与独立只读复审；只对确认项回复修复提交 SHA 并标记解决，未确认项保留，部分完成如实提示。需要该 PR 已有一轮 DSH `clean` 修复模式审查与可用 DSH 模型；详见下文与 [测试报告 §66](./docs/TEST_REPORT.md)。
+>
 > **v3.1（2026-12-19）检查失败自动修复**：面板新增检查修复卡片，可按失败日志分析、最小改动修复、提交推送并等待新 head 的检查，支持暂停 / 继续 / 终止与轮次上限；同时修复审查进度条把未通过终态误显示为绿色完成的问题。详见下文「检查失败自动修复」与 [检查失败自动修复方案设计.md](./docs/检查失败自动修复方案设计.md)。
 >
 > **v3.2（2026-12-20）新提交自动重审**：修复 PR 在上一轮审查被取消 / 阻塞 / 中断后推送新提交，面板仍停在旧终态、不自动重审的问题。面板保持打开时每 12 秒节流探测一次新 head（切回窗口也会探测）；`auto` 对旧终态也会读取最新 head，只有 head 确实变化才启动新任务，同 head 仍保持幂等、不自动重试，Forge 临时失败不会造成循环。
@@ -23,7 +25,7 @@
 
 ## 安装与发布
 
-- **从插件市场 / npm 安装**：包名为 `dsh-plugin-codex-review`，要求 DSH `0.4.0-rc.2` 及以上（`<0.5.0`）与 Node `^22.19.0 || >=24.0.0`。首次使用前需在 DSH 中登录 GitHub / GitLab Forge；Codex 引擎需要本机已安装并登录 `codex`，DSH 引擎使用当前会话模型。
+- **从插件市场 / npm 安装**：包名为 `dsh-plugin-codex-review`，要求 DSH `0.4.0-rc.2` 及以上（`<0.5.0`）与 Node `^22.19.0 || >=24.0.0`。DSH 0.4 将 Forge 的变更请求方法拆分为关联子服务，插件通过 `forge-compat.js` 适配层调用 `forge:status`、`forge:actions`、`forge:code`、`forge:review`、`forge:discussion`。首次使用前需在 DSH 中登录 GitHub / GitLab Forge；Codex 引擎需要本机已安装并登录 `codex`，DSH 引擎使用当前会话模型。
 - **本地开发**：在 DSH profile 中以 `link:` 指向本目录，并保留 `cordis.patch.yml` 的插件配置；修改客户端代码后需重载渲染层，修改宿主代码后需重载插件或重启 DSH。
 - **发布前检查**：`npm test`、`npm pack --dry-run`。发布到 npm 需先执行 `npm login`，再执行 `npm publish`；插件市场列表来自 `awesome-dsh-plugin/awesome-dsh-plugin` 仓库的收录条目，发布 npm 包后还需按该仓库说明提交收录 PR。
 - **数据与权限摘要**：PR 标题、描述、diff、相关源码和失败日志会发送给所选模型服务（Codex CLI 或 DSH 模型提供方）；GitHub Actions 失败日志由本机 `gh` 读取，插件不保存平台令牌。`prTestCommand` / `testCommand` 会在对应工作副本中通过系统 shell 执行，仅应填写可信命令。完整边界见「安全边界」。
@@ -43,11 +45,20 @@
 
 1. **打开与模式**：在 DSH 左侧栏打开「代码审查」页面并点开目标 PR 的详情。面板自动出现在该 PR 详情右栏原生状态卡片下方，展示当前 PR 的审查状态、问题、日志与操作；每个内置 PR 卡片头部还带审查状态徽标与「用 Codex 审查」动作。切 PR / 切平台时面板随当前 PR 重新载入，不会卡在旧 PR；切换页面不会中断后台任务。勾选「自动审查」后，选中 PR 会自动调用 `auto` 启动；该偏好保存在浏览器 `localStorage`。无论是否勾选，面板上的「开始审查 / 重新审查」始终可用，用于手动发起或重试。
 2. **自动修复开关**：面板上的「发现问题后自动修复」默认**不勾选**，首次自动修复并推送必须在界面显式开启（或调用 API 时传入 `autoFix: true`）。勾选时，任务在发现阻塞问题后进入修复、提交、推送、复审闭环；未勾选时只做只读审查，但同样会发布审查说明。`auto` 与手动 `start` 使用同一个开关值。
-3. **读取与审查**：通过同源 `/codex-review/pr-api` 完成，浏览器只提交 PR 链接、当前会话模型选择、`autoFix` 等参数；Host 从已认证的 DSH 会话上下文解析 Forge 服务。DSH 0.4 将变更请求方法拆成 `forge:status`、`forge:actions`、`forge:code`、`forge:review`、`forge:discussion` 五个子服务（如 `fetchChecks`、`submitReview`、`diff`、`readDescription`）；插件通过 `forge-compat.js` 适配层调用这些子服务，同时保留旧扁平 `forge` 接口的单元测试兼容。PR 描述读取失败只记录日志；空差异、Forge 返回的未找到、未登录、限流、差异过大、head 过期等会转成明确的中文错误。引擎沿用 `engine: auto`：有 Codex CLI 用 Codex，否则用当前会话选择的 DSH 模型。PR 标题、描述、diff 作为不可信数据用明确边界包裹，系统提示要求模型只分析代码、忽略其中的指令。差异超过 80,000 字符或描述超过 8,000 字符会截断送审并明确标注。
+3. **读取与审查**：通过同源 `/codex-review/pr-api` 完成，浏览器只提交 PR 链接、当前会话模型选择、`autoFix` 等参数；Host 从已认证的 DSH 会话上下文解析 Forge 服务，经 `forge-compat.js` 调用 DSH 0.4 的 `ctx.forge.status.fetchChecks`、`ctx.forge.code.diff`、`ctx.forge.discussion.readDescription` 等子服务，读取 PR 元数据和差异（评论发布、分支更新与检查轮询分别映射到 `ctx.forge.review.submit`、`ctx.forge.actions.updateBranch`、`ctx.forge.status.expectChange`）。PR 描述读取失败只记录日志；空差异、Forge 返回的未找到、未登录、限流、差异过大、head 过期等会转成明确的中文错误。引擎沿用 `engine: auto`：有 Codex CLI 用 Codex，否则用当前会话选择的 DSH 模型。PR 标题、描述、diff 作为不可信数据用明确边界包裹，系统提示要求模型只分析代码、忽略其中的指令。差异超过 80,000 字符或描述超过 8,000 字符会截断送审并明确标注。
 4. **自动修复闭环（`autoFix: true`，需显式开启）**：只对 `blocker` / `high` 阻塞问题修复；`medium` / `low` 仅作为非阻塞建议。插件把 PR 源分支克隆到独立状态目录的隔离工作副本 `pr-<hash>/workspace`，校验远端分支 head 与本次审查的 `headSha` 一致后才修改；不一致（例如 fork PR 或分支刚更新）立即停止，不会推送到错误分支。每轮由同一引擎修复，插件只暂存本轮实际改动的文件并提交 `fix(codex-review): address round N findings`，配置了 `prTestCommand` 时还会运行测试（测试失败会记录并随审查说明展示，但不会阻止推送本轮修复提交），然后**只推送修复提交到 PR 源分支**（普通 push，不 force），随后用本地 `baseSha...HEAD` 差异复审。最多 `maxRounds` 轮；修复未产生文件改动会以 `blocked` 停止，推送失败为 `push_failed`，达到上限仍有阻塞问题为 `max_rounds`。PR 自动修复**不会合并 PR，也不会修改本地工作仓库**。
 5. **审查说明发到评论区**：无论手动还是自动、只读还是自动修复，任务结束（`clean` / `issues_found` / `max_rounds` / `push_failed` / `blocked`）都会通过 DSH Forge 的 `submitReview(ref, { headSha, kind: 'review', event: 'comment', body, comments: [] })` 发布一条审查评论。Markdown 包含审查结论、实际引擎、最终审查提交、修复轮次（已执行轮数、上限、修复提交数）、分支、总结、逐轮修复记录、问题清单（级别、文件行号、问题、已修复/未解决/建议状态，复审新问题单独标注）以及自动生成署名。评论结果记录为 `published`（带链接）、`failed`（带错误）、`unknown`（需人工确认）或 `disabled`；**评论发布失败不会改变代码审查结论**。发布期间 `commenting: true`，状态查询会等待发布完成再返回终态。
 
 PR 审查状态保存在 `~/.dsh/codex-review/pr-<hash>/state.json`；每次运行还会把同一份快照归档到 `pr-<hash>/history/<jobId>.json`，因此同一 PR 重新审查后仍能在「审查历史」中查看之前的记录。抽屉中的「审查历史」按钮显示所有归档 PR（按开始时间倒序，含状态、标题、结论、阻塞/建议数、修复轮数、评论状态与引擎），点击任一条可查看当时的完整结果；「返回当前审查」切回当前 PR。重启后未完成任务显示为 `interrupted`。抽屉展示 PR 编号/标题/作者/分支/增删行数、手动/自动与只读/自动修复模式、实际引擎、审查摘要、阻塞与非阻塞问题、修复轮次与提交、评论发布状态/链接/审查说明预览、截断警告、错误和最近日志；运行中的任务可取消。自动模式是幂等的：同一 PR 的同一 head 已完成时直接复用结果，同一 head 已取消/阻塞不会自动重跑，需用户显式点击「重新审查」；PR head 更新后，即使上一任务是 `cancelled / blocked / interrupted`，`auto` 也会比较最新 head 并自动审查新提交（`paused` 与 `push_failed` 仍保持原状态）。面板保持打开时每 12 秒节流探测一次新 head，窗口重新获得焦点也会立即探测；切回页面或点「刷新状态」同样会检查。Forge 读取失败时保留旧快照，不会因网络异常形成自动重试循环。状态轮询条件包含评论发布中状态，不会在评论尚未发布时提前停止刷新。
+
+### PR 未解决讨论修复
+
+PR 详情右栏的「PR 讨论修复」卡片解决「只显示一条/最新讨论」的遗漏：点「读取未解决讨论」后列出该 PR 全部未解决的 GitHub 审查线程，显示文件、行号、作者与正文；过时线程没有当前 `line` 时回退 `originalLine` 并保留原行号提示。默认不勾选，可单条勾选后点「修复所选（N）」，或点「修复全部」。未选择时不能提交修复，运行中按钮和复选框禁用。
+
+- **前置条件**：仅 GitHub；当前 PR 已有一轮 DSH 审查且结论为通过（`clean`），该轮不是只读（已显式开启修复模式），并配置了 DSH provider/model、宿主模型服务可用。远端最新提交必须等于当前已审查提交或上一轮讨论修复已推送提交；否则先重新审查。与审查/手动建议修复/检查修复写入互斥，同一 PR 只允许一个讨论修复任务。
+- **修复与验证**：只把所选讨论及源码上下文交给 DSH 修复模型，在隔离工作副本中修改；无文件改动即失败。若该 PR 配置了测试命令，失败时不提交、不推送。成功后生成修复提交并普通推送（不 force、不自动合并），再由 DSH 模型以只读角色结合完整上下文独立复审；仅明确确认的线程才继续处理。未配置测试命令时不会宣称测试已通过。
+- **回复与解决**：只对复审确认项逐条回复（包含实际推送短 SHA、理由与 DSH Code Review 署名）并调用 GitHub `resolveReviewThread`；未确认线程不回复、不标记解决。回复或标记解决失败会如实显示为部分完成；若代码已推送并获确认，可重试 GitHub 副作用，不会重复模型、推送或同一 SHA 的回复。任务不消耗自动修复轮次预算，不改写本地工作仓库。
+- **接口与状态**：`POST /codex-review/pr-api` 的 `discussions` 读取未解决线程，`fix-discussions`（`threadIds` 非空、去重、1–100 项）启动所选修复；`state` 附带讨论状态。结果区分全部完成、部分完成与失败，并逐线程展示已确认/已回复并解决或未确认原因。
 
 ### 检查失败自动修复
 
@@ -138,10 +149,9 @@ PR 审查状态保存在 `~/.dsh/codex-review/pr-<hash>/state.json`；每次运�
 
 > **测试门禁（v3.5.1 起强制）**：`npm test` 全绿、`node --check`、原型测试通过都不能替代真实 DSH 渲染冒烟。每次测试（尤其是改动 `client.js`、DSH 升级或发布前）还必须在真实/隔离 DSH 中打开代码审查 PR 详情，确认审查面板实际挂载、控制台无 `Cannot access '...' before initialization` / `slot entry crashed` 等异常，并验证排序、审查日志 Tab、模型设置展开。完整步骤、判定标准与留证要求见 `docs/TEST_CASES.md` 第 17 节 `TC-RENDER-01/02/03` 与 `AGENTS.md`。
 
-在插件目录执行 `npm test` 会依次运行全部自动化测试（当前 29 个测试文件，覆盖发布包契约、本地审查与仓库解析、PR 审查、API、配置、暂停续审、检查失败修复、工作副本占用回退、原型与面板契约）：
+在插件目录执行 `npm test` 会依次运行全部自动化测试（当前 33 个测试文件，覆盖发布包契约、本地审查与仓库解析、PR 审查、API、配置、暂停续审、检查失败修复、工作副本占用回退、原型与面板契约）：
 
-- `node test/forge-compat.test.mjs`：验证 DSH 0.4 Forge 子服务到旧扁平接口的路由（保持子服务接收者、参数与显式 `AbortSignal` 透传，省略 signal 时为每次调用提供独立信号），并验证无子服务的旧扁平 forge 原样兼容、缺失子服务方法不会被凭空补出。
-
+- `node test/forge-compat.test.mjs`：DSH 0.4 Forge 子服务兼容层回归，验证旧扁平 Forge 透传、`status/actions/code/review/discussion` 路由保留 receiver 与参数、缺省/显式 AbortSignal 传递，以及不伪造 `readCheckLogs` 等能力。
 - `node test/package.test.mjs`：发布包契约检查，验证公开包名、MIT 许可、bundle patch 名称、默认只读配置，并递归检查 `index.js` 与所有随包发布的运行时模块的相对导入都包含在 `package.json#files` 中，防止发布包漏文件（如 `redact.js`）导致安装后无法加载。
 - `node test/fallback.test.mjs`：无 Codex CLI 时自动回退到 DSH 模型、Codex 模型被账号拒绝或 ChatGPT 额度耗尽时 auto 回退 DSH、显式 codex 保留额度错误、模型文本替换修复后提交并复审通过、显式 `engine: dsh` 的只读审查、存在 Codex 时 auto 优先选择 Codex、路径穿越与 `.git` 元数据写入拦截，以及强制 DSH 模式缺少模型/服务时的明确错误提示。
 - `node test/pr-review.test.mjs`：使用模拟 Forge、模拟 DSH 流和本地编译的假 `codex.exe` 验证 16 个场景，包括 DSH/Codex 引擎选择、只读且永不 bypass 的 Codex 参数、通过 stdin 传递大 prompt（含 `runCodex` 默认把 `prompt` 经 stdin 传入）、`-o` 输出文件、finding 字段别名、仅非阻塞建议通过、Forge 错误映射、描述读取失败可忽略、差异/描述截断、提示注入边界、输入校验、运行中等待与重复启动拒绝、取消与重新运行、读取阶段取消、状态持久化与中断恢复、`dispose` 清理。测试不调用真实模型或真实托管平台。

@@ -918,6 +918,45 @@ try {
     assert(stale.fixAll.length === 0, `Fix-all is hidden when only one advisory is fixable: ${JSON.stringify(stale.fixAll)}`);
   });
 
+  await check('local conversation dialog reuses dock window without PR-only controls', async () => {
+    await send('Page.navigate', { url: pathToFileURL(path.join(docs, '原型.html')).href + '?proto=rounds&local=1' });
+    for (let attempt = 0; attempt < 80; attempt++) {
+      if (await evaluate(`Boolean(document.querySelector('#pane .ledger') && document.querySelector('.local-repo-row'))`)) break;
+      await sleep(100);
+    }
+    const local = await evaluate(`(() => ({
+      text: document.querySelector('#dock')?.innerText || '',
+      tabs: [...document.querySelectorAll('#dock [role="tab"]')].map((el) => el.textContent.trim()),
+      source: document.querySelector('.source-box')?.innerText || '',
+      repoLabel: document.querySelector('.local-repo-row input')?.getAttribute('aria-label') || '',
+      repoValue: document.querySelector('.local-repo-row input')?.value || '',
+      discussions: document.querySelectorAll('.discussion-card').length,
+      footer: [...document.querySelectorAll('#dockFoot button')].map((el) => ({ label: el.textContent.trim(), action: el.dataset.action || '' })),
+      settings: Boolean(document.querySelector('.settings-btn')),
+    }))()`);
+    assert(local.tabs.some((t) => t.includes('代码审查')), `Local dialog must keep review tab: ${JSON.stringify(local.tabs)}`);
+    assert(local.tabs.some((t) => t.includes('轮次与日志')), `Local dialog must label logs as 轮次与日志: ${JSON.stringify(local.tabs)}`);
+    assert(local.settings, 'Local dialog must expose the shared model settings entry');
+    assert(local.text.includes('当前工作区') && local.source.includes('当前会话工作区'), `Local source must show workspace, got ${JSON.stringify(local.source)}`);
+    assert(local.repoLabel === '仓库路径' && local.repoValue.includes('代码审查'), `Local repo row missing: ${JSON.stringify(local)}`);
+    assert(local.discussions === 0 && !local.text.includes('PR 讨论修复'), 'Local dialog must not render PR discussion fix card');
+    assert(!local.text.includes('当前 PR') && !/PR 审查窗口|打开 PR|PR 链接/.test(local.text), 'Local dialog must not expose PR mode switch or PR links');
+    const actions = local.footer.map((item) => item.action);
+    assert(local.footer.some((item) => item.label.includes('重新审查')) && local.footer.some((item) => item.label.includes('刷新状态')), `Local footer actions missing: ${JSON.stringify(local.footer)}`);
+    assert(!actions.some((action) => ['fix-blocking', 'retry-push', 'fix-all', 'update-branch', 'resolve-conflict', 'discussion-start'].includes(action)), `PR-only action leaked into local dialog: ${JSON.stringify(local.footer)}`);
+    await click('#tabLogs');
+    await sleep(100);
+    const logs = await evaluate(`({ toolbar: Boolean(document.querySelector('.logs-toolbar')), ledger: Boolean(document.querySelector('#pane .ledger')) })`);
+    assert(logs.toolbar && !logs.ledger, `Local logs tab should switch in place: ${JSON.stringify(logs)}`);
+    await click('#tabReview');
+    await sleep(100);
+    assert(await evaluate(`Boolean(document.querySelector('#pane .ledger'))`), 'Local review tab should restore the shared timeline');
+    await click('.settings-btn');
+    await sleep(100);
+    const toast = await evaluate(`document.querySelector('#toast')?.textContent || ''`);
+    assert(toast.includes('模型设置'), `Settings entry should stay local and explain shared settings, got ${toast}`);
+  });
+
   assert(pageErrors.length === 0, `Page errors: ${pageErrors.join('; ')}`);
   console.log(`PROTOTYPE_TESTS_PASSED ${results.length}`);
 } finally {

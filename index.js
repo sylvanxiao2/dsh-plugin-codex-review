@@ -1,14 +1,12 @@
 import { ReviewService, formatStatus, formatPrStatus } from './review-service.js';
 import { CheckFixService } from './check-fix-service.js';
+import { DiscussionFixService } from './discussion-fix.js';
 import { registerPrApiRoute, registerReviewApiRoute } from './pr-api.js';
 import { createForgeCompat } from './forge-compat.js';
 import z from '@deepseek-ai/schemastery';
 
 export const name = 'codex-review';
-export const inject = {
-  required: ['tools', 'commands', 'llm', 'forge'],
-  optional: ['forge:status', 'forge:actions', 'forge:code', 'forge:review', 'forge:discussion'],
-};
+export const inject = ['tools', 'commands', 'llm', 'forge', 'forge:status', 'forge:actions', 'forge:code', 'forge:review', 'forge:discussion'];
 
 // Exposed on the plugin settings page and used by ConfigEditor to validate
 // changes made from the review drawer. Model fields are ordinary (non-secret)
@@ -95,6 +93,7 @@ export function apply(ctx, config = {}) {
   const service = new ReviewService({ config, logger, llm: ctx.llm, forge });
   service.attachForge(forge);
   service.checkFix = new CheckFixService(service, { forge, config, logger });
+  service.discussionFix = new DiscussionFixService(service);
   const configIo = {
     getConfigEditor() {
       try {
