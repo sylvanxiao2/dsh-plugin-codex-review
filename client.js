@@ -3148,12 +3148,6 @@ window.__ModuleLoader__.load({
         const discussionRef = useRef(null);
         const discussionRunningStatus = 'running';
         useEffect(() => { discussionRef.current = discussion; }, [discussion]);
-        useEffect(() => {
-          const prev = prevDiscussionStatusRef.current;
-          const curr = discussion && discussion.status ? String(discussion.status) : null;
-          prevDiscussionStatusRef.current = curr;
-          if (prev && curr && prev !== curr) setDiscussionCategoryChoice(null);
-        }, [discussion && discussion.status]);
         const [pendingUpdateBranch, setPendingUpdateBranch] = useState(null);
         const [updateBranchMethod, setUpdateBranchMethod] = useState('merge');
         const [pendingResolveConflict, setPendingResolveConflict] = useState(null);
@@ -3229,8 +3223,14 @@ window.__ModuleLoader__.load({
 
         const fetchLocalState = useCallback(async (silent) => {
           if (!isLocal) return;
+          if (!sessionId) return;
+          if (!effectiveRepoPath) {
+            setLoaded(true);
+            setNotice('当前会话没有可用的工作区路径。请在「仓库路径」中填写本地 Git 仓库目录后点击「刷新」。');
+            return;
+          }
           const context = getRepoContext();
-          if (!sessionId || !effectiveRepoPath || !context) return;
+          if (!context) return;
           const request = ++stateRequestRef.current;
           const isCurrentRequest = () => getRepoContext() === context && stateRequestRef.current === request;
           if (!silent) {
