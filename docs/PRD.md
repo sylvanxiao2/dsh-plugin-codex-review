@@ -1,11 +1,13 @@
 # 代码审查插件 PRD
 
 > 产品：DSH 代码审查（`dsh-plugin-codex-review`）
-> 文档版本：v3.9.1（发布版 1.0.0；v3.9.1「本地工作区审查复用共享 DockPanel 窗口」见 §5.12、FR-26、验收项 48–49、测试用例第 50 节；v3.9.0「普通对话审查弹层收敛为单本地工作区模式」与只读审查 4 项修复见 FR-25、FR-26、验收项 48、测试用例第 49 节、测试报告 §70；v3.8.11「PR 讨论修复分类持续状态」与「普通对话审查面板对齐 PR 右侧审查窗口」见 FR-25、FR-26、验收项 47–48、测试用例第 48 节、提案原型 `docs/审查轮次与日志原型.html`；v3.8.10「PR 未解决讨论修复闭环」已实现并通过专项测试与真实 DSH 交互冒烟，见 FR-24、验收项 46、测试报告 §66；v3.8.9「本地 diff 送审文本 UTF-8 分块解码与头部保留」见测试报告 §65；v3.8.8「DSH 修复模型支持删除已提交文件与新建文件」已实现并通过全量测试与真实 DSH 渲染冒烟；v3.8.7「面板内本地解决分支冲突」文档、原型与测试用例已同步，生产实现与验证见测试报告；v3.8.6「修复更新分支在内容冲突时无效」已实现并通过全量单元测试与真实 DSH 渲染冒烟；v3.8.4「修复无需修改仍报错」已实现并通过全量单元测试与真实 DSH 渲染冒烟；v3.8.4 补强（2026-12-23 20:47）新增摘要证据兜底与 Codex 回退显式字段边界；v3.8.3「建议目标文件不存在时自动标记为过期并禁止定向修复」已实现并通过门禁；v3.8.2「手动定向修复跳过误报旧片段」稳定性修复；v3.8.1「check-fix 存在时保留底部标准操作」缺陷修复；v3.8.0「面板冲突感知与更新分支」方案A已实现并通过门禁；v3.7.1「修复问题」请求反馈横幅缺陷修复已实现；v3.7.0「修复问题」按钮替换「继续修复」已同步；v3.6.16 生产对齐原型交互语义已实现；v3.6.15 一键修复全部非阻塞建议已实现；v3.6.14 统一原型入口收敛（原型阶段）已实现；v3.6.13 修复模型设置下拉样式和选项已实现 + v3.6.12 Codex 修复失败/无改动自动回退 DSH 模型已实现 + v3.6.11 手动定向修复推送失败支持重新推送（需求调整）已实现 + v3.6.10 自动修复失败原地重试已实现 + v3.5.1 已实现基线 + v3.6.0 非阻塞建议手动定向修复已实现 + v3.6.1 推送失败重新推送已实现 + v3.6.2 本地审查仓库解析修复已实现 + v3.6.3 待修复状态继续修复已实现 + v3.6.4 检查修复大日志经 stdin 传递修复已实现 + v3.6.5 真实 DSH 会话目录解析修复已实现 + v3.6.6 检查失败证据不足继续检查并尝试修复已实现 + v3.6.7 审查面板默认显示当前会话工作区目录已实现 + v3.6.8 Codex 模型下拉方案确认（文档/原型/测试用例已同步，生产实现待开发） + v3.6.9 本地审查三分区工作台方案确认（文档/原型/测试用例已同步，生产实现待开发）） ｜ 状态：v3.5.1 已实现基线（代码审查页 PR 自动识别与自动开始 + 手动入口保留 + 自动修复闭环 + 审查历史 + 内置 PR 卡片审查动作 + 完整 URL 去重 + 本地审查 Host API + PR 面板渲染隔离 + 审查模型可见可配 + Codex 额度耗尽自动回退 + 检查失败自动修复 + 暂停/续审/终止 + 面板主题自适应 + **PR 详情原生右栏内嵌双 Tab 面板；自动修复默认关闭、需显式开启；模型工具始终只读；发布包契约测试；轮次问题台账与可读日志；轮次用尽后同一任务追加预算继续修复（v3.7.0 起按钮语义由「修复问题」替换）；真实 DSH 运行时渲染稳定性修复**）；v3.6.0 **「非阻塞建议手动定向修复」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §19](./TEST_REPORT.md)）；v3.6.1 **「推送失败后重新推送并续跑复审」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §20](./TEST_REPORT.md)）；v3.6.2 **修复本地审查误用全局旧仓库路径**（按会话隔离仓库路径、失效路径回退会话目录、唯一嵌套仓库自动识别、拒绝远端链接、空态刷新不再误报读取失败；见 [测试报告 §23](./TEST_REPORT.md)）；v3.6.3 **「待修复状态继续修复」已实现**（`issues_found` 且自动修复开启、仍有待处理阻塞时，可直接沿用最新审查结论继续自动修复，不追加预算、不重新调用审查模型、不新建任务；见 [测试报告 §22](./TEST_REPORT.md)）；v3.6.4 **修复 Windows 下检查修复调用 Codex 时大日志导致 `spawn ENAMETOOLONG`**（所有 Codex 提示词统一经 stdin 传入，不再放入命令行参数；见 [测试报告 §24](./TEST_REPORT.md)）；v3.6.5 **修复真实 DSH 会话目录解析**（对话顶部代码审查从 DSH 标准 session hooks 解析当前会话 cwd，不再误用 Host `process.cwd()` 导致「当前目录不是 Git 仓库」误报；见 [测试报告 §25](./TEST_REPORT.md)）；v3.6.6 **修复检查失败「证据不足」直接停止修复**（从日志证据提取候选文件、未识别到文件时回退 PR diff，继续检查仓库并尝试最小修复；只有非代码故障直接阻断；见 [测试报告 §26](./TEST_REPORT.md)） ；v3.6.7 **审查面板默认显示当前会话工作区目录**（输入框可见默认目录，只有显式填写其他本地仓库才保存按会话覆盖；见 [测试报告 §30](./TEST_REPORT.md)）；v3.6.8 **Codex 模型目录下拉方案确认**（生产实现待开发）；v3.6.9 **本地审查三分区工作台方案确认**（代码审查 / 审查日志 / 模型设置，过程时间线与问题台账；生产实现待开发）；v3.6.12 **Codex 修复失败自动回退 DSH 模型**（`engine=auto` 时修复超时、退出异常或未产生有效改动，自动切换当前会话所选 DSH 模型重试当前修复步骤，不新增轮次或预算；显式 `engine=codex` 仍不回退；见 [测试报告 §36](./TEST_REPORT.md)）；v3.6.13 **修复模型设置下拉样式和选项**（原生下拉选项改为不透明主题背景、DSH 模型保持单一合并 provider/model 下拉而非两个文本框、Codex 模型改为原生下拉并保留自定义校验；见 [测试报告 §37](./TEST_REPORT.md)） ｜ 更新日期：2026-12-31
-> 关联材料：[测试用例集](./TEST_CASES.md) · [统一交互原型](./原型.html)（4 份原型已合并为单一文件；顶部只有「轮次与日志 / 主原型三分区」两组，「检查失败自动修复」并入「轮次与日志」下的二级切换；`?proto=rounds|main|ci|inline` 仍可直达，`inline` 为历史直达不再占顶部 tab；`prototype.html` 为合并前的历史原型，仅作溯源保留；`docs/审查轮次与日志原型.html` 为 v3.8.11 提案原型，保留修复前/修复中/修复后分类持续状态与对话审查面板统一流程） · [测试报告](./TEST_REPORT.md)
+> 文档版本：v3.10.1（**缺陷修复：DSH 0.4.0-rc.2 下 PR 讨论修复面板「全部修复」失效——根因 `inject` 对象写法导致插件宿主 pending、PR API 落入 405；已实现并通过自动化测试、隔离宿主验证与 QA 真实浏览器「全部修复」点击冒烟（隔离环境，点击到达插件 handler 返回前置条件 500，非 405；夹具与生产实机复验限制见 §74），详见下方 v3.10.1 变更记录、§9 与测试报告 §74**；v3.10.0 提案仍为方案阶段：**方案阶段：文档/原型/测试用例已同步，生产实现待开发**；v3.10.0「代码审查 × 星阵并行化」为提案增量：§2.2 G10、§2.3、§4.4、§5.13、FR-27~FR-29、§7.7、§8.11、§9、§10 验收项 50–58、§11、§12 M5–M8，测试用例第 51–54 节，设计文档 `docs/审查并行化方案设计.md`，原型 `docs/原型.html?proto=rounds` 的 `par-batch` / `par-review` / `par-review-degraded` / `par-fix` / `par-integrate` / `par-conflict` 六个 `data-sc` 场景；发布版 1.0.0；v3.9.1「本地工作区审查复用共享 DockPanel 窗口」见 §5.12、FR-26、验收项 48–49、测试用例第 50 节；v3.9.0「普通对话审查弹层收敛为单本地工作区模式」与只读审查 4 项修复见 FR-25、FR-26、验收项 48、测试用例第 49 节、测试报告 §70；v3.8.11「PR 讨论修复分类持续状态」与「普通对话审查面板对齐 PR 右侧审查窗口」见 FR-25、FR-26、验收项 47–48、测试用例第 48 节、提案原型 `docs/审查轮次与日志原型.html`；v3.8.10「PR 未解决讨论修复闭环」已实现并通过专项测试与真实 DSH 交互冒烟，见 FR-24、验收项 46、测试报告 §66；v3.8.9「本地 diff 送审文本 UTF-8 分块解码与头部保留」见测试报告 §65；v3.8.8「DSH 修复模型支持删除已提交文件与新建文件」已实现并通过全量测试与真实 DSH 渲染冒烟；v3.8.7「面板内本地解决分支冲突」文档、原型与测试用例已同步，生产实现与验证见测试报告；v3.8.6「修复更新分支在内容冲突时无效」已实现并通过全量单元测试与真实 DSH 渲染冒烟；v3.8.4「修复无需修改仍报错」已实现并通过全量单元测试与真实 DSH 渲染冒烟；v3.8.4 补强（2026-12-23 20:47）新增摘要证据兜底与 Codex 回退显式字段边界；v3.8.3「建议目标文件不存在时自动标记为过期并禁止定向修复」已实现并通过门禁；v3.8.2「手动定向修复跳过误报旧片段」稳定性修复；v3.8.1「check-fix 存在时保留底部标准操作」缺陷修复；v3.8.0「面板冲突感知与更新分支」方案A已实现并通过门禁；v3.7.1「修复问题」请求反馈横幅缺陷修复已实现；v3.7.0「修复问题」按钮替换「继续修复」已同步；v3.6.16 生产对齐原型交互语义已实现；v3.6.15 一键修复全部非阻塞建议已实现；v3.6.14 统一原型入口收敛（原型阶段）已实现；v3.6.13 修复模型设置下拉样式和选项已实现 + v3.6.12 Codex 修复失败/无改动自动回退 DSH 模型已实现 + v3.6.11 手动定向修复推送失败支持重新推送（需求调整）已实现 + v3.6.10 自动修复失败原地重试已实现 + v3.5.1 已实现基线 + v3.6.0 非阻塞建议手动定向修复已实现 + v3.6.1 推送失败重新推送已实现 + v3.6.2 本地审查仓库解析修复已实现 + v3.6.3 待修复状态继续修复已实现 + v3.6.4 检查修复大日志经 stdin 传递修复已实现 + v3.6.5 真实 DSH 会话目录解析修复已实现 + v3.6.6 检查失败证据不足继续检查并尝试修复已实现 + v3.6.7 审查面板默认显示当前会话工作区目录已实现 + v3.6.8 Codex 模型下拉方案确认（文档/原型/测试用例已同步，生产实现待开发） + v3.6.9 本地审查三分区工作台方案确认（文档/原型/测试用例已同步，生产实现待开发）） ｜ 状态：v3.10.0 并行化提案为**方案阶段（文档/原型/测试用例已同步，生产实现待开发）**，不宣称已实现或已通过测试；v3.5.1 已实现基线（代码审查页 PR 自动识别与自动开始 + 手动入口保留 + 自动修复闭环 + 审查历史 + 内置 PR 卡片审查动作 + 完整 URL 去重 + 本地审查 Host API + PR 面板渲染隔离 + 审查模型可见可配 + Codex 额度耗尽自动回退 + 检查失败自动修复 + 暂停/续审/终止 + 面板主题自适应 + **PR 详情原生右栏内嵌双 Tab 面板；自动修复默认关闭、需显式开启；模型工具始终只读；发布包契约测试；轮次问题台账与可读日志；轮次用尽后同一任务追加预算继续修复（v3.7.0 起按钮语义由「修复问题」替换）；真实 DSH 运行时渲染稳定性修复**）；v3.6.0 **「非阻塞建议手动定向修复」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §19](./TEST_REPORT.md)）；v3.6.1 **「推送失败后重新推送并续跑复审」已实现**（自动化回归与真实 DSH 渲染冒烟见 [测试报告 §20](./TEST_REPORT.md)）；v3.6.2 **修复本地审查误用全局旧仓库路径**（按会话隔离仓库路径、失效路径回退会话目录、唯一嵌套仓库自动识别、拒绝远端链接、空态刷新不再误报读取失败；见 [测试报告 §23](./TEST_REPORT.md)）；v3.6.3 **「待修复状态继续修复」已实现**（`issues_found` 且自动修复开启、仍有待处理阻塞时，可直接沿用最新审查结论继续自动修复，不追加预算、不重新调用审查模型、不新建任务；见 [测试报告 §22](./TEST_REPORT.md)）；v3.6.4 **修复 Windows 下检查修复调用 Codex 时大日志导致 `spawn ENAMETOOLONG`**（所有 Codex 提示词统一经 stdin 传入，不再放入命令行参数；见 [测试报告 §24](./TEST_REPORT.md)）；v3.6.5 **修复真实 DSH 会话目录解析**（对话顶部代码审查从 DSH 标准 session hooks 解析当前会话 cwd，不再误用 Host `process.cwd()` 导致「当前目录不是 Git 仓库」误报；见 [测试报告 §25](./TEST_REPORT.md)）；v3.6.6 **修复检查失败「证据不足」直接停止修复**（从日志证据提取候选文件、未识别到文件时回退 PR diff，继续检查仓库并尝试最小修复；只有非代码故障直接阻断；见 [测试报告 §26](./TEST_REPORT.md)） ；v3.6.7 **审查面板默认显示当前会话工作区目录**（输入框可见默认目录，只有显式填写其他本地仓库才保存按会话覆盖；见 [测试报告 §30](./TEST_REPORT.md)）；v3.6.8 **Codex 模型目录下拉方案确认**（生产实现待开发）；v3.6.9 **本地审查三分区工作台方案确认**（代码审查 / 审查日志 / 模型设置，过程时间线与问题台账；生产实现待开发）；v3.6.12 **Codex 修复失败自动回退 DSH 模型**（`engine=auto` 时修复超时、退出异常或未产生有效改动，自动切换当前会话所选 DSH 模型重试当前修复步骤，不新增轮次或预算；显式 `engine=codex` 仍不回退；见 [测试报告 §36](./TEST_REPORT.md)）；v3.6.13 **修复模型设置下拉样式和选项**（原生下拉选项改为不透明主题背景、DSH 模型保持单一合并 provider/model 下拉而非两个文本框、Codex 模型改为原生下拉并保留自定义校验；见 [测试报告 §37](./TEST_REPORT.md)） ｜ 更新日期：2026-12-31
+> 关联材料：[测试用例集](./TEST_CASES.md)（v3.10.0 并行化新增第 51–54 节：TC-PAR-BATCH-01~06、TC-PAR-READ-01~08、TC-PAR-FIX-01~10、TC-PAR-UI-01~05） · [统一交互原型](./原型.html)（4 份原型已合并为单一文件；顶部只有「轮次与日志 / 主原型三分区」两组，「检查失败自动修复」并入「轮次与日志」下的二级切换；`?proto=rounds|main|ci|inline` 仍可直达，`inline` 为历史直达不再占顶部 tab；`prototype.html` 为合并前的历史原型，仅作溯源保留；`docs/审查轮次与日志原型.html` 为 v3.8.11 提案原型，保留修复前/修复中/修复后分类持续状态与对话审查面板统一流程；v3.10.0 并行化提案在 `?proto=rounds` 新增六个 `data-sc` 场景：`par-batch`、`par-review`、`par-review-degraded`、`par-fix`、`par-integrate`、`par-conflict`） · [测试报告](./TEST_REPORT.md) · [审查并行化方案设计（v3.10.0 提案，方案阶段）](./审查并行化方案设计.md)
 
 **文档变更记录**
 
+- **v3.10.1（2026-12-31，缺陷修复，已实现；自动化、隔离宿主与 QA 真实浏览器点击冒烟均通过，隔离环境夹具限制与生产实机复验见 §74）**：修复 DSH 0.4.0-rc.2 下「PR 讨论修复面板点击『全部修复』无响应/失败」。① 缺陷现象：前端显示红色「✗ PR 审查服务请求失败（HTTP 405）」，`POST /codex-review/pr-api` 与 `/codex-review/api` 落到资源回退路由返回 405 `allow: GET, HEAD`；隔离 mock 曾实测前端点击链路本身正常（点击发出带 10 个 threadIds 的 fix-discussions），问题在插件宿主未激活。② 根因：`codex-review/index.js:9-12`（修复前）的 `export const inject = { required: ['tools','commands','llm','forge'], optional: ['forge:status','forge:actions','forge:code','forge:review','forge:discussion'] };` 为对象写法；DSH 0.4.0-rc.2 的 Cordis `Inject.resolve()` 把对象键直接当服务名，没有 required/optional 分组语义，DSH 启动诊断 `inactiveEntries()` 用 `Object.keys(fiber.inject)` 计算缺失服务得到 `required, optional`；宿主日志（`.tmp/retry-push-dsh/host.err.log`）报 `codex-review (dsh-plugin-codex-review): pending (waiting for services: required, optional)` 与 `dsh: warning: 1 entry did not activate`，插件宿主未激活，`pr-api.js:420-446` 的 `registerPrApiRoute`/`registerReviewApiRoute` 未执行。③ 修复：`codex-review/index.js:9` 改为 9 项 Cordis 字符串数组 `export const inject = ['tools', 'commands', 'llm', 'forge', 'forge:status', 'forge:actions', 'forge:code', 'forge:review', 'forge:discussion'];`（中间实测仅 4 项时 apply 报 `Error: cannot get property "forge:status" without inject`，故保留全部 forge 子服务）；新增 `test/inject-declaration.test.mjs`（2 用例）并在 `test/package.test.mjs` 顶部 `import './inject-declaration.test.mjs';` 使其进入 `npm test` 链；前端、PR API 路由与既有产品行为不变。④ 验证：直接运行新测试 tests 2 / pass 2 / fail 0；完整 `npm test` 退出码 0（274 个 PASS/✔，无 FAIL/AssertionError，末尾 `PR_DISCUSSION_FIX_TESTS_PASSED 22`，日志 `.tmp/retry-push-dsh/npm-test-inject-fix-final.log`）；隔离宿主 `host-inject-fix.err.log` 为空、`pendingLines: []`、`activationWarnings: []`，未认证 `POST /codex-review/pr-api` → 401，带登录 cookie 的 `/codex-review/pr-api` 与 `/codex-review/api` → 插件 handler JSON 400（非 405）；QA 真实浏览器点击「全部修复」端到端（隔离 DSH 0.4.0-rc.2 `127.0.0.1:59321` + Chrome CDP 59322，`run-smoke-verify.ps1`/`smoke-verify-fix-all.mjs`/`smoke-verify-evidence.json`）退出码 0、`allPass=true`（`finishedAt 2026-12-31T02:43:09.514Z`），面板真实挂载、基础交互与 trusted click 均通过；点击经前端真实 POST `/codex-review/pr-api`（`action:"fix-discussions"`、10 个 threadIds）到达插件 handler，因隔离环境无已完成审查记录返回 HTTP 500 插件 JSON 前置条件错误（`internal_error`「请先完成一次 DSH 审查，再修复 GitHub 讨论。」），不再是 405 `allow: GET, HEAD`；`Runtime.exceptionThrown=0`、console error=0、window error/unhandledrejection=0，仅有点击后预期 HTTP 500 的网络层 `Log.entryAdded`；面板快照与讨论列表使用页面内 fixture（非产品数据），未验到 preparing/running 与真实模型/GitHub 写入，生产/桌面真实数据实机点击待重启/重载 DSH 后由用户复验（详见 `TEST_REPORT.md` §74、`TEST_CASES.md` 第 55 节 `TC-INJECT-04`）。⑤ 生效条件：需重启或重载 DSH 使插件宿主重新激活；客户端（`client.js`）无需变更。⑥ 新增实现约束见 §9「插件宿主注入声明（v3.10.1）」。
+- **v3.10.0（2026-12-31，提案/方案阶段；文档、原型与测试用例已同步，生产实现待开发）**：源自用户两项需求——「审查分 Agent、修复调用子 Agent 并行」；按用户要求**不新建 PRD 文件**，仅在现有 `docs/PRD.md` 做增量提案，**不修改生产代码、不宣称已实现或已通过测试**。① §2.2 新增 G10（并行化不弱化可信边界、默认关闭可回退）；§2.3 增补并行红线：`codex-review` 不直接调用星阵、不新增二者 RPC/源码依赖、不让子 Agent 再派生、不突破 DSH 并发硬上限 8、不承诺固定提速/无漏报、不并行写同一文件/同一工作树、v1 不自动解冲突、不 force push、不自动合并、首版本地工作区不做并行修复（列 P2）。② 新增 §4.4「并行化提案范围与阶段」：L1 多 PR 外层并行（首批）、L2 单 PR 只读审查分片（次批）、L3 PR 隔离副本并行修复与集中集成（后续），本地并行修复列 P2。③ 新增 §5.13 并行审查与隔离修复流程（多 PR 外层编排、单 PR 只读分片、隔离并行修复→集中集成→单次普通 push→独立复审），覆盖正常/失败/降级/取消/快照漂移路径。④ 新增 FR-27 多 PR 外层并行编排（每 PR 独立子 Agent/任务、复用现有审查 API；并发默认 4、硬上限 8；429 冷却降并发顺序重试不重复唤醒；单 PR 失败隔离、批次状态聚合；可按单 PR 或整批取消；不自动合并）、FR-28 单 PR 只读审查分片（冻结 `baseSha/headSha/diffHash`；文件/大文件 hunk 绝对行号拆片；默认最多 4 片/worker、硬上限 8；改动文件 ≥12 或 diff ≥40,000 字节才启用，否则单 Agent；全部完成且快照一致才聚合，否则 `partial/failed`，不判 `clean`、不自动修复/合并；去重指纹确定、保留最高严重级与来源；同片自动重试 ≤1，之后重试失败分片或回退单 Agent 完整审查；漂移重启；取消无结论；分片只读不写文件）、FR-29 隔离并行修复与集中集成（仅 PR 模式；仅 `open/still_open` 阻塞项；按独占文件路径分组、同文件 findings 同一 unit、禁止同文件并发写；默认最多 4 worker、硬上限 8；每 unit 独立 worktree/branch；集中集成串行应用、不自动解冲突；冲突/应用失败/测试失败不提交不推送不标 `resolved` 并保留现场；全通过后一次完整测试→单一集成提交→普通 push 一次（`headSha` 校验、不 force、不自动合并）→一轮独立只读复审，只有复审未再报告才 `resolved`；并行修复计 1 轮、现有 10 轮预算不变；取消不推送；单写者/目标锁）。⑤ 新增 §7.7 并行化数据契约（`parallelBatch`、`parallelReview`（shards/aggregate/snapshot）、`parallelFix`（units/integration）与状态枚举/不变量/错误码，现有单 Agent 字段不变）、§8.11 并行编队交互（仅存在并行 run 时显示「并行编队」区，默认关闭不改变旧 UI；多 PR 批次视图、分片/修复单元进度、隔离 worktree 标识、失败横幅与「重试失败分片 / 回退单 Agent」「仅重试失败单元 / 改为串行修复」、集成/推送/复审时间线；359px 窄栏与浅/深色；原型 `docs/原型.html?proto=rounds` 六个 `data-sc` 场景 `par-batch`、`par-review`、`par-review-degraded`、`par-fix`、`par-integrate`、`par-conflict`）、§9 并行 NFR、§10 验收项 50–58、§11 并行风险行与缓解、§12 里程碑 M5–M8 与出口条件。⑥ 关联材料新增 `docs/审查并行化方案设计.md`（接口/状态/算法以其为准并与本文同步评审）、原型并行场景与 `docs/TEST_CASES.md` 第 51–54 节（`TC-PAR-BATCH-01~06`、`TC-PAR-READ-01~08`、`TC-PAR-FIX-01~10`、`TC-PAR-UI-01~05`）。公开包版本仍为 1.0.0；v3.9.1 及之前历史说明全部保留。详见 §4.4、§5.13、FR-27~FR-29、§7.7、§8.11、§10 验收项 50–58、§12。
 - **v3.9.1（2026-12-31，缺陷修复/界面一致性，已实现；自动化测试通过，真实 DSH 双入口冒烟待验收）**：修复普通对话顶部「代码审查」弹层未复用 PR 审查窗口的问题。旧对话入口内嵌 `CodexReviewPanel`（v3.6 起的独立实现：仓库路径/引擎/DSH 模型/Codex 模型/自动修复轮次纵向堆叠，无 Dock 的 Tab、步骤条、轮次/问题区与状态横幅），而「代码审查」页 PR 详情使用 `CodexReviewDockPanel`；两者只共享 `ModelSettings` 与配置接口。本次保留 `CodexReviewConversationDialog` 单本地入口（仍无 PR 模式切换/PR 链接/打开 PR），但 `createTrigger(Panel, DockPanel)` 把对话弹层内嵌目标切到共享 `CodexReviewDockPanel` 的 `mode:'local'`：`createTrigger` 在 `createPrOverlay` 解构 `DockPanel` 之后创建；本地模式复用 Dock 的「代码审查 / 轮次与日志」双 Tab +「模型设置」入口、状态徽标/横幅与步骤条、轮次时间线与问题/日志区（缺 `reviewRounds/fixRounds` 时客户端从 `round/findings/summary/commits` 派生），并保留本地仓库路径输入+切换（按会话 key、候选路径校验、过期响应丢弃）、开始/重新审查、取消、刷新、`awaiting_merge` 两步确认合并（`confirmed:true`）与暂不合并。本地首开只调用 `reviewApi('state')` 不自动开始审查，仅 `status==='running'` 时 1500ms 轮询本地状态；所有本地动作走同源 `/codex-review/api`，绝不调用 `prApi`/`prApiData`。PR 专属的讨论修复卡片、暂停/终止、fix-blocking、fix-all-advisories、update-branch、resolve-conflict、retry-push、fix-advisory 及对应弹窗在本地模式不渲染且不执行；PR 路径保持原有 auto/1500ms/focus 探新/discussions 条件轮询。旧 `CodexReviewPanel`/`createPanel` 暂保留供 legacyOverlay 回退，`registerPrReviewTab`/`createPrDock` 不变。自动化：新增 `test/local-review-window.test.mjs`（9 组静态/运行断言）并更新 `test/dock-panel.test.mjs`；dev-coder 报告 `npm test` 退出码 0。真实 DSH 本地弹层与 PR dock 双入口渲染/控制台零异常由后续 QA 验收并写入测试报告新章节，本文档不提前宣称通过。见 §5.12、FR-26、§10 验收项 48–49、[测试用例集第 50 节](./TEST_CASES.md)。
 - **v3.9.0（2026-12-30，收敛与质量修复，已实现并通过全量测试与真实 DSH 冒烟）**：按用户反馈「为什么会有两种？留一种本地工作区就可以了吧？对话页面里只要留正常的就行，但是跟代码审查窗口功能尽量保持一致」，取消 v3.8.11 普通对话审查弹层中的「PR 审查窗口 / 本地工作区」模式切换与 PR 链接输入，对话页只保留 `CodexReviewConversationDialog`（`data-codex-review-dialog=conversation`）内嵌本地工作区审查面板；PR 审查窗口仍由「代码审查」页右栏的 `CodexReviewDockPanel` 提供，共享头部状态、轮次日志与模型设置文案和样式，避免误引导与双实现。同步修复只读代码审查发现的 4 项问题：讨论修复运行态接入既有条件轮询、`prApiData` 空值防护、PR 切换清空解冲突弹层状态、GitHub 回复/解决失败与「复审未确认」区分展示（`failed` 状态与 `github-error` 结果行）；修复静态 TDZ 门禁误报与 PR 窗口解构丢失事故。详见 §5.12、FR-25/FR-26、§10 验收项 48、[测试用例集第 49 节](./TEST_CASES.md) 与 [测试报告 §70](./TEST_REPORT.md)。公开包版本仍为 1.0.0。
 - **v3.8.11（2026-12-30，需求新增，已实现并通过全量测试与真实 DSH 交互冒烟）**：按用户两张截图与澄清落地两项能力。① **PR 讨论修复分类持续状态**：v3.8.10 已实现讨论修复闭环，但状态只在完成后的 `lastRun` 中一次性出现，用户无法在修复过程中看到逐条进度与分类结果；v3.8.11 改为「修复前 / 修复中 / 修复后」三类组织，服务端在 `fix-discussions` 每个关键步骤（准备副本、修复模型、独立复审、逐条回复/解决、完成）把每条讨论的 `threadStatus` 与动作/理由持久化到 `state.discussion`，面板 1.5s 轮询同步，运行中禁用勾选与修复按钮；每条讨论行内直接显示「正在隔离副本中修复此条讨论」「等待修复模型处理（队列第 N 条）」「复审已确认，正在回复并标记解决…」「已确认修复 · 已回复并解决」「复审未确认已解决：<理由>」等持续状态，不再需要点「读取未解决讨论」才看到结果；「读取未解决讨论」仅用于重新从 GitHub 拉取最新列表。② **普通对话「代码审查」统一审查弹层**：普通对话点击顶部「代码审查」后打开统一弹层 `CodexReviewUnifiedDialog`（`data-codex-review-dialog=unified`），直接复用与代码审查页右侧一致的 `CodexReviewDockPanel`（PR 审查窗口：`代码审查 / 轮次与日志` 双 Tab、审查步骤条、轮次时间线与问题台账、模型设置、状态横幅与标准操作），并保留「PR 审查窗口 / 本地工作区」模式切换，本地模式内嵌原本地审查面板且保持会话 cwd 解析与按会话仓库路径隔离；PR URL 来自当前选型、已保存 PR 链接或会话存储，允许在弹层内直接填写 PR 链接切换审查对象。提案原型见 `docs/审查轮次与日志原型.html` 的 v3.8.11 场景，详见 FR-25、FR-26、§5.11–5.12、§10 验收项 47–48 与 [测试用例集第 48 节](./TEST_CASES.md)；验证证据见 [测试报告 §68](./TEST_REPORT.md) 与 §69。公开包版本仍为 1.0.0。
@@ -70,6 +72,7 @@
 | G7 | 内置 PR 卡片审查动作与选中 PR 作用域 | 复用代码审查页自带 PR 列表；点击某个卡片上的「Codex 审查」只把该 PR 设为当前审查目标，切换不取消其他 PR 的已有后台任务 |
 | G8 | 审查面板只在代码审查页显示 | PR 审查面板内嵌在 PR 详情原生右栏，并配合卡片动作/徽标；普通对话页不渲染 PR 面板，后台任务不中断 |
 | G9 | 切 PR / 切平台后状态不串 | PR 身份取自 Forge 卡片 `ownerProps.url`（规范化）而非 DOM 嗅探；切 PR 时旧卡片卸载、新卡片登记，面板随会话重新载入，不再卡在旧 PR；旧浮窗默认不注册，仅保留回退开关 |
+| G10 | 并行化不弱化可信边界（v3.10.0 提案） | 并行审查/修复默认关闭、可回退单 Agent；任一分片/单元失败、快照漂移或聚合不完整不产出 `clean` 结论；不完整结果与未复审状态不显示为通过/已解决；同文件不并发写；只做普通 push 且不自动合并；不承诺固定提速或无漏报 |
 
 ### 2.3 非目标（本期不做）
 
@@ -81,6 +84,8 @@
 - 不承诺对所有语言/框架给出无漏报的审查结论；结果仍需开发者判断。
 - 不做任意模型名的自由搜索，也不根据仓库/PR 内容自动推荐或自动切换模型；不从第三方渠道抓取/猜测私有型号，自定义模型仅接受用户显式输入。
 - 不新增模型供应商，不读取或修改 Codex CLI 的认证凭据；模型目录仅用于展示可用的模型 slug，不用于账号或额度操作。
+- 并行化红线（v3.10.0 提案）：`codex-review` 不直接调用星阵（不调用 `star_report`/`team_task_*` 等星阵能力），也不新增二者之间的 RPC 或源码依赖；星阵侧只做外层编排，代码审查侧保持既有 API 契约。并行编队中的子 Agent 不得再派生下一级 Agent（DSH 子 Agent 深度上限 1），不突破 DSH 并发硬上限 8（含所有 worker、分片与修复单元）。
+- 并行化红线（v3.10.0 提案）：不承诺固定提速倍数、不承诺无漏报，收益与召回以实测数据为准；不并行写同一文件或同一工作树；v1 不自动解决冲突、不 force push、不自动合并 PR；首版本地工作区不做并行修复（列 P2）。
 
 ### 2.4 成功指标（验收目标）
 
@@ -135,6 +140,19 @@
 ### 4.3 后续候选（不在本期承诺）
 
 - PRD 中可选择范围/轮次的图形化高级选项；审查历史对比；通知中心；多人并发仓库锁；DSH 回退的多模型自动重试；审查规则自定义。
+
+### 4.4 并行化提案范围与阶段（v3.10.0）
+
+> 状态：**方案阶段（文档/原型/测试用例已同步，生产实现待开发）**。本节为提案范围与分期，不代表已交付能力；默认关闭，不改变现有单 Agent 审查/修复流程与旧 UI。
+
+| 阶段 | 范围 | 说明 | 优先级 |
+| --- | --- | --- | --- |
+| L1 多 PR 外层并行（首批） | 对多个 PR 各自独立发起审查/修复任务，外层编排并发与限流 | 复用现有 PR 审查 API；每个 PR 独立子 Agent/任务；并发默认 4、硬上限 8；429 冷却降并发、顺序重试且不重复唤醒；单 PR 失败隔离；批次状态聚合；可按单 PR 或整批取消；不自动合并。详见 FR-27。 | 首批（提案） |
+| L2 单 PR 只读审查分片（次批） | 单个 PR 的只读审查按文件/大文件 hunk 拆分给多个 worker，再确定性聚合 | 仅改动文件 ≥12 或 diff ≥40,000 字节时启用（否则单 Agent）；冻结 `baseSha/headSha/diffHash`；分片只读不写文件；全部完成且快照一致才聚合，否则 `partial/failed`，不得判为 `clean`。详见 FR-28。 | 次批（提案） |
+| L3 PR 隔离副本并行修复与集中集成（后续） | 同一 PR 的多个阻塞问题按独占文件路径分组，在各自隔离 worktree 并行修复，再由主流程串行集成、单次推送与独立复审 | 仅 PR 模式；仅 `open/still_open` 阻塞项；同文件 findings 归入同一 unit，禁止同文件并发写；默认最多 4 worker、硬上限 8；集成冲突/失败不提交不推送不标 `resolved`；并行修复计 1 轮、10 轮预算不变。详见 FR-29。 | 后续（提案） |
+| 本地工作区并行修复 | 本地审查修复调用子 Agent 并行 | 首版**不做**：本地共享工作区无法提供 PR 隔离副本同等的安全边界，列为 P2 后续评估。 | P2（不承诺） |
+
+阶段出口条件见 §12（M5 设计评审 → M6 L1 → M7 L2 → M8 L3/本地 P2）；数据契约见 §7.7，交互见 §8.11，验收项 50–58，测试用例第 51–54 节，设计文档 `docs/审查并行化方案设计.md`。
 
 ## 5. 核心用户流程
 
@@ -245,6 +263,59 @@
 4. **本地快照字段适配**：本地 snapshot 无 `reviewRounds/fixRounds/issues/logEvents/readOnly`；客户端从 `snapshot.round/findings/summary/updatedAt` 派生一条 `reviewRounds`，从 `snapshot.commits` 派生 `fixRounds`（`pushed` 状态与 commit sha），缺失时安全回退 `findings/logs/commits` 或明确空态，避免空值异常与永远显示「0 轮审查 · 0 轮修复」的误导；日志仍支持旧格式 `logs[]` 回退。派生仅在本地模式生效，PR 模式继续使用服务端真实字段。
 5. **头部与来源**：本地模式头部显示「当前工作区：<basename>」、来源框「来源：当前会话工作区 · 随会话切换自动重载」与 `effectiveRepoPath`，仓库路径行位于来源区；不显示 PR 编号、PR 链接或「打开 PR」。对话页外层头部提示「本地工作区审查 · PR 审查请前往「代码审查」页」保持不变。
 6. **PR 审查窗口归位与行为一致**：PR 审查由「代码审查」页右栏的 `CodexReviewDockPanel` 独立提供（按 `[data-forge-review-detail]` 按需挂载，离开页面卸载展示、后台任务继续）；其 `auto` 自动开始、1500ms 轮询、focus 探新与 `discussions` 条件轮询保持原行为。对话页与 PR 审查窗口共用同一套组件、入口文案、状态徽标、模型设置与样式变量；两者为不同组件实例，本地/PR 数据源与动作由 `mode` 隔离，不向聊天区注入工具结果，不触发真实模型或写入操作。
+
+### 5.13 并行审查与隔离修复（v3.10.0 提案，方案阶段）
+
+> 状态：**方案阶段（文档/原型/测试用例已同步，生产实现待开发）**。并行化默认关闭（`parallel.enabled=false`），仅当用户显式开启对应开关且存在并行 run 时才出现并行 UI 与编队；关闭时与现有单 Agent 流程完全一致。接口/状态/算法以 `docs/审查并行化方案设计.md` 为准。
+
+#### 5.13.1 多 PR 外层编排流程（L1，FR-27）
+
+**正常路径**
+1. 用户（或星阵外层编队）选定多个 PR 组成批次并显式开启并行；创建 `parallelBatch`，为每个 PR 生成一个独立子 Agent/任务，复用现有 PR 审查/修复 API 发起执行。
+2. 外层调度按并发上限（默认 4、硬上限 8，且不超过 DSH 并发上限）启动 worker，其余 PR 排队（`queued`）；子 Agent 不再派生下一级 Agent。
+3. 每个 PR 独立推进并持久化自身状态；某 PR 完成/失败不影响其他 PR，批次聚合各 PR 状态与结论。
+4. 全部 PR 收敛后批次到达终态并展示聚合摘要；批次**不自动合并**任何 PR，合并仍需用户在各 PR 内确认。
+
+**失败路径**：单个 PR 审查/修复失败只标记该 PR 为 `failed`（附可读错误），批次最终为 `partial`/`failed` 等如实状态，不把失败 PR 记为通过。
+**429/限流路径**：命中 429 时该 PR item 进入冷却（`items[].status='cooldown'`，run 级/batch item 状态），调度降低并发并顺序重试该 PR，不重复唤醒已失败/已取消的 Agent，不形成并发重试风暴。
+**降级路径**：开关关闭、宿主并发不足或编排不可用时，排队 PR 顺序执行或回退单 PR 单 Agent 运行，不改变既有审查语义。
+**取消路径**：支持按单个 PR 取消（仅取消该 PR 任务并收敛为 `cancelled`，不影响其他 PR）或整批取消（停止调度、向运行中 PR 传播取消、排队项标 `cancelled`）；已推送的提交不撤销，未推送的不推送，不自动合并。
+**快照漂移路径**：PR head 在审查/修复期间漂移时按各 PR 既有 `headSha` 校验处理（拒绝并提示刷新/重新审查），并行层不绕过校验、不基于旧 head 推送；漂移错误以 `error.code='PARALLEL_SNAPSHOT_DRIFT'` 标识。
+
+#### 5.13.2 单 PR 只读审查分片流程（L2，FR-28）
+
+**启用判定**：当且仅当改动文件数 ≥12 或 diff ≥40,000 字节时启用分片；否则走单 Agent 完整审查（与旧流程等价）。
+**正常路径**
+1. 冻结快照：记录 `baseSha`、`headSha`、`diffHash`。
+2. 规划分片：按文件拆分；超大文件按 hunk 拆分并保留**绝对行号**；每片只读，每 worker 默认最多 4 片、硬上限 8。
+3. 各分片并行审查，只读不写任何文件、不创建提交、不推送；每片返回 findings 与覆盖范围。
+4. 全部分片完成且快照一致（`baseSha/headSha/diffHash` 未变）才进入确定性聚合：按去重指纹合并，保留最高严重级与全部来源；结论按既有严重级规则推导。
+5. 输出 `parallelReview`（`status: 'completed'`、`aggregate.complete: true`）与聚合 findings，后续修复/评论/状态机沿用现有链路。
+
+**失败路径**：单个分片失败时同片自动重试 ≤1 次；仍失败可由用户「重试失败分片」或「回退单 Agent 完整审查」；修复前不得把不完整结果当完整结论。
+**部分结果**：任一分片未完成、重试耗尽或聚合校验不通过 → `parallelReview.status` 为 `partial` 或 `failed`、`aggregate.complete=false`；**不得**产出 `clean` 结论、不自动修复、不自动合并；UI 与评论必须明确「部分结果 / 审查未完成，非通过」。
+**取消路径**：取消后 `status: 'cancelled'`，**不产出结论**、不进入修复，已取消分片不再重试。
+**快照漂移路径**：分片期间 `baseSha/headSha/diffHash` 任一变化即判定漂移（`error.code='PARALLEL_SNAPSHOT_DRIFT'`），立即丢弃在途/旧分片结果，旧任务收敛为 `failed`/`cancelled`（记录 `error.code` 与原因）或按新快照以新 `reviewId` 重启（重新冻结快照、重新规划分片）；不混用旧快照与新快照的 findings，不把旧结果聚合入结论。
+**降级路径**：不满足启用阈值、宿主并发不足或开关关闭时直接走单 Agent；分片不可用不影响单 Agent 流程；回退后以单 Agent 结果为准。
+
+#### 5.13.3 隔离并行修复 → 集中集成 → 单次普通 push → 独立复审（L3，FR-29）
+
+**前提**：仅 PR 模式；仅对 `open/still_open` 的阻塞项；只读或并行修复未开启时不可发起；本地工作区首版不做并行修复（P2）。
+
+**正常路径**
+1. **分组**：按 findings 的独占文件路径分组（同文件 findings 归入同一 unit），生成 `parallelFix.units[]`；unit 间文件集合不相交，禁止同文件并发写。
+2. **隔离并行修复**：每个 unit 在独立 `worktree`/分支上由子 Agent 执行现有修复引擎（不写主工作树/PR 分支、不推送）；worker 默认最多 4、硬上限 8。
+3. **集中集成**：所有 unit 完成后，主流程按确定性顺序串行应用各 unit 结果到集成分支；不自动解冲突。
+4. **集成门禁**：全部 unit 应用成功后运行**一次完整测试**；通过才生成**单一集成提交**。
+5. **推送**：推送前校验 `headSha`（远端未漂移），每次推送窗口只做**普通 push 一次**（不 force push、不改写历史、不自动合并 PR），并记录推送事实与 sha；成功窗口内 `pushed===true` 时 `pushAttempts===1`。
+6. **独立复审**：推送后做**一轮独立只读复审**；只有复审未再报告的问题才标 `resolved`；复审仍报告则保持未解决。
+7. **预算**：并行修复整体计 **1 轮**修复，现有单任务 10 轮自动修复预算不变。
+
+**失败路径**：任一 unit 修复/测试失败、集成应用失败或集成测试失败 → 不提交、不推送、不标 `resolved`，保留隔离 worktree 现场与错误信息；push 失败 → `parallelFix.status='push_failed'`、`integration.status='push_failed'`、`error.code='push_failed'`，保留本地集成提交与现场、`pushed:false`，不标 `resolved`、不发布「已修复」评论、不使用 force，用户显式重试前校验 `headSha`（未变则在新推送窗口内普通 push 一次并续跑独立只读复审，漂移则拒推 `PARALLEL_SNAPSHOT_DRIFT`）；head 漂移 → 拒绝推送/重试并保留现场、不标 `resolved`（`error.code='PARALLEL_SNAPSHOT_DRIFT'`）；用户可「仅重试失败单元」或「改为串行修复」。集成冲突**不自动解冲突**，标记冲突文件交回用户处理。
+**降级路径**：无法创建隔离 worktree、磁盘不足、并发受限或开关关闭 → 回退现有串行修复流程（单 Agent 顺序修复）；重试失败单元或改为串行修复不改变预算语义。
+**取消路径**：取消停止所有运行中 unit、保留或清理现场并按既有规则失败收口；**不推送**、不标 `resolved`；不取消 PR 上其他任务。
+**快照漂移路径**：开始时与 push 前均校验 `headSha`；远端 head 已变化则拒绝推送（`error.code='PARALLEL_SNAPSHOT_DRIFT'`）并保留现场，不改写远端、不标已解决，提示刷新/重新审查。
+**单写者/目标锁**：同一 PR/同一任务同一时刻仅允许一个并行修复流程运行，与既有自动修复、手动定向修复、讨论修复互斥（重复请求 409）；每个文件路径同一时刻只归属一个 unit。
 
 ## 6. 功能需求
 
@@ -638,6 +709,24 @@
 - **事件与去重**：`logEvents[].id` 或 `time+source+round+message` 作为稳定键；运行中创建、完成后更新同一事件，不重复追加。技术输出只在 `technical` 中保存并默认折叠，原始错误信息脱敏后展示；日志总量上限见 §9。
 - **API 不变**：三分区只读展示与 Tab 切换不新增 action，不改变 `/codex-review/api` 与 `/codex-review/pr-api` 请求/响应契约；`config` 的保存与共享遵循 FR-03/FR-10。
 
+### 7.7 并行化数据契约（v3.10.0 提案，方案阶段；生产实现待开发）
+
+> 现有单 Agent 字段（§7.1–§7.6 的 `status/phase/findings/issues/fixRounds/...`）**保持不变**，不新增或改写其语义；并行字段均为可选增量，默认关闭且旧快照缺少并行字段时按原单 Agent 流程处理，不报错、不显示并行 UI。字段/枚举/算法与 `docs/审查并行化方案设计.md` 同步评审；如设计文档有细化，以设计文档为准并由主 Agent 统一校对。
+
+- **并行配置（唯一真源）**：并行配置只使用 `parallel.*` 字段：`parallel.enabled`（默认 `false`）、`parallel.multiPr`、`parallel.reviewShards`、`parallel.fixUnits`；以及 `parallel.maxWorkers`（默认 4，硬上限 8）、`parallel.maxShardsPerWorker`（默认 4，硬上限 8）、`parallel.maxAutoRetries`（默认 1，硬上限 1）、`parallel.cooldownBaseMs`（默认 30000）、`parallel.hunkSplitMinBytes`（默认 12000）、`parallel.parallelKeepFailedWorktreeDays`（默认 7）；顶层另设 `exposeParallelControls`（默认 `false`，控制是否向对话/工具面暴露并行控制）。启用规则：L1 需 `parallel.enabled && parallel.multiPr`；L2 需 `parallel.enabled && parallel.reviewShards`（且满足分片门槛）；L3 需 `parallel.enabled && parallel.fixUnits`；默认 `parallel.enabled=false`，关闭时与既有单 Agent 流程完全一致。
+- **状态枚举（并行对象）**：并行批次/审查/修复通用 `status`：`queued | running | cooldown | integrating | testing | pushing | push_failed | reviewing | partial | completed | failed | cancelled`（`push_failed` 为可重试状态、不是终态；对象未启用时字段缺省/`null`，不得表现为 `completed`）。`parallelReview.status` 终态取值 `completed | partial | failed | cancelled`；`parallelBatch.status` 允许 `queued | running | cooldown | partial | completed | failed | cancelled`；`parallelFix.status` 额外含 `integrating | testing | pushing | push_failed | reviewing` 过程态。**冷却只作用于 run 级与 batch items**：`shards[].status` 与 `units[].status` 保持五值 `queued | running | completed | failed | cancelled`（不加入 `cooldown`），429 时子项保持 `queued` 或 `running` 并记录 `cooldownUntil?`；run 级 `parallelReview.status` / `parallelFix.status` / `parallelBatch.status` 与 batch items 可为 `cooldown`。
+- **`parallelBatch`（L1 多 PR 外层并行，FR-27）**：`{ batchId, status, createdAt, updatedAt, maxWorkers（默认 4，硬上限 8）, maxRetries, items[] }`；`items[]` 每项 `{ prRef（owner/repo#number 或规范化 URL）, jobId?, status（queued/running/cooldown/completed/failed/cancelled）, workerIndex, attempts, cooldownUntil?, error?, startedAt?, finishedAt? }`。不变量：`maxWorkers ≤ 8`；`status==='completed'` 要求全部 items 为 `completed`；含任一 `failed/cancelled` 的批次不得为 `completed`（为 `partial`/`failed`/`cancelled`）；同一 `prRef` 不得同时存在两个运行中 item；批次不包含合并动作与合并结果。
+- **`parallelReview`（L2 单 PR 只读审查分片，FR-28）**：`{ reviewId, jobId, mode: 'single' | 'sharded', status, maxShardsPerWorker（默认 4，硬上限 8）, eligibleRule: { minChangedFiles: 12, minDiffBytes: 40000 }, shards[], aggregate, snapshot, fallbackUsed?: boolean, fallbackReason?: string }`；`fallbackUsed` / `fallbackReason` 为可选增量字段：回退单 Agent 完整审查时 `fallbackUsed=true` 并记录原因，未回退时为 `false`/缺省。
+  - `snapshot`：`{ baseSha, headSha, diffHash, frozenAt }`；分片与聚合使用同一快照，漂移即失效。
+  - `shards[]`：`{ shardId, kind: 'file' | 'hunk', file, hunkIndex?, startLine?, endLine?, status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled', attempts（自动重试 ≤1）, workerIndex, findings[], error?, cooldownUntil?, startedAt?, finishedAt? }`；hunk 分片行号为文件绝对行号；`status` 保持五值，429 冷却时子项保持 `queued` 或 `running` 并记录 `cooldownUntil?`。
+  - `aggregate`：`{ complete: boolean, findings[], verdict: 'clean' | 'issues_found' | 'incomplete', generatedAt }`；`findings[]` 每条为 `{ dedupeKey, severityMax, sources[], ... }`（即每条聚合 finding 携带 `dedupeKey`、`severityMax` 与 `sources[]`）；`dedupeKey = 'sha256:' + sha256Hex(normalizePath(file) + '\n' + line + '\n' + normalizeTitle(title))`，**严重级不参与指纹**；同指纹合并为一条，`severityMax` 取最高严重级，`sources[]` 保留全部来源（来源 `shardId` 列表）；排序 `severityRank desc → path → line → dedupeKey`，与分片完成顺序、worker 数、重跑次数无关。不变量：`status==='completed'` ⇔ 全部 shards `completed` 且 `snapshot` 未漂移且 `aggregate.complete===true`；否则 `verdict` 不得为 `clean`，不得进入自动修复/合并；`eligibleRule` 不满足时 `mode:'single'`。
+- **`parallelFix`（L3 隔离并行修复与集中集成，FR-29）**：`{ fixRunId, jobId, status, maxWorkers（默认 4，硬上限 8）, maxRoundsBudget（沿用 10）, roundsUsed（并行整体计 1）, units[], integration, fallbackUsed?: boolean, fallbackReason?: string }`；`fallbackUsed` / `fallbackReason` 为可选增量字段（回退串行修复时记录）。
+  - `units[]`：`{ unitId, files[]（独占且互不相交）, findingIds[], worktreePath, branch, status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled', attempts, commitSha?, error?, cooldownUntil?, startedAt?, finishedAt? }`。不变量：任意两个 unit 的 `files[]` 无交集；同文件 findings 必在同一 unit；同一文件同一时刻仅一个 unit 写入；unit 不写主工作树/PR 分支、不推送；`status` 保持五值，429 冷却时子项保持 `queued` 或 `running` 并记录 `cooldownUntil?`。
+  - `integration`：`{ status: 'pending' | 'applying' | 'applied' | 'conflict' | 'test_failed' | 'committed' | 'pushed' | 'push_failed' | 'reviewing' | 'reviewed' | 'failed' | 'cancelled', applyOrder[], appliedUnits[], conflictFiles[], testResult?, commitSha?, headShaBefore?, pushed: boolean, pushAttempts（当前推送窗口内普通 push 次数）, pushWindow?（整数窗口序号，默认 1）, reviewRound?, resolvedFindingIds[], error? }`。不变量：仅全部 unit `completed` 且应用无冲突才进入测试；测试未通过不提交不推送；**`pushAttempts` 为当前推送窗口内普通 push 次数；成功窗口内 `pushed===true` 时 `pushAttempts===1`，且为普通 push（无 force）**；每次推送窗口仅 1 次普通 push、无 force；`pushWindow` 默认 1，push 失败进入 `push_failed` 后当前窗口结束，用户显式重试开启新窗口 `pushWindow+1`，`pushAttempts` 从 0 计到 1；**push 失败时 `parallelFix.status='push_failed'`、`integration.status='push_failed'`、`error.code='push_failed'`，保留本地集成提交与现场、`pushed:false`，不标 `resolved`、不发布「已修复」评论、不使用 force**；用户显式重试前校验 `headSha`：未变则在新推送窗口内普通 push 一次（`pushWindow+1`、`pushAttempts=1`）并续跑独立只读复审，漂移则拒推并返回 `error.code='PARALLEL_SNAPSHOT_DRIFT'`；只有独立复审未再报告的问题才进入 `resolvedFindingIds` 并标 `resolved`；`status==='cancelled'` 或任一门禁失败时 `pushed===false` 且 `resolvedFindingIds` 不含失败 unit 的 findings；并行修复整体仅增加 1 轮修复计数。
+- **语义注（`completed` 不等于 clean/已解决）**：所有并行对象的 `completed` 仅表示流程完成，不代表审查 clean 或全部问题已解决。审查结论看 `aggregate.verdict`（`clean` / `issues_found` / `incomplete`）；修复是否收口看 `integration.status==='reviewed'` 与 `resolvedFindingIds`，未经独立只读复审确认的项保持 `open` / `still_open`（不标 `resolved`）。`parallelFix` 终态聚合规则：全部 unit `completed` → 进入 `integrating`（继续集中集成流程）；存在 `completed` 且同时存在 `failed`/`cancelled` → `parallelFix.status='partial'`；无 `completed` 且含 `failed` → `failed`；整批取消 → `cancelled`；含 `cancelled` 且其余为 `completed` → `partial`。
+- **方案阶段验证边界**：v3.10.0 并行化仍为方案阶段，仅完成 PRD/设计/原型/测试用例同步；新增并行原型场景（`par-batch`、`par-review`、`par-review-degraded`、`par-fix`、`par-integrate`、`par-conflict`）与测试用例集第 51–54 节新增并行用例均未执行、未验证；真实浏览器 359px 窄栏、浅/深主题下的布局与可访问性尚未验证；既有单 Agent 审查/修复/原型测试结果不得作为新增并行场景或新用例的通过证据；实际执行证据以 QA 后续写入测试报告为准。
+- **错误码/状态**：沿用 `{ok:false, error:{code, message}}` 结构；建议错误码 `PARALLEL_DISABLED`（开关关闭）、`PARALLEL_LIMIT_EXCEEDED`（并发/分片/worker 超过硬上限 8）、`PARALLEL_RATE_LIMITED`（429 冷却中/重试耗尽）、`PARALLEL_SHARD_INCOMPLETE`（分片不完整/部分结果）、`PARALLEL_SNAPSHOT_DRIFT`（快照/head 漂移）、`PARALLEL_CONFLICT`（集成冲突，不自动解冲突）、`PARALLEL_INTEGRATION_FAILED`（应用/测试/提交失败）、`PARALLEL_LOCKED`（单写者/目标锁冲突，HTTP 409 语义）、`PARALLEL_DEPTH_EXCEEDED`（子 Agent 尝试再派生）。参数非法 400、资源不存在 404、状态/并发冲突 409 与现有 API 一致。
+
 ## 8. 交互与视觉规范
 
 - 继承 DSH 主题变量 `--dsw-alias-*`；面板宽度 `min(680px, calc(100vw - 32px))`，距顶 64px、距右 20px，最大高度 `calc(100vh - 88px)`，内部滚动；圆角 14px，浮层阴影。
@@ -706,11 +795,25 @@
 - 旧快照与原型：`mergeability`/`branchUpdates` 缺失时按钮不显示且不影响既有修复入口；原型 `docs/审查轮次与日志原型.html` 新增冲突态场景（含 v3.8.6 `branch_manual_conflict`）与更新分支确认演示，`docs/原型.html` 由 `docs/_build_unified_prototype.mjs` 重新生成。
 - **面板内「解决冲突」（v3.8.7）**：真内容冲突（`mergeability === 'conflicting'` 且 `branchUpdates` 为空）且非 `running`、非 `readOnly` 时，冲突横幅上方显示「解决冲突」按钮，横幅只保留「⚠ 与 main 有冲突」；点击后弹二次确认「本地合并 base 并普通推送，完成后自动复审。」，确认后按钮禁用显示「解决冲突中…」、横幅为蓝色进度态「正在解决冲突」。成功态收起冲突横幅并新增「解决冲突 · 已推送」与复审轮次；失败态保留按钮可重试，不改写远端。底部标准操作区不再重复显示解冲突入口或外链。
 
+### 8.11 并行编队交互（v3.10.0 提案，方案阶段；生产实现待开发）
+
+- **默认关闭不改变旧 UI**：现有 PR Dock（`CodexReviewDockPanel`）与本地 Dock 仅在**存在并行 run**（`parallelBatch`/`parallelReview`/`parallelFix` 任一非空且未完成）时显示「并行编队」区；单 Agent 或未开启并行时与 v3.9.1 完全一致，不显示该区、不新增占位，不改变旧场景与旧断言。
+- **多 PR 批次视图（`par-batch`）**：展示批次状态、并发上限（默认 4 / 硬上限 8）、每个 PR 一行（PR 标识、状态徽标 `排队/运行中/冷却中/完成/失败/已取消`、worker 序号、尝试次数、429 冷却倒计时或失败原因）、批次级「整批取消」与行级「取消」；含失败 PR 时批次横幅明确「部分完成 / 存在失败」，不得显示「全部通过」。
+- **分片进度（`par-review`）**：展示冻结快照（`baseSha/headSha/diffHash` 短 sha）、分片列表（文件 / 大文件 hunk 与绝对行号范围、状态、worker、重试次数）、聚合状态；仅 `completed` 且快照一致且 `aggregate.complete` 时显示聚合结论与来源；聚合行展示最高严重级与来源分片。
+- **不完整/降级视图（`par-review-degraded`）**：分片未完成/失败/漂移或聚合校验失败时，`partial/failed` 以警示横幅与中性徽标呈现「部分结果 · 审查未完成」，**不得**把 partial 显示为「通过」、把未完成写成「已通过」；提供「重试失败分片」「回退单 Agent 完整审查」按钮；漂移时提示「快照已变化，结果已丢弃并重启」；取消后显示「已取消 · 无结论」。
+- **修复单元进度（`par-fix`）**：按 unit 展示独占文件路径、状态、隔离 `worktree` 标识（`worktreePath`/`branch` 短标识，明确标注「隔离副本，不写主工作树/PR 分支」）、finding 编号与重试入口；展示「仅重试失败单元」「改为串行修复」；同一文件不得出现在多个 unit 的展示中。
+- **集成/推送/复审时间线（`par-integrate`）**：串行应用 → 完整测试 → 单一集成提交 → 普通 push 一次（每次推送窗口 1 次，`headSha` 校验）→ 一轮独立只读复审；push 失败展示 `push_failed`（可重试，保留本地集成提交与现场）；每步展示状态与时间；`resolved` 仅在复审未再报告后显示；并行修复计 1 轮，预算展示仍为既有 10 轮口径。
+- **冲突/失败视图（`par-conflict`）**：集成冲突、应用失败、测试失败、head 漂移或 push 失败时显示失败横幅与原因，明确「未提交/未推送/未标已解决，现场已保留」「不自动解冲突」；push 失败显示 `push_failed` 与本地集成提交已保留、`pushed:false`（未推送），重试入口先校验 `headSha`；列出 `conflictFiles[]`，提供人工处理指引与重试入口；不得显示合并成功或已解决。
+- **文案红线**：关键文案不得把 `partial`、未复审、已推送但复审中、冲突状态写成「通过」「已解决」「已修复」「已合并」；推送到 PR 分支仅表示「已推送，等待独立复审」。
+- **359px 窄栏与浅/深色**：新增「并行编队」区须在 359px 宽度下可读可用（列表行堆叠、长路径换行或省略并提供完整 title、按钮换行不溢出），并完整跟随 DSH 浅/深色主题变量；状态不只靠颜色表达（文字徽标 + `data-*` 属性）。
+- **原型对应**：`docs/原型.html?proto=rounds` 的 `data-sc` 场景 `par-batch`、`par-review`、`par-review-degraded`、`par-fix`、`par-integrate`、`par-conflict`（源 `docs/审查轮次与日志原型.html`，由 `docs/_build_unified_prototype.mjs` 合并重建）；旧场景不回归。测试第 54 节 `TC-PAR-UI-01~05`。
+
 ## 9. 非功能需求
 
 - **可靠性**：状态写入失败记录警告但不使任务崩溃；后台异常落到 `blocked`；取消必须收敛到终态；合并异常尽量恢复原分支。
 - **性能**：面板轮询不叠加（pollingRef）；diff/上下文/日志有上限；测试/Codex 子进程有超时（Codex 审查 15 分钟、修复 20 分钟、测试 10 分钟）。
 - **兼容性**：Windows 为主要验证平台，Linux/macOS 通过 `/bin/sh`、`which` 等分支支持；Node.js ≥ 20（本环境 v24.22.1）。
+- **插件宿主注入声明（v3.10.1，已实现）**：`codex-review/index.js` 的 `export const inject` 必须是 Cordis 支持的**字符串数组**，并列出插件实际访问的全部服务（当前 9 项：`tools`、`commands`、`llm`、`forge` 以及 `forge:status`、`forge:actions`、`forge:code`、`forge:review`、`forge:discussion` 子服务）；**禁止 `{ required, optional }` 对象写法**——DSH 0.4.0-rc.2 的 Cordis `Inject.resolve()` 会把对象键直接当作服务名，DSH 启动诊断 `inactiveEntries()` 以 `Object.keys(fiber.inject)` 计算缺失服务，导致宿主 `pending (waiting for services: required, optional)`、插件未激活、`POST /codex-review/pr-api` 与 `/codex-review/api` 落入资源回退路由返回 405 `allow: GET, HEAD`。新增/移除被访问服务时须同步更新 `index.js` 的 `inject` 与 `test/inject-declaration.test.mjs`；修复后需重启或重载 DSH 使插件宿主重新激活，客户端无需变更。
 - **运行时渲染健壮性（v3.5.1）**：`client.js` 中组件依赖的顶层 `const`（样式、文案表、工具函数）必须在其首次被组件读取之前声明；`node --check` 与模拟环境单测不足以发现渲染期 TDZ，需以真实 DSH 宿主打开代码审查 PR 详情、观察控制台无异常且面板实际可见作为验收证据。
 - **手动定向修复（v3.6.0，已实现）**：隔离工作区与 `headSha` 校验、同一任务单写者（自动/修复问题（兼容继续）/手动/恢复互斥）、失败不推送且可重试；评论更新失败不回滚代码流程并记录 `commentStatus`；旧快照兼容；日志与评论沿用脱敏规则，原始 git/模型输出仅进入技术详情。
 - **重新推送（v3.6.1，v3.6.11 扩展到手动定向修复，已实现）**：自动修复与手动定向修复推送失败均复用保留的本地提交，不重复调用模型修复与测试；手动修复成功后仅执行一轮定向复审、不进入自动修复循环；只使用普通 push（不使用 force），远端有新提交时先变基；变基冲突必须 `rebase --abort` 并保留本地提交、不得覆盖远端；同一任务同一时间只允许一个流程运行，重复请求返回 409；取消/暂停/中断恢复沿用既有语义；旧快照缺省 `retryingPush: false` 兼容。
@@ -722,6 +825,13 @@
 - **一键修复全部非阻塞建议（v3.6.15，已实现）**：沿用 FR-15/FR-16 的隔离工作区、`headSha` 校验、单写者互斥、测试门禁、普通推送与失败恢复语义，不引入自动合并或自动修复循环；批量请求中的 `issueIds` 必须全部属于最新一轮仍报告且当前为 `advisory` 的建议，去重后统一置为 `fixing`，一次模型调用、一次提交、一次推送、一轮定向复审；旧快照缺少 `fixableAdvisories` 时不显示批量入口且不影响单条修复。
 - **面板冲突感知与更新分支（v3.8.0，方案A；v3.8.6 收紧）**：只读（`readOnly`）或运行中（`running`）禁止发起更新；**「更新分支」按钮与二次确认仅在 `branchUpdates` 非空时可见/可确认**（v3.8.6 修正：仅 `mergeability==='conflicting'` 而 `branchUpdates: []` 属于平台无自动更新方式的内容冲突，按钮不显示，改为「打开 PR 页面」并引导人工解决后「刷新状态」）；必须以 `headSha` 校验快照新鲜度，过期/远端漂移时拒绝并提示刷新；仅调用 Forge 原生 `ctx.forge.updateBranch(ref, {method:'merge'|'rebase', headSha})`，不 force push、不自动改写冲突内容、不自动合并 PR；旧快照缺少 `mergeability`/`branchUpdates` 时优雅降级（不显示按钮、不报错），不改变自动修复 10 轮预算与 v3.7.0「修复问题」语义；生产改动后必须通过 TDZ 静态门禁与真实 DSH 渲染冒烟（控制台零异常）。「刷新状态」在 head 未变时也必须刷新 `mergeability`/`branchUpdates`，不得因命中已完成审查而返回过期冲突信息（v3.8.6 补强）。
 - **面板内本地解决分支冲突（v3.8.7）**：仅真内容冲突（`mergeability==='conflicting'` 且 `branchUpdates` 为空）显示「解决冲突」；只读或运行中禁止发起；同一任务单写者互斥，重复请求返回 409；必须校验 `headSha` 与远端 head 未漂移，隔离副本执行 `git merge --no-commit --no-ff` 并只处理文本冲突区块（≤20 文件 / ≤90,000 字符 / 拒绝二进制），校验无残留冲突标记；仅限普通 push，不 force push、不改写远端历史、不自动合并 PR；推送成功后在同一任务上执行一轮复审并同步新的 `job.pr.headSha`，不消耗自动修复预算；失败/取消 `merge --abort` 并保留远端与可重试入口；生产改动后必须通过 TDZ 静态门禁与真实 DSH 渲染冒烟（控制台零异常）。
+- **并行化（v3.10.0 提案，方案阶段）· 默认关闭与兼容性**：并行能力默认关闭（`parallel.enabled=false`），单 Agent 流程、旧快照、旧 UI 与既有终态语义完全保留；所有并行字段为可选增量，缺失时不报错、不展示并行 UI；子 Agent 深度上限 1，不新增 codex-review 与星阵之间的 RPC/源码依赖，`codex-review` 不直接调用星阵。
+- **并行化 · 可观测性**：每个并行对象（`parallelBatch`/`parallelReview`/`parallelFix`）持久化状态、worker 序号、尝试次数、时间戳、失败原因与快照（`baseSha/headSha/diffHash`）；时间线事件区分单 Agent 与并行来源，日志沿用脱敏并默认折叠技术输出；UI 展示的来源/分片/单元 id 可回溯到聚合 finding。
+- **并行化 · 幂等与恢复**：批次/分片/单元 id 与去重指纹确定性生成；重复请求幂等或 409，不重复启动已运行任务，不重复唤醒已失败 Agent；进程中断后恢复以持久化状态为准，未完成的并行修复不自动补推、不标 `resolved`，可重试失败分片/单元或回退单 Agent/串行修复。
+- **并行化 · 并发安全**：任何时刻总并发 ≤ min(配置值, 8, DSH 并发上限)；429 冷却期间降低并发并顺序重试；同文件/路径不并发写，同文件 findings 归同一 unit；同一 PR/任务单写者与目标锁互斥；不并行写同一工作树。
+- **并行化 · 成本与限流**：分片模式下每个 worker 的模型调用次数受分片数约束、聚合不额外调用模型；多 PR/多子 Agent 的模型成本与限流影响须在文档与 UI 提示，不承诺固定提速倍数；冷却/降级不产生额外重复调用。
+- **并行化 · 安全与隐私**：不泄露敏感信息（token、认证头、原始模型输出、私密绝对路径仅按既有脱敏规则进入技术详情）；分片只读不写文件；隔离 worktree 不写主工作树/PR 分支；不自动解冲突、不 force push、不自动合并；并行不降低既有路径/符号链接/`.git` 防护。
+- **并行化 · 可信边界**：不完整结果（`partial/failed`）不得进入 `clean` 或自动修复/合并；只有独立复审未再报告才 `resolved`；进度与结论不得混淆，不承诺固定提速与无漏报。
 
 ### FR-18 一键修复全部非阻塞建议（v3.6.15 增补，2026-12-22 已实现）
 
@@ -909,6 +1019,58 @@
 - PR-only 隔离与 PR 路径保留：PR 讨论修复卡片、暂停/终止、fix-blocking、fix-all-advisories、update-branch、resolve-conflict、retry-push、fix-advisory 及弹窗在本地模式不渲染、不调用；PR 详情右栏 `CodexReviewDockPanel` 的 auto、1500ms 轮询、focus 探新、讨论条件轮询及按需挂载/后台任务继续规则保持不变。讨论修复运行态须继续条件轮询、PR 切换清空残留解冲突状态、`prApiData` 空值防护、GitHub `failed/github-error` 与「复审未确认」区分展示。
 - 验证：自动化断言覆盖单入口、共享形态、本地 API 隔离、首开不自动 start、轮询条件、两步合并、仓库切换/派生轮次空值、PR-only 隐藏与嵌入布局，`npm test` 须退出 0（见 [测试用例集第 50 节](./TEST_CASES.md)）。真实 DSH 普通对话本地弹层与 PR 详情右栏入口的渲染/只读交互冒烟、控制台零异常须由 QA 按 §17 门禁执行并写入测试报告新章节；此前 §70 仅证明 v3.9.0 旧实现，不得作为 v3.9.1 真实冒烟通过证据。
 
+### FR-27 多 PR 外层并行编排（v3.10.0 提案，方案阶段；生产实现待开发）
+
+- **目标**：在星阵外层编队中对多个 PR 并行推进审查/修复，缩短多 PR 场景的等待时间，同时保证任一 PR 失败不影响其他 PR，不越过安全与合并边界。
+- **触发/入口与默认关闭**：仅在用户显式开启并行（`parallel.enabled=true` 且 `parallel.multiPr=true`）后可用；默认关闭，关闭时不存在并行批次，旧 UI 与旧流程不变。入口为星阵侧外层编排（`codex-review` 不直接调用星阵，也不新增二者 RPC/源码依赖）。
+- **功能点**：
+  - 每个 PR 对应一个独立子 Agent/任务，复用现有 PR 审查/修复 API 及其状态机、隔离工作区、`headSha` 校验与评论发布语义；不另起第二套审查实现。
+  - 并发默认 **4**、硬上限 **8**（且不超过 DSH 并发上限）；超出并发上限的 PR 任务排队（`queued`），按序启动；子 Agent 不得再派生下一级 Agent（深度上限 1）。
+  - 429/限流：命中 429 时该 PR item 进入冷却（`items[].status='cooldown'`，run 级/batch item 状态），调度器**降低并发**并**顺序重试**该 PR；**不重复唤醒**已失败/已取消的 Agent；冷却结束后再按剩余并发补位，禁止并发重试风暴。
+  - 单 PR 失败隔离：单个 PR 失败只影响自身状态（`failed` + 可读错误），批次继续；批次状态聚合各 PR 状态（`queued/running/cooldown/completed/failed/cancelled/partial`），不得把含失败 PR 的批次聚合为全部通过。
+  - 取消：可按单个 PR 取消（收敛该 PR 为 `cancelled`，不影响其他 PR），或整批取消（停止调度、传播取消、排队项 `cancelled`）。
+  - **不自动合并**任何 PR；合并仍由用户在各 PR 内二次确认。
+- **失败/降级**：开启但并发受限/调度不可用时，顺序执行或回退单 PR 单 Agent；单个 PR 429 冷却失败不阻塞整批；批次结果只做汇总展示，不伪造单 PR 结论。
+- **安全红线**：不自动合并、不 force push、不越过各 PR 既有 `headSha` 校验；不重复启动同一 PR 任务；不在不同 PR 间共享工作树。
+- **验收引用**：§10 验收项 50（多 PR 外层并行）、51（并发护栏与 429）、58（安全/持久化/取消）；测试第 51 节 `TC-PAR-BATCH-01~06`；数据契约 §7.7 `parallelBatch`；交互 §8.11（`par-batch`）；设计文档 `docs/审查并行化方案设计.md`。
+
+### FR-28 单 PR 只读审查分片（v3.10.0 提案，方案阶段；生产实现待开发）
+
+- **目标**：对改动规模较大的单个 PR，把只读审查拆分给多个子 Agent 并行，再确定性聚合成一份可追溯的审查结论；小改动不启用，避免无收益的编队开销。
+- **触发/入口与默认关闭**：仅当 `parallel.enabled=true` 且 `parallel.reviewShards=true` 时启用，默认关闭；单 Agent 完整审查始终保留为默认与回退路径。
+- **功能点**：
+  - **启用阈值**：改动文件数 **≥12** 或 diff **≥40,000 字节** 才启用分片；否则走单 Agent 完整审查。
+  - **快照冻结**：开始即冻结 `baseSha`、`headSha`、`diffHash`；分片与聚合均以该快照为准。
+  - **拆片**：按文件拆分；大文件按 hunk 拆分并保留**绝对行号**（hunk 行号映射回文件真实行号，便于定位与去重）。
+  - **并发**：每 worker 默认最多 **4** 片、硬上限 **8**；子 Agent 不得再派生；分片只读，不写任何文件、不提交、不推送。
+  - **完整性与聚合**：全部完成且快照一致才聚合；输出 `parallelReview`（`shards[]`、`aggregate`、`snapshot`）。去重指纹 `dedupeKey = 'sha256:' + sha256Hex(normalizePath(file) + '\n' + line + '\n' + normalizeTitle(title))` 确定性生成（同一 finding 无论来自哪个分片都得到同一指纹，**严重级不参与指纹**），命中时 `severityMax` 取**最高严重级**并保留全部**来源**（分片 id），排序 `severityRank desc → path → line → dedupeKey`；聚合结论按既有严重级规则推导。
+  - **重试**：同一分片自动重试 **≤1 次**；之后提供「重试失败分片」或「回退单 Agent 完整审查」。
+  - **漂移重启**：运行中 `baseSha/headSha/diffHash` 任一变化即判定漂移（`error.code='PARALLEL_SNAPSHOT_DRIFT'`），立即丢弃在途/旧结果，旧任务收敛为 `failed`/`cancelled`（记录 `error.code` 与原因）或按新快照以新 `reviewId` 重启，不混用旧结果。
+  - **取消**：取消后 `status: 'cancelled'`，**不产出结论**、不进入修复。
+- **失败/降级**：任一分片未完成、重试耗尽或聚合校验失败 → `parallelReview.status` 为 `partial` 或 `failed`，`aggregate.complete=false`；此时**不判 `clean`**、不自动修复、不自动合并，UI 与评论显式标注「部分结果 / 审查未完成」。可重试失败分片或回退单 Agent 完整审查（回退后以单 Agent 结果为准，不能与部分分片结果混用）。
+- **安全红线**：分片只读不写文件；不把不完整结果判为通过；不用旧快照结果拼新快照；不因分片绕过既有越界/`.git`/符号链接防护（分片阶段本就不写）。
+- **验收引用**：§10 验收项 52（分片与不完整不通过）、53（聚合去重与降级回退）、57（并行 UI/原型）、58（安全/持久化/取消）；测试第 52 节 `TC-PAR-READ-01~08`；数据契约 §7.7 `parallelReview`；交互 §8.11（`par-review`、`par-review-degraded`）；设计文档 `docs/审查并行化方案设计.md`。
+
+### FR-29 隔离并行修复与集中集成（v3.10.0 提案，方案阶段；生产实现待开发）
+
+- **目标**：同一 PR 的多个互不重叠文件的阻塞问题由多个子 Agent 在各自隔离副本并行修复，再由主流程集中集成、单次普通 push 和独立复审；保证不并发写同一文件/同一工作树，不弱化测试、推送与复审门禁。
+- **触发/入口与默认关闭**：仅 PR 模式，仅当 `parallel.enabled=true` 且 `parallel.fixUnits=true` 时可用，默认关闭；本地工作区首版**不做**并行修复（列 P2）；只读（`readOnly`）或非 `open/still_open` 阻塞项不可发起。
+- **功能点**：
+  - **范围**：仅处理台账中 `open/still_open` 的阻塞项（`blocker/high`）；`advisory`、已解决项不进入并行修复。
+  - **分组**：按 findings 的**独占文件路径**分组，同文件的 findings 归入同一 unit；unit 之间文件集合不相交，**禁止同文件并发写**。
+  - **隔离副本**：每个 unit 使用独立 `worktree`/分支（独立目录与分支名，彼此隔离，也不写主工作树/PR 分支），由子 Agent 执行现有修复引擎（同一编辑/校验语义），不自行推送。
+  - **并发**：默认最多 **4** worker、硬上限 **8**；子 Agent 不得再派生。
+  - **集中集成**：所有 unit 完成后由主流程串行应用各 unit 改动到集成分支；冲突或应用失败**不自动解冲突**，保留现场并失败收口。
+  - **集成门禁**：全部 unit 应用成功后运行**一次完整测试**；测试通过才生成**单一集成提交**（不采用部分 unit 的半成品提交）。
+  - **推送**：push 前校验 `headSha`（远端未漂移）；每次推送窗口仅 1 次普通 push（不 force push、不改写历史、不自动合并 PR）；成功窗口内 `pushed===true` 时 `pushAttempts===1`；push 失败时 `parallelFix.status='push_failed'`、`integration.status='push_failed'`、`error.code='push_failed'`，保留本地集成提交与现场、`pushed:false`，不标 `resolved`、不发布「已修复」评论、不使用 force；用户显式重试前校验 `headSha`，未变则开启新推送窗口（`pushWindow+1`）普通 push 一次（`pushAttempts=1`）并续跑独立只读复审，漂移则拒推 `PARALLEL_SNAPSHOT_DRIFT`。
+  - **独立复审**：推送后做**一轮独立只读复审**；只有复审未再报告的问题才标 `resolved`（记录复审轮次）；复审仍报告则保持未解决，不宣称已修复。
+  - **预算**：一次并行修复整体计 **1 轮**修复；现有单任务 **10 轮**自动修复预算不变（不因 unit 数增加轮次）。
+  - **取消**：取消后停止所有运行中 unit，**不推送**、不标 `resolved`，保留或清理现场并返回可读状态；不影响其他任务。
+  - **单写者/目标锁**：同一 PR/任务同一时刻仅一个并行修复流程；与自动修复、手动定向修复、讨论修复互斥（重复请求 409）；每个文件路径同一时刻只归属一个 unit。
+- **失败/降级**：任一 unit 失败、集成冲突/应用失败、集成测试失败 → 不提交、不推送、不标 `resolved`，保留现场；head 漂移或 push 失败 → 保留现场、不标 `resolved`，其中 push 失败按 `push_failed` 保留本地集成提交与现场（`pushed:false`、不发布「已修复」评论、不使用 force），显式重试先校验 `headSha`（未变在新推送窗口内普通 push 一次并续跑独立只读复审，漂移拒推 `PARALLEL_SNAPSHOT_DRIFT`）；用户可「仅重试失败单元」或「改为串行修复」；无法使用隔离 worktree/磁盘不足/并发受限或开关关闭时回退现有串行修复流程（`fallbackUsed=true` 并记录 `fallbackReason`）。
+- **安全红线**：不写主工作树/PR 分支；不推送未集成的 unit 分支；不自动解冲突；不 force push；不自动合并；不突破并发硬上限 8；不重复唤醒失败 Agent；子 Agent 不派生下级 Agent。
+- **验收引用**：§10 验收项 54（修复按文件组隔离/单写者）、55（集中集成门禁）、56（并行修复预算与复审语义）、57、58；测试第 53 节 `TC-PAR-FIX-01~10`；数据契约 §7.7 `parallelFix`；交互 §8.11（`par-fix`、`par-integrate`、`par-conflict`）；设计文档 `docs/审查并行化方案设计.md`。
+
 ## 10. 验收标准
 
 1. **引擎**：`auto` 在有 Codex 时选 Codex 且不调用 DSH；模拟无 Codex 时自动使用当前会话模型并完整修复、提交、复审通过；`codex/dsh` 显式模式行为正确；缺少引擎/模型时错误可操作。
@@ -966,6 +1128,15 @@
 47. **PR 讨论修复分类持续状态（v3.8.11）**：按「修复前 / 修复中 / 修复后」三类展示且每类只出现对应分组；准备副本、修复模型、独立复审与回复每步持久化 `threadStatus`/`detail` 并 1.5s 自动同步，每条讨论行内持续显示当前动作、已解决结果或未解决理由；运行中禁用勾选与修复按钮，「读取未解决讨论」只重新拉取最新列表；不自动合并、不强制解决未确认项、不重复回复；专项测试与真实 DSH 交互/控制台零异常通过。
 48. **普通对话「代码审查」本地工作区弹层（v3.9.0 收敛；v3.9.1 共享复用）**：普通对话顶部「代码审查」仅打开 `CodexReviewConversationDialog`（`data-codex-review-dialog=conversation`），无 PR 模式切换与 PR 链接输入；v3.9.1 起弹层内嵌共享 `CodexReviewDockPanel` 的 `mode:'local'`（`data-codex-review-mode=local`），呈现「代码审查 / 轮次与日志」双 Tab、模型设置入口、状态徽标/步骤条/轮次与问题日志区、仓库路径行及本地起停/刷新/两步合并；PR-only 卡片与动作不渲染不调用，本地首开不自动 start，仅 running 时 1500ms 轮询本地 `reviewState`。沿用会话 cwd 解析与按会话仓库路径隔离；代码审查页右栏 PR dock 正常挂载。自动化结果与真实 DSH 双入口冒烟须分别记录；v3.9.0 的 §70 报告仅作为旧实现历史证据，不替代 v3.9.1 冒烟。
 49. **本地对话审查窗口复用共享 DockPanel（v3.9.1，自动化已通过；真实 DSH 冒烟待验收）**：`createPrOverlay` 解构 `DockPanel` 后 `createTrigger(Panel, DockPanel)` 传入并内嵌 `DockPanel({mode:'local',sessionId,sessionCwd,embedded:true})`；本地数据只走同源 `/codex-review/api`，PR-only 能力不调用 `prApi`；仓库路径输入+切换、per-session key、过期响应丢弃、开始/重新审查 payload（engine/model/maxRounds/modelSelection/autoFix 有值时）、取消、刷新、`awaiting_merge` 两步确认合并（`confirmed:true`）与暂不合并保留；本地派生 `reviewRounds/fixRounds` 且 `null` 安全、日志回退旧格式；`embedded` 透明背景且无双 backdrop。`test/local-review-window.test.mjs` 与更新后的 `dock-panel`/`session-cwd` 断言通过，`npm test` 退出码 0（由实现任务报告）；真实 DSH 双入口渲染与只读交互冒烟、控制台零异常须按 §17 执行并记录到测试报告新章节，不得以单测/原型替代。
+50. **多 PR 外层并行（v3.10.0 提案，方案阶段，待实现验证）**：显式开启后多个 PR 各自对应独立子 Agent/任务，通过现有 PR 审查 API 推进；单 PR 失败只影响该 PR 自身并在批次聚合中如实体现，不把含失败的批次标为全部通过；可按单 PR 或整批取消并各自收敛；批次不自动合并任何 PR。原型 `par-batch` 与测试第 51 节 `TC-PAR-BATCH-01~06` 对应。
+51. **并发护栏与 429（v3.10.0 提案，待实现验证）**：并发默认 4、硬上限 8（不超过 DSH 并发上限），超限排队；429 命中后进入冷却、降低并发并顺序重试，不重复唤醒已失败 Agent；并发上限/硬上限在配置与数据契约中可验证且被拒绝突破；子 Agent 不派生下一级。
+52. **分片与不完整不通过（v3.10.0 提案，待实现验证）**：仅当改动文件 ≥12 或 diff ≥40,000 字节启用分片，否则单 Agent；冻结 `baseSha/headSha/diffHash`；文件与大文件 hunk 绝对行号拆片；每 worker 默认最多 4 片、硬上限 8；分片只读不写文件；任一分片未完成/失败/取消/快照漂移或聚合校验失败时结果为 `partial/failed`、`aggregate.complete=false`，不得产出 `clean`、不得自动修复/合并；取消无结论。
+53. **聚合去重与降级回退（v3.10.0 提案，待实现验证）**：全部完成且快照一致才聚合；去重指纹 `dedupeKey = 'sha256:' + sha256Hex(normalizePath(file) + '\n' + line + '\n' + normalizeTitle(title))` 确定性生成（同一 finding 跨分片同指纹，**严重级不参与指纹**），`severityMax` 取最高严重级并保留全部来源（`sources[]`），排序 `severityRank desc → path → line → dedupeKey`；同片自动重试 ≤1 次，之后可重试失败分片或回退单 Agent 完整审查（`fallbackUsed=true` 并记录 `fallbackReason`），回退后不混用旧分片结果；漂移（`error.code='PARALLEL_SNAPSHOT_DRIFT'`）立即丢弃在途/旧结果，旧任务收敛为 `failed`/`cancelled` 或按新快照以新 `reviewId` 重启；UI 文案展示部分结果/未完成，不写成通过。
+54. **修复按文件组隔离与单写者（v3.10.0 提案，待实现验证）**：仅 PR 模式、仅 `open/still_open` 阻塞项；同文件 findings 同一 unit、unit 文件集合互不相交；每 unit 独立 worktree/branch，不写主工作树/PR 分支、不推送；默认最多 4 worker、硬上限 8；同一 PR/任务单写者与目标锁互斥，重复请求 409，同文件不并发写。
+55. **集中集成门禁（v3.10.0 提案，待实现验证）**：所有 unit 完成后串行应用；冲突/应用失败/集成测试失败不提交、不推送、不标 `resolved`，保留现场，不自动解冲突；全通过后一次完整测试通过才生成单一集成提交；push 前校验 `headSha`，每次推送窗口仅 1 次普通 push，不 force push、不自动合并；push 失败时 `parallelFix.status='push_failed'`、`integration.status='push_failed'`、`error.code='push_failed'`，保留本地集成提交与现场（`pushed:false`、不标 `resolved`、不发布已修复评论），用户显式重试前校验 `headSha`，未变则在新推送窗口内普通 push 一次（`pushWindow+1`、`pushAttempts=1`）并续跑独立只读复审，漂移则拒推 `PARALLEL_SNAPSHOT_DRIFT`。
+56. **并行修复预算与复审语义（v3.10.0 提案，待实现验证）**：一次并行修复整体计 1 轮修复，现有 10 轮预算不变；推送后仅做一轮独立只读复审，只有复审未再报告的问题才标 `resolved`；取消不推送、不标 `resolved`；失败可仅重试失败单元或改为串行修复。
+57. **并行 UI 与原型六场景、旧场景不回归（v3.10.0 提案，待实现验证）**：仅存在并行 run 时显示「并行编队」区，默认关闭不改变旧 UI；原型 `docs/原型.html?proto=rounds` 的 `par-batch`、`par-review`、`par-review-degraded`、`par-fix`、`par-integrate`、`par-conflict` 六场景可在 359px 窄栏与浅/深色下验证，文案不把 partial/未复审写成通过/已解决；旧场景与旧断言不回归；对应 `TC-PAR-UI-01~05`。
+58. **并行安全、持久化与取消（v3.10.0 提案，待实现验证）**：并行状态持久化并在中断后可恢复；取消可传播并收敛到终态，不产生推送/合并/已解决副作用；不新增 codex-review 与星阵之间的 RPC/源码依赖、不直接调用星阵、不让子 Agent 再派生；失败/取消/漂移不伪造已解决；日志脱敏且技术输出默认折叠。上述 50–58 均为待实现后验证的验收项，当前不宣称通过。
 
 ## 11. 风险、假设与限制
 
@@ -1003,6 +1174,16 @@
 | 讨论修复运行期间界面长期无反馈，只在最后一次性出现结果；用户必须再次点「读取未解决讨论」才能看到每条讨论的处理结论与未解决原因 | 无法判断当前进度与队列，误以为卡死或重复点击，未确认项原因不透明 | 按「修复前 / 修复中 / 修复后」分类，服务端在准备副本、模型、独立复审与回复每步持久化 `threadStatus`/`detail`，前端 1.5s 自动轮询，运行中禁用复核与修复按钮，逐条行内展示动作/结论/未解决理由，保留 FR-24 全部校验与红线（v3.8.11） |
 | 普通对话「代码审查」与 PR 详情右侧审查窗口功能割裂，同一插件两套浮层与交互口径 | 用户看不懂为何对话里点开后缺少轮次时间线、问题台账或讨论修复入口 | 统一复用 `CodexReviewDockPanel` 与双 Tab、对象芯片、状态横幅、模型设置与标准操作；保留会话 cwd 解析/按会话仓库隔离与顶部 Trigger；真实 DSH 双入口渲染与交互冒烟验证（v3.8.11） |
 | 聊天控件默认关闭 | 模型不能主动启动审查 | 面板始终可用；需要模型驱动时显式设 `exposeChatControls:true` |
+| 并行化：多模型/多子 Agent 成本上升与限流（429） | 批次耗时增加、额度消耗上升、重复唤醒导致限流雪崩 | 默认关闭；并发默认 4、硬上限 8；429 冷却、降低并发并顺序重试，不重复唤醒失败 Agent；分片阈值（≥12 文件或 ≥40,000 字节）避免小改动启用；不承诺固定提速（v3.10.0 提案） |
+| 并行化：分片漏报或去重错误（指纹碰撞、遗漏来源、行号映射偏差） | 同一问题重复计数或不同问题被误合并，导致结论偏差 | 分片只读、冻结快照；hunk 使用绝对行号；去重指纹确定性生成并保留最高严重级与全部来源；全部完成且快照一致才聚合，否则 `partial/failed` 不判 `clean`；保留单 Agent 完整审查回退（v3.10.0 提案） |
+| 并行化：部分结果被误判为通过 | 用户误以为已通过并合并，漏修阻塞问题 | `aggregate.complete=false` 不得产出 `clean`；UI 与评论明确「部分结果 / 审查未完成」；取消无结论；验收项 52/53 覆盖（v3.10.0 提案） |
+| 并行化：同文件并发写或同一工作树冲突 | 改动互相覆盖、修复丢失或工作树被污染 | 按独占文件路径分组，同文件 findings 同一 unit；每 unit 独立 worktree/branch；单写者与目标锁互斥；重复请求 409；不并行写同一文件/同一工作树（v3.10.0 提案） |
+| 并行化：worktree 冲突、集成失败或磁盘占用增加 | 集成失败、无法创建隔离副本或磁盘耗尽 | 串行应用、不自动解冲突、失败保留现场；worktree 数量受并发硬上限 8 约束并在结束后按策略清理；磁盘不足/并发受限时回退串行修复（v3.10.0 提案） |
+| 并行化：head 漂移（分片期间或推送前远端变化） | 基于旧快照给出结论或推送覆盖协作者提交 | 分片冻结 `baseSha/headSha/diffHash`，漂移即丢弃在途结果并重启；推送前校验 `headSha`，漂移拒绝推送并保留现场（v3.10.0 提案） |
+| 并行化：旧流程复杂度上升、默认关闭被误改导致回归 | 未开启并行时旧行为、旧 UI 或旧断言受影响 | 默认关闭；旧字段/旧 UI/旧终态不变；旧场景与旧断言不回归；并行字段缺失不报错；方案阶段不修改生产代码（v3.10.0 提案） |
+| 并行化：插件耦合诱因（直接调用星阵或新增 RPC/源码依赖） | 两个插件强耦合、升级互相破坏 | 红线禁止 `codex-review` 直接调用星阵、禁止新增二者 RPC/源码依赖；星阵仅做外层编排，复用现有审查 API（v3.10.0 提案） |
+| 并行化：子 Agent 深度上限与越界派生 | 嵌套派生产生不可控并发或循环，突破并发护栏 | 子 Agent 不得再派生（深度上限 1），调度/服务端校验并拒绝越界请求；总并发不超过 min(配置, 8, DSH 并发上限)（v3.10.0 提案） |
+| 并行化：提案被误读为已实现或固定提速 | 用户预期失真，验收口径混乱 | 本文档明确标注方案阶段、生产实现待开发；验收项 50–58 均待实现验证；不承诺固定提速或无漏报（v3.10.0 提案） |
 
 ## 12. 里程碑建议
 
@@ -1012,3 +1193,7 @@
 | M2 工程实现 | 服务、引擎、UI、工具/命令 | 功能开发完成，P0 冒烟通过 |
 | M3 全面测试 | 自动化 + 真实引擎/GUI 回归 | P0/P1 用例通过，缺陷修复回归 |
 | M4 发布 | 文档、配置说明、已知限制 | 测试报告签署，用户可安装使用 |
+| M5 并行化设计评审（v3.10.0，方案阶段） | 评审 `docs/审查并行化方案设计.md`、PRD §4.4/§5.13/FR-27~29/§7.7/§8.11、原型六场景与测试第 51–54 节 | 设计、PRD、原型、用例口径一致并通过评审；生产代码未改动，不宣称已实现 |
+| M6 L1 多 PR 外层并行（v3.10.0 提案，待实现） | 实现 FR-27：批次编排、并发默认 4 / 硬上限 8、429 冷却降并发顺序重试、单 PR 失败隔离与批次聚合、按单 PR/整批取消 | 默认关闭可回退；验收项 50、51、58 与 `TC-PAR-BATCH-01~06` 自动化通过；真实宿主并发与 429 场景验证；不自动合并、不宣称固定提速 |
+| M7 L2 单 PR 只读审查分片（v3.10.0 提案，待实现） | 实现 FR-28：冻结快照、文件/hunk 绝对行号拆片与阈值启用、确定性聚合去重（最高严重级 + 全部来源）、重试/回退、漂移重启、取消无结论 | 验收项 52、53、57 与 `TC-PAR-READ-01~08` 通过；`partial/failed` 永不产出 `clean`；旧单 Agent 流程与旧场景不回归 |
+| M8 L3 PR 隔离并行修复与集中集成（v3.10.0 提案，待实现）；本地并行修复列 P2 | 实现 FR-29：文件独占分组、独立 worktree、集中集成、单次普通 push、一轮独立复审；本地并行修复仅评估不承诺 | 验收项 54–58 与 `TC-PAR-FIX-01~10`、`TC-PAR-UI-01~05` 通过；真实渲染/交互与测试证据写入测试报告后，才可将对应项状态从方案阶段更新为已实现 |
