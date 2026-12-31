@@ -21,6 +21,33 @@ window.__ModuleLoader__.load({
       push_failed: { label: '推送失败', color: '#ef4444' },
     };
 
+    // PR discussion snapshot helpers. `state`/`auto` envelopes carry the
+    // persisted discussion snapshot at the top level; an absent field means
+    // the caller must keep the previous discussion state, while an explicit
+    // null clears it (for example after switching to a PR with none).
+    function discussionFromEnvelope(data) {
+      if (!data || typeof data !== 'object') return undefined;
+      if (!Object.prototype.hasOwnProperty.call(data, 'discussion')) return undefined;
+      return data.discussion || null;
+    }
+
+    // Default tab: running → 修复中; done/partial/failed → 修复后; otherwise 修复前.
+    // A manual choice always wins and is intentionally not cleared by polling.
+    function discussionCategoryFor(status, choice) {
+      if (choice) return choice;
+      const value = status === undefined || status === null ? '' : String(status);
+      if (value === 'running') return 'during';
+      if (value === 'done' || value === 'partial' || value === 'failed') return 'after';
+      return 'before';
+    }
+
+    // null means the snapshot has not been read yet (threads missing/null);
+    // an array means it was read (possibly empty). Never conflate the two.
+    function normalizeDiscussionThreads(state) {
+      if (!state || !Array.isArray(state.threads)) return null;
+      return state.threads.filter((thread) => thread && thread.id && !thread.isResolved);
+    }
+
     const SEVERITY_COLOR = {
       blocker: '#dc2626',
       high: '#ea580c',
@@ -1772,7 +1799,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function prApi(action, target, modelSelection, extra) {
+      async function prApiEnvelope(action, target, modelSelection, extra) {
         const payload = Object.assign({ action }, extra || {});
         if (target) payload.url = target;
         if (modelSelection) payload.modelSelection = modelSelection;
@@ -1797,7 +1824,12 @@ window.__ModuleLoader__.load({
           const message = data && data.error && data.error.message;
           throw new Error(message || ('PR 审查服务请求失败（HTTP ' + response.status + '）'));
         }
-        return data.snapshot || null;
+        return data;
+      }
+
+      async function prApi(action, target, modelSelection, extra, returnEnvelope) {
+        const data = await prApiEnvelope(action, target, modelSelection, extra);
+        return returnEnvelope === true ? data : (data.snapshot || null);
       }
 
       async function prApiData(action, extra) {
@@ -1853,6 +1885,34 @@ window.__ModuleLoader__.load({
         const snapshot = data.snapshot || null;
         if (snapshot && data.discussion !== undefined) snapshot.discussion = data.discussion;
         return snapshot;
+      }
+
+      // Same-origin control plane for the parallel formation. Disabled by
+      // default; polling errors stay silent so a missing/closed parallel API
+      // never affects the existing single-agent dock.
+      async function parallelApi(action, body) {
+        let response;
+        try {
+          response = await fetch('/codex-review/parallel-api', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(Object.assign({ action }, body || {})),
+          });
+        } catch {
+          throw new Error('无法连接 DSH 的并行编队服务。');
+        }
+        let data = null;
+        try {
+          data = await response.json();
+        } catch {
+          // Handled below with a status error.
+        }
+        if (!response.ok || !data || data.ok !== true) {
+          const message = data && data.error && data.error.message;
+          throw new Error(message || ('并行编队服务请求失败（HTTP ' + response.status + '）'));
+        }
+        return data;
       }
 
       // `embedded` renders the very same review panel inside the right sidebar
@@ -2946,7 +3006,7 @@ window.__ModuleLoader__.load({
 
       // Prototype-faithful dock panel. The legacy PrPanel is a settings-heavy
       // overlay; inside a 372px permanent column it collapses into a cramped
-      // form. This compact view follows docs/PR审查面板内嵌原型.html: status
+      // form. This compact view follows the current PR dock panel design in docs/原型.html: status
       // header, source, four-step progress, issue list, actions and real logs.
       // Theme-adaptive palette. Every surface, border, text and state color is
       // derived from DSH's light/dark aliases so the embedded card follows the
@@ -3110,6 +3170,344 @@ window.__ModuleLoader__.load({
         return order === 'asc' ? list : list.reverse();
       }
 
+      // ---- Parallel formation section (production Dock, opt-in via /parallel-api status) ----
+      const PARALLEL_POLL_MS = 1500;
+      const PARALLEL_STATUS_LABEL = {
+        queued: '排队中', running: '运行中', cooldown: '429 冷却中',
+        integrating: '集中集成中', applying: '串行应用中', applied: '已应用（未提交）',
+        testing: '完整测试中', test_failed: '完整测试未通过',
+        committed: '已单一提交（未推送）', pushing: '推送中',
+        pushed: '已推送，等待独立复审', push_failed: '推送失败（未推送）',
+        reviewing: '独立只读复审中', reviewed: '复审未再报告',
+        partial: '部分结果 · 未完成', completed: '流程完成', failed: '失败',
+        cancelled: '已取消 · 无结论', pending: '待集成', conflict: '集成冲突',
+        incomplete: '不完整 · 未形成结论', clean: '审查结论：clean',
+        issues_found: '审查结论：发现阻塞问题',
+      };
+      function parallelHasRun(data) {
+        if (!data || typeof data !== 'object') return false;
+        const any = (list) => Array.isArray(list) && list.length > 0;
+        return Boolean(data.parallelBatch || data.parallelReview || data.parallelFix
+          || data.batch || any(data.batches) || any(data.reviews) || any(data.fixes));
+      }
+      function parallelLabel(status, fallback) {
+        return PARALLEL_STATUS_LABEL[String(status || '')] || String(status || fallback || '未知状态');
+      }
+      function parallelTone(status) {
+        const s = String(status || '');
+        if (['completed', 'clean', 'reviewed'].includes(s)) return 'green';
+        if (['failed', 'partial', 'conflict', 'test_failed', 'push_failed', 'incomplete', 'issues_found'].includes(s)) return 'red';
+        if (['cancelled', 'pending', 'queued'].includes(s)) return 'gray';
+        if (['cooldown'].includes(s)) return 'amber';
+        return 'blue';
+      }
+      function parallelErrorText(err) {
+        if (!err) return '';
+        return err.message ? String(err.message) : (err.code ? String(err.code) : String(err));
+      }
+      function parallelCooldownText(until) {
+        const target = Number(until);
+        if (!Number.isFinite(target) || target <= 0) return '';
+        const left = Math.max(0, Math.ceil((target - Date.now()) / 1000));
+        return `429 冷却约 ${left}s`;
+      }
+      function parallelShort(value) {
+        return String(value || '').replace(/^.*[/\\]/, '').slice(0, 28);
+      }
+      function parallelFieldText(value, max) {
+        const text = String(value || '').trim();
+        const cap = max || 140;
+        return text.length > cap ? text.slice(0, cap) + '…' : text;
+      }
+      function parallelSectionMeta(data) {
+        const x = data && typeof data === 'object' ? data : {};
+        return {
+          batch: x.parallelBatch || x.batch || (Array.isArray(x.batches) ? x.batches[0] || null : null),
+          review: x.parallelReview || (Array.isArray(x.reviews) ? x.reviews[0] || null : null),
+          fix: x.parallelFix || (Array.isArray(x.fixes) ? x.fixes[0] || null : null),
+          effective: x.scheduler || (x.parallelBatch && x.parallelBatch.effective) || null,
+          batches: Array.isArray(x.batches) ? x.batches : [],
+          reviews: Array.isArray(x.reviews) ? x.reviews : [],
+          fixes: Array.isArray(x.fixes) ? x.fixes : [],
+        };
+      }
+
+      function CodexReviewParallelSection(props) {
+        const data = props && props.data;
+        const busy = props && props.busy ? String(props.busy) : '';
+        const onAction = typeof (props && props.onAction) === 'function' ? props.onAction : () => {};
+        const active = parallelSectionMeta(data);
+        const [sectionOpen, setSectionOpen] = useState(true);
+        const { batch, review, fix, effective } = active;
+        const btn = (action, label, params, disabled, title) => h('button', {
+          type: 'button',
+          'data-codex-review-parallel-action': action,
+          'data-busy': busy === action ? 'true' : 'false',
+          disabled: Boolean(disabled || busy),
+          title: title || (disabled ? '当前状态不可执行此操作' : label),
+          onClick: () => onAction(action, params),
+          style: {
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '4px 9px',
+            borderRadius: 6, border: `1px solid ${disabled || busy ? DOCK_C.line : dockTint(DOCK_C.accent, 45, DOCK_C.line)}`,
+            background: disabled || busy ? DOCK_C.button : dockTint(DOCK_C.accent, 10, DOCK_C.panel),
+            color: disabled || busy ? DOCK_C.dim : DOCK_C.blueText,
+            fontSize: 10.5, fontWeight: 600, lineHeight: 1.5, fontFamily: 'inherit',
+            cursor: disabled || busy ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap',
+            opacity: disabled || busy ? 0.65 : 1,
+          },
+        }, busy === action ? '提交中…' : label);
+        const row = (key, ...args) => {
+          const last = args.length > 1 ? args[args.length - 1] : null;
+          const extra = last && typeof last === 'object' && !last.tag && !last.props ? args.pop() : null;
+          return h('div', {
+            key,
+            'data-codex-review-parallel-row': key,
+            ...(extra || {}),
+            style: {
+              padding: '6px 0', borderTop: `1px solid ${DOCK_C.lineSoft}`,
+              fontSize: 10.5, lineHeight: 1.6, color: DOCK_C.text,
+              overflowWrap: 'anywhere', wordBreak: 'break-word', minWidth: 0,
+            },
+          }, args);
+        };
+        const metaLine = (text) => h('div', { style: { marginTop: 3, color: DOCK_C.muted, fontSize: 10, overflowWrap: 'anywhere', wordBreak: 'break-word' } }, text);
+        const errLine = (obj, prefix) => {
+          const code = obj && obj.code ? String(obj.code) : '';
+          const msg = obj && obj.message ? parallelFieldText(obj.message) : '';
+          if (!code && !msg) return null;
+          return h('div', { 'data-codex-review-parallel-error': code || 'true', style: { marginTop: 3, color: DOCK_C.redText, fontSize: 10, overflowWrap: 'anywhere', wordBreak: 'break-word' } },
+            `${prefix || '错误'}${code ? ' [' + code + ']' : ''}${msg ? '：' + msg : ''}`);
+        };
+        const body = [];
+
+        if (batch) {
+          const items = Array.isArray(batch.items) ? batch.items : [];
+          const effMax = effective && Number.isFinite(Number(effective.effectiveConcurrency))
+            ? Number(effective.effectiveConcurrency)
+            : (batch.effective && Number(batch.effective.effectiveConcurrency)) || '';
+          const maxWorkers = batch.maxWorkers || (effective && effective.maxWorkers) || 4;
+          const running = items.filter((i) => i && i.status === 'running').length;
+          const failed = items.filter((i) => i && i.status === 'failed').length;
+          const cancelled = items.filter((i) => i && i.status === 'cancelled').length;
+          const batchAlert = failed > 0 || cancelled > 0 || batch.status === 'partial' || batch.status === 'failed';
+          body.push(h('div', {
+            'data-codex-review-parallel-block': 'batch',
+            'data-parallel-batch-status': String(batch.status || 'unknown'),
+            style: { marginTop: 8, padding: '8px 9px', borderRadius: 6, border: `1px solid ${DOCK_C.line}`, background: DOCK_C.button },
+          },
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 } },
+              h('span', { style: { fontWeight: 650, color: DOCK_C.text } }, '多 PR 批次'),
+              dockStatusPill(parallelTone(batch.status), parallelLabel(batch.status, '未知')),
+              h('span', { 'data-codex-review-parallel-concurrency': 'true', style: { fontSize: 10, color: DOCK_C.muted } },
+                `并发上限 ${maxWorkers}（硬上限 8） · 有效并发 ${effMax || Math.max(1, Math.min(maxWorkers, running))} · 运行中 ${running}`)),
+            batchAlert ? h('div', {
+              'data-codex-review-parallel-batch-alert': 'partial',
+              style: { marginTop: 5, color: DOCK_C.amberText, fontSize: 10.5, fontWeight: 600, overflowWrap: 'anywhere' },
+            }, `部分完成 / 存在失败隔离（失败 ${failed} · 已取消 ${cancelled}）；不写「全部通过」，不自动合并任何 PR。`) : null,
+            h('div', { style: { marginTop: 3, color: DOCK_C.muted, fontSize: 10 } },
+              `批次 ${parallelFieldText(batch.batchId, 60)} · ${items.length} 个 PR · 429 冷却释放槽位并按顺序重试`),
+            errLine(batch.error),
+            items.map((item, idx) => {
+              const st = String(item && item.status || 'unknown');
+              const cool = parallelCooldownText(item && item.cooldownUntil);
+              return row(`batch-item-${idx}`,
+                h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 } },
+                  h('span', { style: { fontWeight: 600, overflowWrap: 'anywhere' } }, parallelFieldText(item && item.prRef, 80) || 'PR'),
+                  dockStatusPill(parallelTone(st), parallelLabel(st, '未知')),
+                  item && item.workerIndex !== undefined && item.workerIndex !== null
+                    ? dockTag(`worker ${item.workerIndex}`, 'gray', true) : null,
+                  item && item.attempts !== undefined ? dockTag(`尝试 ${item.attempts}`, 'gray') : null,
+                  cool ? dockStatusPill('amber', cool) : null,
+                  ['queued', 'running', 'cooldown'].includes(st)
+                    ? btn('cancel', '取消', { batchId: batch.batchId, prRef: item && item.prRef }) : null),
+                errLine(item && item.error, '失败原因'),
+                { 'data-codex-review-parallel-item': String(item && item.prRef || idx), 'data-parallel-item-status': st },
+              );
+            }),
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 7 } },
+              btn('batch.plan', '刷新/规划批次', { prRefs: items.map((i) => i && i.prRef).filter(Boolean), batchId: batch.batchId }, items.length === 0),
+              btn('cancel', '整批取消', { batchId: batch.batchId }, ['completed', 'partial', 'failed', 'cancelled'].includes(String(batch.status || '')))),
+          ));
+        }
+
+        if (review) {
+          const shards = Array.isArray(review.shards) ? review.shards : [];
+          const agg = review.aggregate || {};
+          const snap = review.snapshot || {};
+          const complete = Boolean(agg.complete) && String(review.status) === 'completed' && review.snapshotMatch !== false;
+          const degraded = ['partial', 'failed', 'cancelled'].includes(String(review.status)) || agg.complete === false || review.snapshotMatch === false;
+          const before = shards.reduce((n, s) => n + (Array.isArray(s && s.findings) ? s.findings.length : 0), 0);
+          const findings = Array.isArray(agg.findings) ? agg.findings : [];
+          body.push(h('div', {
+            'data-codex-review-parallel-block': 'review',
+            'data-parallel-review-status': String(review.status || 'unknown'),
+            'data-parallel-aggregate-complete': complete ? 'true' : 'false',
+            style: { marginTop: 8, padding: '8px 9px', borderRadius: 6, border: `1px solid ${DOCK_C.line}`, background: DOCK_C.button },
+          },
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 } },
+              h('span', { style: { fontWeight: 650, color: DOCK_C.text } }, '只读审查分片'),
+              dockStatusPill(parallelTone(review.status), parallelLabel(review.status, '未知')),
+              review.fallbackUsed ? dockStatusPill('amber', '已回退单 Agent') : null,
+              dockTag(`模式 ${review.mode || 'sharded'}`, 'gray')),
+            h('div', { style: { marginTop: 4, color: DOCK_C.muted, fontSize: 10, overflowWrap: 'anywhere', wordBreak: 'break-word' } },
+              `冻结快照：base ${parallelShort(snap.baseSha) || '—'} · head ${parallelShort(snap.headSha) || '—'} · diffHash ${parallelShort(snap.diffHash) || '—'}${review.snapshotMatch === false ? '（快照已漂移，旧分片结果不参与结论）' : ''}`),
+            degraded ? h('div', {
+              'data-codex-review-parallel-degraded': 'true',
+              style: { marginTop: 5, color: DOCK_C.amberText, fontSize: 10.5, fontWeight: 600, overflowWrap: 'anywhere' },
+            }, String(review.status) === 'cancelled'
+              ? '已取消 · 无结论；不触发自动修复、不自动合并。'
+              : '部分结果 · 审查未完成（非通过）；不触发自动修复、不自动合并。') : null,
+            review.fallbackReason ? metaLine(`回退说明：${parallelFieldText(review.fallbackReason)}`) : null,
+            errLine(review.error),
+            shards.map((shard, idx) => {
+              const st = String(shard && shard.status || 'unknown');
+              const coverage = [shard && shard.file, shard && shard.startLine !== undefined ? `L${shard.startLine}-${shard.endLine ?? shard.startLine}` : '',
+                shard && shard.kind ? String(shard.kind) : ''].filter(Boolean).join(' · ');
+              return row(`shard-${idx}`,
+                h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 } },
+                  h('span', { style: { fontWeight: 600 } }, parallelFieldText(shard && shard.shardId, 60) || `分片 ${idx + 1}`),
+                  dockStatusPill(parallelTone(st), parallelLabel(st, '未知')),
+                  shard && shard.workerIndex !== undefined ? dockTag(`worker ${shard.workerIndex}`, 'gray', true) : null,
+                  shard && shard.attempts !== undefined ? dockTag(`尝试 ${shard.attempts}`, 'gray') : null,
+                  parallelCooldownText(shard && shard.cooldownUntil) ? dockStatusPill('amber', parallelCooldownText(shard.cooldownUntil)) : null),
+                coverage ? metaLine(`覆盖 ${parallelFieldText(coverage, 100)}`) : null,
+                errLine(shard && shard.error, '分片错误'),
+                { 'data-codex-review-parallel-shard': String(shard && shard.shardId || idx), 'data-parallel-shard-status': st });
+            }),
+            h('div', {
+              'data-codex-review-parallel-aggregate': 'true',
+              'data-parallel-verdict': String(agg.verdict || 'incomplete'),
+              style: { marginTop: 6, paddingTop: 6, borderTop: `1px solid ${DOCK_C.lineSoft}`, fontSize: 10.5, color: DOCK_C.text, overflowWrap: 'anywhere' },
+            },
+              complete
+                ? `聚合结论（${parallelLabel(agg.verdict, '未完成')}）：去重前 ${before} → 去重后 ${findings.length} 条；保留最高严重级与全部来源分片。`
+                : `未形成可用聚合结论：去重前 ${before} → 去重后 ${findings.length} 条（仅供定位，不判 clean、不代表通过）。`,
+              complete && findings.length > 0
+                ? metaLine(`最高严重级：${dockSeverityLabel(findings[0].severityMax || findings[0].severity)} · 来源：${(Array.isArray(findings[0].sources) ? findings[0].sources : []).join('、') || '—'}`)
+                : null),
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 7 } },
+              btn('review.aggregate', '重试失败分片', { reviewId: review.reviewId, action: 'retryFailed' },
+                !shards.some((s) => s && s.status === 'failed')),
+              btn('review.aggregate', '回退单 Agent 完整审查', { reviewId: review.reviewId, action: 'fallback' },
+                String(review.status) === 'cancelled' || review.fallbackUsed === true),
+              btn('review.aggregate', '触发聚合', { reviewId: review.reviewId, action: 'aggregate' },
+                !shards.length || shards.some((s) => s && s.status !== 'completed')),
+              btn('cancel', '取消分片审查', { reviewId: review.reviewId },
+                ['completed', 'partial', 'failed', 'cancelled'].includes(String(review.status)))),
+          ));
+        }
+
+        if (fix) {
+          const units = Array.isArray(fix.units) ? fix.units : [];
+          const integ = fix.integration || {};
+          const conf = Array.isArray(integ.conflictFiles) ? integ.conflictFiles : [];
+          const failedUnits = units.filter((u) => u && u.status === 'failed');
+          const reviewed = String(integ.status) === 'reviewed' && String(fix.status) === 'completed';
+          const blocked = ['conflict', 'test_failed', 'push_failed', 'failed'].includes(String(integ.status))
+            || ['partial', 'failed', 'push_failed', 'cancelled'].includes(String(fix.status));
+          const steps = [
+            { key: 'applying', label: '串行应用', done: ['applied', 'committed', 'pushed', 'reviewing', 'reviewed'].includes(String(integ.status)) },
+            { key: 'testing', label: '完整测试', done: ['committed', 'pushed', 'reviewing', 'reviewed'].includes(String(integ.status)) },
+            { key: 'committing', label: '单一集成提交', done: ['committed', 'pushed', 'reviewing', 'reviewed'].includes(String(integ.status)) },
+            { key: 'pushing', label: '普通 push 一次', done: Boolean(integ.pushed) || String(integ.status) === 'reviewed' },
+            { key: 'reviewing', label: '独立只读复审', done: reviewed },
+          ];
+          body.push(h('div', {
+            'data-codex-review-parallel-block': 'fix',
+            'data-parallel-fix-status': String(fix.status || 'unknown'),
+            'data-parallel-integration-status': String(integ.status || 'pending'),
+            'data-parallel-pushed': integ.pushed === true ? 'true' : 'false',
+            'data-parallel-reviewed': reviewed ? 'true' : 'false',
+            style: { marginTop: 8, padding: '8px 9px', borderRadius: 6, border: `1px solid ${DOCK_C.line}`, background: DOCK_C.button },
+          },
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 } },
+              h('span', { style: { fontWeight: 650, color: DOCK_C.text } }, '隔离并行修复'),
+              dockStatusPill(parallelTone(fix.status), parallelLabel(fix.status, '未知')),
+              fix.fallbackUsed ? dockStatusPill('amber', '改为串行修复') : null,
+              dockTag(`workers ${fix.maxWorkers || 4}（上限 8）`, 'gray')),
+            metaLine(`并行整体计 1 轮 · 预算 ${fix.maxRoundsBudget || 10} 轮（已用 ${fix.roundsUsed || 1}）；仅 open/still_open 阻塞项进入单元。`),
+            units.map((unit, idx) => {
+              const st = String(unit && unit.status || 'unknown');
+              const files = Array.isArray(unit && unit.files) ? unit.files : [];
+              return row(`unit-${idx}`,
+                h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 } },
+                  h('span', { style: { fontWeight: 600 } }, parallelFieldText(unit && unit.unitId, 60) || `单元 ${idx + 1}`),
+                  dockStatusPill(parallelTone(st), parallelLabel(st, '未知')),
+                  unit && unit.applyOrder !== undefined ? dockTag(`顺序 ${unit.applyOrder}`, 'gray') : null,
+                  unit && unit.retryCount ? dockTag(`重试 ${unit.retryCount}`, 'gray') : null,
+                  parallelCooldownText(unit && unit.cooldownUntil) ? dockStatusPill('amber', parallelCooldownText(unit.cooldownUntil)) : null),
+                h('div', { style: { marginTop: 3, color: DOCK_C.muted, fontSize: 10, overflowWrap: 'anywhere', wordBreak: 'break-word' } },
+                  `独占文件组：${parallelFieldText(files.join('、') || '—', 140)}`),
+                unit && (unit.worktreePath || unit.branch)
+                  ? metaLine(`隔离副本（不写主工作树/PR 分支）：${parallelFieldText(unit.branch || parallelShort(unit.worktreePath), 100)}`)
+                  : null,
+                Array.isArray(unit && unit.findingIds) && unit.findingIds.length
+                  ? metaLine(`问题 ${unit.findingIds.map((f) => '#' + f).join('、')}`) : null,
+                errLine(unit && unit.error, '单元错误'),
+                { 'data-codex-review-parallel-unit': String(unit && unit.unitId || idx), 'data-parallel-unit-status': st });
+            }),
+            h('div', {
+              'data-codex-review-parallel-integration': 'true',
+              style: { marginTop: 6, paddingTop: 6, borderTop: `1px solid ${DOCK_C.lineSoft}`, fontSize: 10.5, color: DOCK_C.text },
+            },
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 } },
+                h('span', { style: { fontWeight: 650 } }, '集中集成'),
+                dockStatusPill(parallelTone(integ.status), parallelLabel(integ.status, '待集成'))),
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5 } },
+                steps.map((s) => dockTag(`${s.done ? '✓' : '·'} ${s.label}`, s.done ? 'green' : 'gray'))),
+              metaLine(`顺序 ${(Array.isArray(integ.applyOrder) ? integ.applyOrder : []).join(' → ') || '—'} · 已应用 ${(Array.isArray(integ.appliedUnits) ? integ.appliedUnits : []).length}/${units.length} · 提交 ${parallelShort(integ.commitSha) || '无'} · 推送窗口 ${integ.pushWindow || 1}，普通 push 次数 ${integ.pushAttempts || 0}（无 force、不自动合并）`),
+              metaLine(`推送状态：${integ.pushed === true ? '已推送，等待独立只读复审' : '未推送'} · 独立复审：${reviewed ? `已完成（第 ${integ.reviewRound || 1} 轮），仅未再报告项可标已解决` : '未复审，不得标 resolved'}${Array.isArray(integ.resolvedFindingIds) && integ.resolvedFindingIds.length ? ' · 已确认 ' + integ.resolvedFindingIds.map((f) => '#' + f).join('、') : ''}`)),
+            blocked ? h('div', {
+              'data-codex-review-parallel-conflict': 'true',
+              style: { marginTop: 6, padding: '6px 8px', borderRadius: 6, background: DOCK_BADGE.red.bg, color: DOCK_C.redText, fontSize: 10.5, lineHeight: 1.6, overflowWrap: 'anywhere', wordBreak: 'break-word' },
+            },
+              `集成失败 / 冲突：未提交、未推送、未标已解决，隔离现场已保留；不自动解冲突，需人工处理或重试。${conf.length ? ' 冲突文件：' + parallelFieldText(conf.join('、'), 140) : ''}`,
+              errLine(integ.error || fix.error, '原因')) : null,
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 7 } },
+              btn('fix.integrate', '串行集成 / 推送', { fixRunId: fix.fixRunId, mode: 'serial' },
+                failedUnits.length > 0 || units.length === 0 || ['cancelled', 'completed'].includes(String(fix.status))),
+              btn('fix.retryFailedUnits', '仅重试失败单元', { fixRunId: fix.fixRunId }, failedUnits.length === 0),
+              btn('fix.integrate', '改为串行修复', { fixRunId: fix.fixRunId, mode: 'serial' },
+                ['cancelled', 'completed'].includes(String(fix.status))),
+              btn('cancel', '取消并行修复', { fixRunId: fix.fixRunId },
+                ['completed', 'partial', 'failed', 'cancelled'].includes(String(fix.status)))),
+          ));
+        }
+
+        if (body.length === 0) return null;
+        const activeTone = batch ? parallelTone(batch.status)
+          : review ? parallelTone(review.status) : parallelTone(fix.status);
+        return h('section', {
+          'data-codex-review-parallel-section': 'true',
+          'data-parallel-active': 'true',
+          'data-parallel-state': String((batch && batch.status) || (review && review.status) || (fix && fix.status) || 'active'),
+          'aria-label': '并行编队',
+          style: {
+            flex: 'none', maxHeight: '48%', overflowY: 'auto', margin: '0 14px 8px', padding: '8px 10px',
+            borderRadius: 8, border: `1px solid ${DOCK_C.line}`, background: DOCK_C.panel,
+            color: DOCK_C.text, fontSize: 11, lineHeight: 1.5, minWidth: 0, boxSizing: 'border-box',
+          },
+        },
+          h('button', {
+            type: 'button',
+            'aria-expanded': sectionOpen,
+            'data-codex-review-parallel-toggle': 'true',
+            onClick: () => setSectionOpen((v) => !v),
+            style: {
+              display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: 0, margin: 0,
+              border: 'none', background: 'transparent', color: 'inherit', font: 'inherit',
+              textAlign: 'left', cursor: 'pointer', minWidth: 0,
+            },
+          },
+            h('span', { style: { color: DOCK_C.accent, flex: 'none' } }, '✦'),
+            h('span', { style: { fontSize: 12, fontWeight: 650, color: DOCK_C.text, whiteSpace: 'nowrap' } }, '并行编队'),
+            dockStatusPill(activeTone, parallelLabel((batch && batch.status) || (review && review.status) || (fix && fix.status))),
+            h('span', { style: { marginLeft: 'auto', fontSize: 10, color: DOCK_C.dim, whiteSpace: 'nowrap' } }, sectionOpen ? '▾' : '▸')),
+          sectionOpen ? h('div', null,
+            h('div', { style: { marginTop: 5, fontSize: 10, color: DOCK_C.muted, lineHeight: 1.6, wordBreak: 'break-word' } },
+              '生产并行功能（仅存在并行 run 时展示；由 /parallel-api 状态驱动，受控动作需显式触发）。partial、未复审、冲突与取消均不代表通过、已解决或完成合并。'),
+            body) : null);
+      }
       function CodexReviewDockPanel(props) {
         const isLocal = (props && props.mode) === 'local';
         const embedded = Boolean(props && props.embedded);
@@ -3144,19 +3542,28 @@ window.__ModuleLoader__.load({
         const [discussionNotice, setDiscussionNotice] = useState('');
         const [discussionSelected, setDiscussionSelected] = useState({});
         const [discussionCategoryChoice, setDiscussionCategoryChoice] = useState(null);
-        const prevDiscussionStatusRef = useRef(null);
-        const discussionRef = useRef(null);
-        const discussionRunningStatus = 'running';
-        useEffect(() => { discussionRef.current = discussion; }, [discussion]);
-        useEffect(() => {
-          const prev = prevDiscussionStatusRef.current;
-          const curr = discussion && discussion.status ? String(discussion.status) : null;
-          prevDiscussionStatusRef.current = curr;
-          if (prev && curr && prev !== curr) setDiscussionCategoryChoice(null);
-        }, [discussion && discussion.status]);
+        const discussionStatusRef = useRef(null);
+        const syncDiscussionState = (nextDiscussion) => {
+          const nextStatus = nextDiscussion && typeof nextDiscussion === 'object' ? String(nextDiscussion.status || '') : '';
+          const previousStatus = discussionStatusRef.current;
+          const terminal = nextStatus === 'done' || nextStatus === 'partial' || nextStatus === 'failed';
+          if (previousStatus === 'running' && terminal) {
+            setDiscussionCategoryChoice((choice) => (choice === 'during' ? null : choice));
+          }
+          discussionStatusRef.current = nextStatus;
+          setDiscussion(nextDiscussion);
+        };
         const [pendingUpdateBranch, setPendingUpdateBranch] = useState(null);
         const [updateBranchMethod, setUpdateBranchMethod] = useState('merge');
         const [pendingResolveConflict, setPendingResolveConflict] = useState(null);
+        // Parallel formation polling: the section renders only while a real
+        // parallel run exists. No placeholder and no DOM change by default.
+        const [parallelData, setParallelData] = useState(null);
+        const [parallelBusy, setParallelBusy] = useState('');
+        const [parallelNotice, setParallelNotice] = useState('');
+        const parallelAliveRef = useRef(true);
+        const parallelBusyRef = useRef(false);
+        const parallelPollRef = useRef(false);
         // Local-workspace state. PR mode leaves these unused so its behavior
         // stays byte-for-byte equivalent to the original dock.
         const [repoInput, setRepoInput] = useState(() => defaultRepoInput(isLocal ? readStoredRepo(propSessionId) : '', localSessionCwd));
@@ -3179,12 +3586,14 @@ window.__ModuleLoader__.load({
         const autoProbeRef = useRef(null);
         const logRef = useRef(null);
         const followRef = useRef(true);
+        const activePrUrlRef = useRef(prUrl);
+        activePrUrlRef.current = prUrl;
         // `state` returns the review snapshot with an attached `checkFix`
         // snapshot. Other review actions return only the review snapshot, so
         // keep the latest check-fix slice until the next state poll.
         const applySnapshot = (result) => {
           if (!result) return;
-          if (result.discussion !== undefined) setDiscussion(result.discussion);
+          if (result.discussion !== undefined) syncDiscussionState(result.discussion);
           setSnapshot((prev) => {
             const next = Object.assign({}, prev || {}, result);
             if (prev && prev.checkFix !== undefined && result.checkFix === undefined) next.checkFix = prev.checkFix;
@@ -3193,6 +3602,19 @@ window.__ModuleLoader__.load({
             }
             return next;
           });
+        };
+        // `state` and `auto` return an envelope with both the review snapshot
+        // and the persisted discussion snapshot. Apply both sides together so
+        // re-entering a PR restores the discussion UI without a manual read,
+        // while responses missing `discussion` keep the previous value.
+        const applyEnvelope = (data, expectedUrl) => {
+          if (!data || typeof data !== 'object') return null;
+          if (expectedUrl !== undefined && activePrUrlRef.current !== expectedUrl) return null;
+          const snapshotPart = data.snapshot || null;
+          const nextDiscussion = discussionFromEnvelope(data);
+          if (nextDiscussion !== undefined) syncDiscussionState(nextDiscussion);
+          if (snapshotPart) applySnapshot(snapshotPart);
+          return snapshotPart;
         };
         const applyCheckFixSnapshot = (task) => {
           if (!task) return;
@@ -3211,7 +3633,65 @@ window.__ModuleLoader__.load({
 
         useEffect(() => {
           aliveRef.current = true;
-          return () => { aliveRef.current = false; };
+          parallelAliveRef.current = true;
+          return () => {
+            aliveRef.current = false;
+            parallelAliveRef.current = false;
+          };
+        }, []);
+
+        useEffect(() => {
+          let timer = null;
+          const pollStatus = async () => {
+            if (!parallelAliveRef.current || parallelPollRef.current) return;
+            parallelPollRef.current = true;
+            try {
+              const data = await parallelApi('status');
+              if (parallelAliveRef.current && data) setParallelData(parallelHasRun(data) ? {
+                parallelBatch: data.parallelBatch || data.batch || null,
+                parallelReview: data.parallelReview || (Array.isArray(data.reviews) ? data.reviews[0] || null : null),
+                parallelFix: data.parallelFix || (Array.isArray(data.fixes) ? data.fixes[0] || null : null),
+                batches: Array.isArray(data.batches) ? data.batches : [],
+                reviews: Array.isArray(data.reviews) ? data.reviews : [],
+                fixes: Array.isArray(data.fixes) ? data.fixes : [],
+                scheduler: data.scheduler || null,
+              } : null);
+            } catch {
+              // Disabled or unavailable parallel API stays silent and leaves the old UI intact.
+            } finally {
+              parallelPollRef.current = false;
+            }
+          };
+          void pollStatus();
+          timer = window.setInterval(() => { void pollStatus(); }, PARALLEL_POLL_MS);
+          return () => {
+            if (timer !== null) window.clearInterval(timer);
+            parallelAliveRef.current = false;
+          };
+        }, []);
+
+        const onParallelAction = useCallback(async (action, params) => {
+          if (parallelBusyRef.current) return;
+          parallelBusyRef.current = true;
+          setParallelBusy(action);
+          setParallelNotice('');
+          try {
+            const data = await parallelApi(action, params || {});
+            if (!parallelAliveRef.current) return;
+            const next = data.parallelBatch || data.batch || data.parallelReview || data.review
+              || data.parallelFix || data.fix || null;
+            if (next) setParallelData((prev) => Object.assign({}, prev || {}, {
+              parallelBatch: data.parallelBatch || data.batch || (prev && prev.parallelBatch) || null,
+              parallelReview: data.parallelReview || data.review || (prev && prev.parallelReview) || null,
+              parallelFix: data.parallelFix || data.fix || (prev && prev.parallelFix) || null,
+            }));
+            setParallelNotice(`已提交 ${action}；等待控制面状态更新。`);
+          } catch (err) {
+            if (parallelAliveRef.current) setParallelNotice(`并行操作 ${action} 未执行：${parallelErrorText(err)}`);
+          } finally {
+            parallelBusyRef.current = false;
+            if (parallelAliveRef.current) setParallelBusy('');
+          }
         }, []);
 
         const setRepoPath = useCallback((path) => {
@@ -3229,8 +3709,14 @@ window.__ModuleLoader__.load({
 
         const fetchLocalState = useCallback(async (silent) => {
           if (!isLocal) return;
+          if (!sessionId) return;
+          if (!effectiveRepoPath) {
+            setLoaded(true);
+            setNotice('当前会话没有可用的工作区路径。请在「仓库路径」中填写本地 Git 仓库目录后点击「刷新」。');
+            return;
+          }
           const context = getRepoContext();
-          if (!sessionId || !effectiveRepoPath || !context) return;
+          if (!context) return;
           const request = ++stateRequestRef.current;
           const isCurrentRequest = () => getRepoContext() === context && stateRequestRef.current === request;
           if (!silent) {
@@ -3242,11 +3728,11 @@ window.__ModuleLoader__.load({
             if (!isCurrentRequest()) return;
             if (result) {
               applySnapshot(result);
-              setDiscussion(null);
+              syncDiscussionState(null);
               setNotice('');
             } else {
               setSnapshot(null);
-              setDiscussion(null);
+              syncDiscussionState(null);
             }
           } catch (err) {
             if (!isCurrentRequest()) return;
@@ -3381,7 +3867,8 @@ window.__ModuleLoader__.load({
           setLogMode('key');
           setShowJump(false);
           setPendingFix(null);
-          setDiscussion(null);
+          syncDiscussionState(null);
+          discussionStatusRef.current = null;
           setDiscussionBusy(false);
           setDiscussionNotice('');
           setDiscussionSelected({});
@@ -3409,7 +3896,7 @@ window.__ModuleLoader__.load({
               try { autoFix = window.localStorage.getItem('codex-review:prAutoFix') === '1'; } catch { /* opt-in only */ }
               return await prApi('auto', prUrl, selection, {
                 autoFix, engine: config.engine, model: config.model,
-              });
+              }, true);
             } catch (err) {
               if (!stale && aliveRef.current) setError(dockErrorText(err));
               return null;
@@ -3422,34 +3909,23 @@ window.__ModuleLoader__.load({
             if (pollingRef.current) return;
             pollingRef.current = true;
             try {
-              const result = await prApi('state', prUrl);
-              if (!stale && aliveRef.current) {
-                applySnapshot(result);
-                setLoaded(true);
-              }
+              const data = await prApi('state', prUrl, undefined, undefined, true);
+              const current = !stale && aliveRef.current && activePrUrlRef.current === prUrl;
+              const result = current ? applyEnvelope(data, prUrl) : null;
+              if (current) setLoaded(true);
               // A new commit can arrive while this PR page stays open. The old
               // terminal snapshot is bound to the old head, so periodically ask
               // `auto` to compare the remote head and start a fresh review.
               if (autoMode && result && ['clean', 'issues_found', 'max_rounds', 'cancelled', 'blocked', 'interrupted'].includes(result.status)) {
                 const refreshed = await probeForNewHead(false);
-                if (refreshed && !stale && aliveRef.current) {
-                  applySnapshot(refreshed);
+                if (refreshed && !stale && aliveRef.current && activePrUrlRef.current === prUrl) {
+                  applyEnvelope(refreshed, prUrl);
                   setLoaded(true);
                 }
               }
-              // Discussion fixes run independently of the review job, so the
-              // state poll above may stop while a fix is still in progress.
-            if (discussionRef.current && discussionRef.current.status === discussionRunningStatus) {
-                try {
-                  const data = await prApiData('discussions', { url: prUrl });
-                  if (data && data.discussion && !stale && aliveRef.current) {
-                    setDiscussion(data.discussion);
-                    if (data.discussion.status !== 'running') {
-                      setDiscussionNotice(data.discussion.message || '');
-                    }
-                  }
-                } catch { /* keep the last known discussion state; next poll retries */ }
-              }
+              // Discussion state is restored from the top-level `discussion`
+              // field of the state/auto envelope above; never fetch it through
+              // the GitHub-reading `discussions` action on the polling path.
             } catch (err) {
               if (!stale && aliveRef.current) setError(dockErrorText(err));
             } finally {
@@ -3467,11 +3943,11 @@ window.__ModuleLoader__.load({
               if (stale || !aliveRef.current) return;
               let autoFix = false;
               try { autoFix = window.localStorage.getItem('codex-review:prAutoFix') === '1'; } catch { /* opt-in only */ }
-              const result = await prApi('auto', prUrl, selection, {
+              const data = await prApi('auto', prUrl, selection, {
                 autoFix, engine: config.engine, model: config.model,
-              });
-              if (stale || !aliveRef.current) return;
-              applySnapshot(result);
+              }, true);
+              if (stale || !aliveRef.current || activePrUrlRef.current !== prUrl) return;
+              applyEnvelope(data, prUrl);
               setLoaded(true);
               lastAutoProbeAt = Date.now();
             } catch (err) {
@@ -3483,7 +3959,13 @@ window.__ModuleLoader__.load({
               if (!stale && aliveRef.current) setBusy(false);
             }
           })();
-          const onWindowFocus = () => { probeForNewHead(false); };
+          const onWindowFocus = async () => {
+            const data = await probeForNewHead(false);
+            if (data && !stale && aliveRef.current && activePrUrlRef.current === prUrl) {
+              applyEnvelope(data, prUrl);
+              setLoaded(true);
+            }
+          };
           window.addEventListener('focus', onWindowFocus);
           const timer = setInterval(poll, 1500);
           return () => {
@@ -3511,23 +3993,6 @@ window.__ModuleLoader__.load({
         useEffect(() => {
           if (isLocal && confirmMerge && snapshot && snapshot.status !== 'awaiting_merge') setConfirmMerge(false);
         }, [isLocal, confirmMerge, snapshot && snapshot.status]);
-
-        const discussionCategoryGuardRef = useRef({ prevStatus: undefined, skipStatus: null });
-        useEffect(() => {
-          const nextStatus = discussion && discussion.status;
-          const guard = discussionCategoryGuardRef.current;
-          const prevStatus = guard.prevStatus;
-          guard.prevStatus = nextStatus;
-          if (guard.skipStatus) {
-            const skip = guard.skipStatus.status === nextStatus;
-            guard.skipStatus = null;
-            if (skip) return;
-          }
-          if (prevStatus === nextStatus) return;
-          if (prevStatus === discussionRunningStatus || nextStatus === discussionRunningStatus) {
-            setDiscussionCategoryChoice(null);
-          }
-        }, [discussion && discussion.status]);
 
         const startReview = async () => {
           if (busy) return;
@@ -3585,13 +4050,14 @@ window.__ModuleLoader__.load({
             return;
           }
           if (!prUrl) return;
+          const requestUrl = prUrl;
           setRefreshing(true);
           setError('');
           try {
             let result = autoProbeRef.current ? await autoProbeRef.current(true) : null;
-            if (!result) result = await prApi('state', prUrl);
-            if (!aliveRef.current) return;
-            applySnapshot(result);
+            if (!result) result = await prApi('state', requestUrl, undefined, undefined, true);
+            if (!aliveRef.current || activePrUrlRef.current !== requestUrl) return;
+            applyEnvelope(result, requestUrl);
           } catch (err) {
             if (aliveRef.current) setError(dockErrorText(err));
           } finally {
@@ -3687,16 +4153,16 @@ window.__ModuleLoader__.load({
 
         const loadDiscussions = async () => {
           if (!prUrl || discussionBusy) return;
+          setDiscussionCategoryChoice('before');
+          const requestUrl = prUrl;
           setDiscussionBusy(true);
           setError('');
           setDiscussionNotice('');
           try {
-            const data = await prApiData('discussions', { url: prUrl });
-            if (!aliveRef.current) return;
+            const data = await prApiData('discussions', { url: requestUrl });
+            if (!aliveRef.current || activePrUrlRef.current !== requestUrl) return;
             const nextDiscussion = (data && data.discussion) || null;
-            discussionCategoryGuardRef.current.skipStatus = { status: nextDiscussion && nextDiscussion.status };
-            setDiscussion(nextDiscussion);
-            setDiscussionCategoryChoice('before');
+            syncDiscussionState(nextDiscussion);
             setDiscussionSelected({});
             setDiscussionNotice((data && data.discussion && data.discussion.message) || '');
           } catch (err) {
@@ -3718,13 +4184,14 @@ window.__ModuleLoader__.load({
         const controlFixDiscussions = async (threadIds) => {
           if (!prUrl || discussionBusy || busy || actionBusy) return;
           if (!Array.isArray(threadIds) || !threadIds.length) return;
+          const requestUrl = prUrl;
           setDiscussionBusy(true);
           setError('');
           setDiscussionNotice('');
           try {
-            const data = await prApiData('fix-discussions', { url: prUrl, threadIds });
-            if (!aliveRef.current) return;
-            setDiscussion((data && data.discussion) || null);
+            const data = await prApiData('fix-discussions', { url: requestUrl, threadIds });
+            if (!aliveRef.current || activePrUrlRef.current !== requestUrl) return;
+            syncDiscussionState((data && data.discussion) || null);
             setDiscussionCategoryChoice(null);
             setDiscussionSelected({});
             setDiscussionNotice((data && data.discussion && data.discussion.message) || '讨论修复已开始。');
@@ -3854,13 +4321,13 @@ window.__ModuleLoader__.load({
         const derivedFixRounds = isLocal && snapshot && !Array.isArray(snapshot.fixRounds) && Array.isArray(snapshot.commits)
           ? snapshot.commits.map((commit, index) => {
               const rawRound = commit && commit.round !== undefined && commit.round !== null ? Number(commit.round) : NaN;
-              return {
+              return Object.assign({
                 round: Number.isFinite(rawRound) ? rawRound : index,
                 status: snapshot.pushed === true ? 'pushed' : 'done',
                 pushed: snapshot.pushed === true,
                 commitSha: commit && commit.sha ? commit.sha : '',
                 message: commit && commit.message ? commit.message : '',
-              };
+              });
             })
           : [];
         const fixRounds = snapshot && Array.isArray(snapshot.fixRounds) ? snapshot.fixRounds : derivedFixRounds;
@@ -4485,16 +4952,15 @@ window.__ModuleLoader__.load({
           });
         };
         const discussionState = discussion && typeof discussion === 'object' ? discussion : null;
-        const discussionThreads = discussionState && Array.isArray(discussionState.threads)
-          ? discussionState.threads.filter((thread) => thread && thread.id && !thread.isResolved) : [];
+        const normalizedDiscussionThreads = normalizeDiscussionThreads(discussionState);
+        const discussionLoaded = normalizedDiscussionThreads !== null;
+        const discussionHasResults = Boolean(discussionState && Array.isArray(discussionState.results));
+        const discussionThreads = normalizedDiscussionThreads || [];
         const discussionRunning = Boolean(discussionState && discussionState.status === 'running');
         const discussionLocked = discussionRunning || discussionBusy || actionDisabled || running || refreshing;
         const discussionSelectedIds = discussionThreads.filter((thread) => discussionSelected[thread.id]).map((thread) => thread.id);
         const discussionCanFix = Boolean(snapshot) && status === 'clean' && snapshot.readOnly !== true && snapshot.autoFix === true && !discussionRunning;
-        const discussionCategory = discussionCategoryChoice || (
-          discussionRunning ? 'during'
-            : (discussionState && ['done', 'partial', 'failed'].includes(discussionState.status)) ? 'after' : 'before'
-        );
+        const discussionCategory = discussionCategoryFor(discussionState && discussionState.status, discussionCategoryChoice);
         const discussionProgress = discussionState && discussionState.progress && typeof discussionState.progress === 'object'
           ? discussionState.progress : null;
         const discussionThreadProgress = discussionState && discussionState.threadProgress && typeof discussionState.threadProgress === 'object'
@@ -4502,6 +4968,7 @@ window.__ModuleLoader__.load({
         const discussionStepLabels = Array.isArray(discussionProgress?.steps) && discussionProgress.steps.length
           ? discussionProgress.steps : ['准备副本', '修复模型', '独立复审与回复', '完成'];
         const discussionCurrentStep = Number(discussionProgress?.step) || 1;
+        const discussionTerminal = Boolean(discussionState && ['done', 'partial', 'failed'].includes(discussionState.status));
 
         // 冲突感知与更新分支：旧快照可能没有 mergeability/branchUpdates，按 unknown/[] 处理。
         const dockPrInfo = (snapshot && snapshot.pr) || {};
@@ -4532,7 +4999,7 @@ window.__ModuleLoader__.load({
           setPendingResolveConflict({ headSha: dockPrInfo.headSha });
         };
 
-        // 「检查修复」卡片：与 docs/PR审查面板双Tab原型.html 中 ci-card 对齐。
+        // 「检查修复」卡片：与 docs/原型.html?proto=ci（常规原型 · CI 修复） 中 ci-card 对齐。
         // 它只在原生检查失败或本 PR 存在修复任务时出现；所有高度都用内容/弹性
         // 布局自适应，不写死像素高度。
         const CF_BADGE = {
@@ -4806,7 +5273,9 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
             h('div', { style: { fontSize: 12, fontWeight: 650, color: DOCK_C.text, flex: '1 1 auto' } },
               'PR 讨论修复',
-              discussionThreads.length ? `（${discussionThreads.length} 条未解决）` : '',
+              discussionLoaded && discussionThreads.length
+                ? `（${discussionThreads.length} 条未解决）`
+                : (!discussionLoaded && discussionState ? '（未读取）' : ''),
             ),
             h('button', {
               type: 'button', 'data-codex-review-action': 'discussions-refresh',
@@ -4849,8 +5318,10 @@ window.__ModuleLoader__.load({
             style: { marginTop: 8, display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' },
           }, discussionStepLabels.map((label, index) => {
             const stepNo = index + 1;
-            const done = stepNo < discussionCurrentStep;
-            const active = stepNo === discussionCurrentStep;
+            const isLastStep = stepNo === discussionStepLabels.length;
+            const done = stepNo < discussionCurrentStep
+              || (discussionTerminal && isLastStep && stepNo <= discussionCurrentStep);
+            const active = stepNo === discussionCurrentStep && !done;
             return h('span', {
               key: label,
               'data-codex-review-discussion-step': done ? 'done' : (active ? 'active' : 'pending'),
@@ -4900,8 +5371,11 @@ window.__ModuleLoader__.load({
                   ),
                 );
               }),
-            ) : (discussionState ? h('div', { 'data-codex-review-discussions-empty': 'true', style: { marginTop: 8, fontSize: 11, color: DOCK_C.muted } },
-              '当前没有可修复的未解决讨论。') : null)
+            ) : (discussionState ? (discussionLoaded
+              ? h('div', { 'data-codex-review-discussions-empty': 'true', style: { marginTop: 8, fontSize: 11, color: DOCK_C.muted } },
+                '当前没有可修复的未解决讨论。')
+              : h('div', { 'data-codex-review-discussions-unread': 'true', style: { marginTop: 8, fontSize: 11, color: DOCK_C.muted } },
+                '尚未读取 PR 讨论，请点击「读取未解决讨论」。')) : null)
           ) : null,
           discussionCategory === 'during' ? h('div', { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
             discussionThreads.length ? discussionThreads.map((thread) => {
@@ -4928,6 +5402,10 @@ window.__ModuleLoader__.load({
             const threadMap = new Map(discussionThreads.map((thread) => [String(thread.id), thread]));
             for (const [id, result] of resultsByThread) {
               if (!threadMap.has(id)) threadMap.set(id, { id, path: result?.path || '', line: result?.line ?? null, author: '' });
+            }
+            if (!discussionLoaded && !discussionHasResults && threadMap.size === 0) {
+              return h('div', { 'data-codex-review-discussions-unread': 'true', style: { marginTop: 8, fontSize: 11, color: DOCK_C.muted } },
+                '尚未读取 PR 讨论，请点击「读取未解决讨论」。');
             }
             const allRows = Array.from(threadMap.values())
               .map((thread) => {
@@ -5768,6 +6246,12 @@ window.__ModuleLoader__.load({
               },
             }, statusText);
           })(),
+          parallelData ? h(CodexReviewParallelSection, {
+            data: parallelData,
+            busy: parallelBusy,
+            notice: parallelNotice,
+            onAction: onParallelAction,
+          }) : null,
           isLocal ? null : conflictBarSection,
           pane,
           isLocal ? null : fixDialog,
@@ -5781,6 +6265,7 @@ window.__ModuleLoader__.load({
         },
         Panel: CodexReviewPrPanel,
         DockPanel: CodexReviewDockPanel,
+        __parallelUi: { parallelApi, parallelHasRun, parallelSectionMeta, CodexReviewParallelSection },
       };
     }
 
@@ -5889,12 +6374,239 @@ window.__ModuleLoader__.load({
       };
     }
 
+    // DSH >=0.2.2-rc.3 requires retaining a session with facets:{conversation:true}
+    // for its conversation assembly to run; built-in Forge review-mount.ts retains
+    // without facets, leaving the PR conversation tab body empty. Hold our own
+    // facet retain references for the session ids currently mounted under
+    // [data-forge-review-conversation], releasing them after a grace period once
+    // they leave the DOM. Pure side-effect helper (no React state, no inject change).
+    function installForgeConversationFacetSupport(ctx) {
+      let sessions;
+      try {
+        sessions = ctx && typeof ctx.get === 'function' ? ctx.get('sessions') : undefined;
+      } catch (ignored) {
+        sessions = undefined;
+      }
+      const canRetain = Boolean(sessions && typeof sessions.retain === 'function');
+      const getService = (name) => {
+        try {
+          return ctx && typeof ctx.get === 'function' ? ctx.get(name) : undefined;
+        } catch (ignored) {
+          return undefined;
+        }
+      };
+
+      const GRACE_MS = 5000;
+      const SYNC_THROTTLE_MS = 200;
+      const POLL_MS = 2000;
+      const FAILED_RETRY_MS = 30000;
+      const entries = new Map(); // sessionId -> { reference, releaseTimer }
+      const failedAt = new Map(); // sessionId -> last retain failure timestamp
+      const warnedIds = new Set();
+      const unarchiveInFlight = new Set();
+      const unarchiveDoneIds = new Set();
+      const unarchiveWarnedIds = new Set();
+      const unarchiveFailedAt = new Map(); // sessionId -> last unarchive failure timestamp
+      let disposed = false;
+      let observer = null;
+      let syncTimer = null;
+      let pollTimer = null;
+
+      const warnOnce = (id, error) => {
+        if (warnedIds.has(id)) return;
+        warnedIds.add(id);
+        try {
+          console.warn('codex-review: forge conversation facet retain failed for ' + id, error);
+        } catch (ignored) { /* ignore */ }
+      };
+
+      const releaseEntry = (id, entry) => {
+        if (!entry || entries.get(id) !== entry) return;
+        entries.delete(id);
+        if (entry.releaseTimer !== null) {
+          try { clearTimeout(entry.releaseTimer); } catch (ignored) { /* ignore */ }
+          entry.releaseTimer = null;
+        }
+        if (entry.reference && typeof entry.reference.release === 'function') {
+          try {
+            entry.reference.release();
+          } catch (error) {
+            try { console.warn('codex-review: forge conversation facet release failed', error); } catch (ignored) { /* ignore */ }
+          }
+        }
+      };
+
+      const readActiveIds = () => {
+        const ids = new Set();
+        if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return ids;
+        let nodes;
+        try {
+          nodes = document.querySelectorAll('[data-forge-review-conversation]');
+        } catch (ignored) {
+          return ids;
+        }
+        for (const node of nodes || []) {
+          try {
+            const value = node && typeof node.getAttribute === 'function'
+              ? node.getAttribute('data-forge-review-conversation')
+              : '';
+            const id = typeof value === 'string' ? value.trim() : '';
+            if (id) ids.add(id);
+          } catch (ignored) { /* ignore */ }
+        }
+        return ids;
+      };
+
+      // A Forge chat session accidentally archived via the session.archive hotkey
+      // (Ctrl+Alt+A) gets rejected by ArchivedSessionGate on send (turn/end
+      // kind:"blocked" with no error). If the mounted conversation session is in
+      // the client workspace snapshot's archivedSessionIds, unarchive it once.
+      const restoreArchivedIfNeeded = (activeIds) => {
+        const ws = getService('workspaces');
+        const uiWs = getService('uiWorkspace');
+        const unarchiveFn = ws && typeof ws.unarchiveSession === 'function'
+          ? (id) => ws.unarchiveSession(id)
+          : (uiWs && typeof uiWs.unarchiveSession === 'function' ? (id) => uiWs.unarchiveSession(id) : null);
+        if (!unarchiveFn || !ws || !ws.list || typeof ws.list.getSnapshot !== 'function') return;
+        let snapshot;
+        try { snapshot = ws.list.getSnapshot(); } catch (ignored) { return; }
+        const archived = snapshot && Array.isArray(snapshot.archivedSessionIds)
+          ? snapshot.archivedSessionIds
+          : (snapshot && snapshot.archivedSessionIds && typeof snapshot.archivedSessionIds.has === 'function'
+            ? Array.from(snapshot.archivedSessionIds) : null);
+        if (!archived) return;
+        for (const id of activeIds) {
+          if (!archived.includes(id)) continue;
+          if (unarchiveDoneIds.has(id) || unarchiveInFlight.has(id)) continue;
+          const lastFail = unarchiveFailedAt.get(id);
+          if (lastFail !== undefined && Date.now() - lastFail < FAILED_RETRY_MS) continue;
+          unarchiveInFlight.add(id);
+          const onFailure = (error) => {
+            unarchiveInFlight.delete(id);
+            unarchiveFailedAt.set(id, Date.now());
+            if (!unarchiveWarnedIds.has(id)) {
+              unarchiveWarnedIds.add(id);
+              try {
+                console.warn('codex-review: failed to unarchive forge conversation session ' + id, error);
+              } catch (ignored) { /* ignore */ }
+            }
+          };
+          try {
+            Promise.resolve(unarchiveFn(id)).then((result) => {
+              unarchiveInFlight.delete(id);
+              // Model-layer unarchive returns { ok, error } while service-layer
+              // returns undefined (throwing on error); treat ok:false as failure.
+              if (result && result.ok === false) {
+                onFailure(result.error || new Error('unarchive rejected (ok:false)'));
+                return;
+              }
+              unarchiveFailedAt.delete(id);
+              if (!disposed) unarchiveDoneIds.add(id);
+            }, onFailure);
+          } catch (error) {
+            onFailure(error);
+          }
+        }
+      };
+
+      const releaseIfStillInactive = (id, entry) => {
+        if (disposed || entries.get(id) !== entry) return;
+        entry.releaseTimer = null;
+        if (readActiveIds().has(id)) return;
+        releaseEntry(id, entry);
+      };
+
+      const sync = () => {
+        if (disposed) return;
+        const activeIds = readActiveIds();
+        restoreArchivedIfNeeded(activeIds);
+        if (!canRetain) return;
+        for (const id of activeIds) {
+          const existing = entries.get(id);
+          if (existing) {
+            if (existing.releaseTimer !== null) {
+              try { clearTimeout(existing.releaseTimer); } catch (ignored) { /* ignore */ }
+              existing.releaseTimer = null;
+            }
+            continue;
+          }
+          const lastFailure = failedAt.get(id);
+          if (lastFailure !== undefined && Date.now() - lastFailure < FAILED_RETRY_MS) continue;
+          try {
+            const reference = sessions.retain(id, { source: 'codexReview', facets: { conversation: true } });
+            if (!reference || typeof reference.release !== 'function') {
+              throw new Error('sessions.retain returned an invalid reference');
+            }
+            entries.set(id, { reference, releaseTimer: null });
+            failedAt.delete(id);
+          } catch (error) {
+            failedAt.set(id, Date.now());
+            warnOnce(id, error);
+          }
+        }
+        for (const [id, entry] of entries) {
+          if (!activeIds.has(id) && entry.releaseTimer === null) {
+            entry.releaseTimer = setTimeout(() => releaseIfStillInactive(id, entry), GRACE_MS);
+          }
+        }
+      };
+
+      const scheduleSync = () => {
+        if (disposed || syncTimer !== null) return;
+        syncTimer = setTimeout(() => {
+          syncTimer = null;
+          sync();
+        }, SYNC_THROTTLE_MS);
+      };
+
+      sync();
+      try {
+        if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.body) {
+          observer = new MutationObserver(scheduleSync);
+          observer.observe(document.body, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ['data-forge-review-conversation'],
+          });
+        }
+      } catch (ignored) {
+        if (observer) {
+          try { observer.disconnect(); } catch (e) { /* ignore */ }
+          observer = null;
+        }
+      }
+      pollTimer = setInterval(sync, POLL_MS);
+
+      return () => {
+        if (disposed) return;
+        disposed = true;
+        if (observer) {
+          try { observer.disconnect(); } catch (ignored) { /* ignore */ }
+          observer = null;
+        }
+        if (syncTimer !== null) {
+          try { clearTimeout(syncTimer); } catch (ignored) { /* ignore */ }
+          syncTimer = null;
+        }
+        if (pollTimer !== null) {
+          try { clearInterval(pollTimer); } catch (ignored) { /* ignore */ }
+          pollTimer = null;
+        }
+        for (const [id, entry] of Array.from(entries)) {
+          releaseEntry(id, entry);
+        }
+      };
+    }
+
     if (typeof globalThis !== 'undefined') {
       globalThis.__CODEX_REVIEW_PR_DETECT__ = {
         elementText, inferForgeBase, normalizePrUrl,
         mergePrUrls, summarizePrForList,
         detectCurrentPrUrl, codeReviewNavIsActive, computeReviewActive,
         detectReviewListPrUrls, prUiStore, PR_UI_SELECT_EVENT,
+        installForgeConversationFacetSupport,
+        __getParallelUi: () => createPrOverlay({}).__parallelUi,
       };
     }
 
@@ -6189,6 +6901,14 @@ window.__ModuleLoader__.load({
         // registry's host fiber; doing that while another plugin's effect is the
         // active scope silently stalls registration (see sidebar index.ts:110-117).
         registerPrReviewTab(ctx, PrPanel);
+        try {
+          const disposeFacetSupport = installForgeConversationFacetSupport(ctx);
+          if (typeof ctx.effect === 'function') {
+            ctx.effect(() => { return disposeFacetSupport; }, 'codex-review: forge conversation facet support');
+          }
+        } catch (error) {
+          try { console.warn('codex-review: forge conversation facet support failed to start', error); } catch (ignored) { /* ignore */ }
+        }
       },
     };
   },

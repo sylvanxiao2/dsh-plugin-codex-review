@@ -3,6 +3,19 @@ import fs from 'node:fs';
 
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
+// 从统一原型入口 docs/原型.html 提取 proto-rounds 模板内文（剥离模板首尾各 1 个换行；
+// 历史独立源文件已清理；提取内容与当前统一模板一致）。
+function readRoundsPrototype() {
+  const unified = fs.readFileSync(new URL('../docs/原型.html', import.meta.url), 'utf8');
+  const openTag = '<template id="proto-rounds">';
+  const start = unified.indexOf(openTag);
+  const end = unified.indexOf('</template>', start + openTag.length);
+  assert.ok(start >= 0 && end > start, 'proto-rounds template not found in docs/原型.html');
+  const inner = unified.slice(start + openTag.length, end);
+  assert.ok(inner.startsWith('\n') && inner.endsWith('\n'), 'proto-rounds template must be wrapped by newlines');
+  return inner.slice(1, -1);
+}
+
 let failures = 0;
 function test(name, fn) {
   try {
@@ -47,7 +60,7 @@ test('dock panel follows the prototype structure and uses real snapshot data', (
   assert.match(panel, /snapshot\.blockingFindings/);
   assert.match(panel, /snapshot\.reviewRounds/);
   assert.match(panel, /snapshot\.logs/);
-  assert.match(panel, /prApi\('state', prUrl\)/);
+  assert.match(panel, /prApi\('state', prUrl/);
   assert.match(panel, /prApi\('auto', prUrl/);
   assert.match(panel, /prApi\('start', prUrl/);
   assert.doesNotMatch(panel, /prototype-faithful|mock|示例数据/);
@@ -361,7 +374,7 @@ test('dock explains why the failed fix card stopped and points to one-click fix 
 });
 
 test('prototype demonstrates one-click fix blocking in the same task with preserved rounds', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   assert.match(prototype, /label:'修复问题',cls:'primary wide',action:'fix-blocking'/);
   assert.match(prototype, /if \(t\.dataset\.action === 'fix-blocking'\) \{\s*state\.cur = 'continued';/);
   assert.match(prototype, /DATA\.continued = \{/);
@@ -378,7 +391,7 @@ test('prototype demonstrates one-click fix blocking in the same task with preser
 });
 
 test('prototype offers same-task one-click fix blocking after a manual advisory re-review', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   assert.match(prototype, /DATA\.advisory_blocking = \{/);
   assert.match(prototype, /DATA\.advisory_continued = \{/);
   const blockingStart = prototype.indexOf('DATA.advisory_blocking = {');
@@ -409,7 +422,7 @@ test('prototype offers same-task one-click fix blocking after a manual advisory 
 });
 
 test('prototype demonstrates manual advisory fix with confirmation, targeted fix card and re-review outcomes', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   // 入口：是否可手动修复由问题当前状态与任务状态决定，而不是由「是否最新一轮」决定。
   assert.match(prototype, /const fixLabel = d && d\.allowAdvisoryFix && it\.st === 'advisory'/);
   assert.match(prototype, /\? \(d\.advisoryFixAttempted \? '再次修复' : '修复此建议'\)/);
@@ -472,7 +485,7 @@ test('prototype demonstrates manual advisory fix with confirmation, targeted fix
 });
 
 test('prototype demonstrates manual advisory push failure retry push and single targeted review (v3.6.11)', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   const start = prototype.indexOf('DATA.manual_push_failed = {');
   const reviewing = prototype.indexOf('DATA.manual_retry_reviewing = {');
   const passed = prototype.indexOf('DATA.manual_retry_passed = {');
@@ -623,7 +636,7 @@ test('dock panel offers one-click fix for all fixable advisories in the latest r
 });
 
 test('prototype demonstrates one-click fix for all advisories with a single fix and re-review', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   const start = prototype.indexOf('DATA.advisory_batch = {');
   const fixing = prototype.indexOf('DATA.advisory_batch_fixing = {');
   const stateStart = prototype.indexOf('/* ================= 状态 ================= */');
@@ -669,7 +682,7 @@ test('dock panel separates PR discussion fix into before/during/after states wit
   const panelEnd = source.indexOf('return {', panelStart);
   const panel = source.slice(panelStart, panelEnd);
   assert.match(panel, /'data-codex-review-discussion-phase': discussionCategory/);
-  assert.match(panel, /const discussionCategory = discussionCategoryChoice \|\| \(/);
+  assert.match(panel, /const discussionCategory = discussionCategoryFor\(discussionState && discussionState\.status, discussionCategoryChoice\);/);
   assert.match(panel, /\[\['before', '修复前'\], \['during', '修复中'\], \['after', '修复后'\]\]/);
   assert.match(panel, /'data-codex-review-discussion-steps': 'true'/);
   assert.match(panel, /discussionStepLabels\.map\(\(label, index\)/);
@@ -685,23 +698,33 @@ test('dock panel separates PR discussion fix into before/during/after states wit
   assert.ok(beforePos > 0 && duringPos > beforePos && afterPos > duringPos, 'discussion phases should render in order');
 });
 
-test('dock panel reloads discussions into selectable before state and resets phase on status transition', () => {
+test('dock panel derives discussion phase from status and keeps manual category choices', () => {
   const panelStart = source.indexOf('function CodexReviewDockPanel(');
   const panelEnd = source.indexOf('return {', panelStart);
   const panel = source.slice(panelStart, panelEnd);
-  assert.match(panel, /const prevDiscussionStatusRef = useRef\(null\);/);
-  assert.match(panel, /if \(prev && curr && prev !== curr\) setDiscussionCategoryChoice\(null\);/);
+  assert.match(panel, /const discussionCategory = discussionCategoryFor\(discussionState && discussionState\.status, discussionCategoryChoice\);/);
+  assert.doesNotMatch(panel, /prevDiscussionStatusRef|discussionCategoryGuardRef/);
   assert.match(panel, /const discussionCurrentStep = Number\(discussionProgress\?\.step\) \|\| 1;/);
   assert.match(panel, /const threadMap = new Map\(discussionThreads\.map\(/);
   const loadPos = source.indexOf('const loadDiscussions =');
-  const resetPos = source.indexOf("setDiscussionCategoryChoice('before')", loadPos);
   const controlPos = source.indexOf('const controlFixDiscussions =');
-  assert.ok(loadPos > 0 && resetPos > loadPos && resetPos < controlPos, 'reload should reset category to before');
-  assert.match(source.slice(controlPos, controlPos + 600), /setDiscussionCategoryChoice\(null\)/, 'starting fix should resume automatic phase tracking');
+  assert.ok(loadPos > 0 && controlPos > loadPos, 'discussion handlers not found in order');
+  const loadHandler = source.slice(loadPos, controlPos);
+  const readChoicePos = loadHandler.indexOf("setDiscussionCategoryChoice('before')");
+  const readApiPos = loadHandler.indexOf("prApiData('discussions'");
+  assert.ok(readChoicePos > 0 && readApiPos > readChoicePos, 'reading unresolved discussions must switch to before tab before the API call');
+  assert.match(source.slice(controlPos, controlPos + 900), /setDiscussionCategoryChoice\(null\)/, 'starting fix should resume automatic phase tracking');
+  assert.match(panel, /const discussionTerminal = Boolean\(discussionState && \['done', 'partial', 'failed'\]\.includes\(discussionState\.status\)\);/);
+  assert.match(panel, /const done = stepNo < discussionCurrentStep\s*\|\|\s*\(discussionTerminal && isLastStep && stepNo <= discussionCurrentStep\);/);
+  assert.match(panel, /const active = stepNo === discussionCurrentStep && !done;/);
+  assert.match(source, /function discussionCategoryFor\(status, choice\) \{/);
+  assert.match(source, /if \(value === 'running'\) return 'during';/);
+  assert.match(source, /if \(value === 'done' \|\| value === 'partial' \|\| value === 'failed'\) return 'after';/);
+  assert.match(source, /if \(choice\) return choice;/);
 });
 
 test('prototypes show the local conversation review reusing DockPanel local mode without PR-only capabilities', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   assert.match(prototype, /DATA\.local_dialog = Object\.assign\(\{\}, DATA\.passed, \{/);
   assert.match(prototype, /local:true,/);
   assert.match(prototype, /localWorkspace:'shop-api'/);
