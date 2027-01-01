@@ -3341,7 +3341,18 @@ window.__ModuleLoader__.load({
         const batches = meta.batches.filter((b) => parallelItemMatchesPr(b, prUrl));
         const reviews = meta.reviews.filter((r) => parallelItemMatchesPr(r, prUrl));
         const fixes = meta.fixes.filter((f) => parallelItemMatchesPr(f, prUrl));
-        return normalizeParallelStatusData({ batches, reviews, fixes, scheduler: meta.effective });
+        const batch = meta.batch && parallelItemMatchesPr(meta.batch, prUrl) ? meta.batch : null;
+        const review = meta.review && parallelItemMatchesPr(meta.review, prUrl) ? meta.review : null;
+        const fix = meta.fix && parallelItemMatchesPr(meta.fix, prUrl) ? meta.fix : null;
+        return normalizeParallelStatusData({
+          parallelBatch: batch,
+          parallelReview: review,
+          parallelFix: fix,
+          batches,
+          reviews,
+          fixes,
+          scheduler: meta.effective,
+        });
       }
 
       function CodexReviewParallelSection(props) {
@@ -4136,9 +4147,9 @@ window.__ModuleLoader__.load({
           if (!data || typeof data !== 'object') return null;
           if (expectedUrl !== undefined && activePrUrlRef.current !== expectedUrl) return null;
           const snapshotPart = data.snapshot || null;
+          if (snapshotPart) applySnapshot(snapshotPart);
           const nextDiscussion = discussionFromEnvelope(data);
           if (nextDiscussion !== undefined) syncDiscussionState(nextDiscussion);
-          if (snapshotPart) applySnapshot(snapshotPart);
           return snapshotPart;
         };
         const applyCheckFixSnapshot = (task) => {
@@ -4186,7 +4197,7 @@ window.__ModuleLoader__.load({
             // Back off on transient errors and stop polling when the feature is disabled.
             const msg = parallelErrorText(err);
             if (/PARALLEL_DISABLED|默认关闭|并行能力默认关闭|只读审查分片默认关闭|HTTP 403|HTTP 404|\b403\b|\b404\b/.test(msg)) {
-              parallelPollStoppedRef.current = true;
+              if (parallelAliveRef.current && version === parallelPollVersionRef.current && String(activePrUrlRef.current || '') === String(expectedPr || '')) parallelPollStoppedRef.current = true; else return;
             } else {
               parallelPollDelayRef.current = Math.min(parallelPollDelayRef.current * 2, 60000);
             }
