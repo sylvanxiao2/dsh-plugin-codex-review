@@ -3338,7 +3338,7 @@ window.__ModuleLoader__.load({
           if (itemRefs.length) return itemRefs.some(matchRef);
         }
         const refs = [obj.prRef, obj.prUrl].filter((r) => typeof r === 'string' && r.trim());
-        if (!refs.length) return true;
+        if (!refs.length) return false;
         return refs.some(matchRef);
       }
       function scopeParallelDataToPr(data, prUrl) {
