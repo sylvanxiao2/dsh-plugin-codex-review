@@ -274,6 +274,7 @@ button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;t
 .sev{font-size:10px;font-weight:600;line-height:1;padding:3px 5px;border-radius:4px;border:1px solid var(--gray-bd);background:var(--gray-bg);color:var(--gray-fg);flex:none}
 .sev.high{color:var(--red-fg);border-color:var(--red-bd);background:var(--red-bg)}
 .sev.mid{color:var(--amber-fg);border-color:var(--amber-bd);background:var(--amber-bg)}
+.sev.blocker{color:#fff;border-color:var(--red-fg);background:var(--red-fg);font-weight:700}
 .status{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:700;line-height:1;padding:3px 7px;border-radius:999px;white-space:nowrap}
 .status .si{font-size:10px;line-height:1}
 .status.ok{background:var(--green-bg);color:var(--green-fg)}
@@ -371,9 +372,170 @@ button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;t
 .ico-run{color:var(--accent)}
 .ico-info{color:var(--text-3);font-weight:700}
 .doc-ref{margin-top:10px;font-size:11px;color:var(--text-3);line-height:1.6}
+/* ============ 并行审查提案（仅 par-* 新场景使用；提案原型 · 生产待开发） ============ */
+.sb-sep{width:1px;height:18px;background:var(--line);margin:0 4px}
+.sb-label.par-sb-label{color:var(--accent);font-weight:700}
+.dock.par-mode .dock-foot .btn{white-space:normal;line-height:1.25;padding:0 6px;min-width:0}
+.dock.par-mode .dock-foot .par-pr-actions{display:contents}
+.dock.par-mode .toast{white-space:normal;max-width:calc(100% - 24px);line-height:1.45;text-align:center}
+.par-scene{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.par-proposal{display:flex;flex-wrap:wrap;align-items:center;gap:5px 7px;padding:7px 9px;margin-bottom:10px;border:1px dashed var(--amber-bd);background:var(--amber-bg);border-radius:8px;font-size:10.5px;line-height:1.5;color:var(--text-2)}
+.par-proposal .pp-tag{font-weight:700;color:var(--amber-fg);white-space:nowrap}
+.par-head{display:flex;align-items:center;justify-content:space-between;gap:6px 8px;margin-bottom:8px;flex-wrap:wrap}
+.par-head .pr-left{white-space:normal;line-height:1.5}
+.par-meta{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}
+.par-tag{display:inline-flex;align-items:center;gap:4px;font-size:10px;line-height:1.45;padding:3px 7px;border-radius:6px;background:var(--surface);border:1px solid var(--line);color:var(--text-2);max-width:100%;overflow-wrap:anywhere}
+.par-tag.mono{font-family:var(--mono);font-size:9.5px}
+.par-tag.ro{background:var(--blue-bg);border-color:var(--blue-bd);color:var(--blue-fg);font-weight:700}
+.par-tag.warn{background:var(--amber-bg);border-color:var(--amber-bd);color:var(--amber-fg)}
+.par-tag.bad{background:var(--red-bg);border-color:var(--red-bd);color:var(--red-fg)}
+.par-tag.ok{background:var(--green-bg);border-color:var(--green-bd);color:var(--green-fg)}
+.par-panel{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:10px;margin-bottom:10px;min-width:0}
+.par-sec-title{display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap;font-size:11.5px;font-weight:700;color:var(--text);margin:0 0 6px;line-height:1.45}
+.par-sec-sub{font-size:10px;font-weight:400;color:var(--text-3);overflow-wrap:anywhere}
+.par-summary-line{font-size:12px;font-weight:700;color:var(--text);margin-bottom:8px;line-height:1.5}
+.par-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px}
+.par-stats.four{grid-template-columns:repeat(2,minmax(0,1fr))}
+.par-stat{border:1px solid var(--line);border-radius:8px;background:var(--dock-bg);padding:7px 7px 6px;min-width:0}
+.par-stat b{display:block;font-size:14px;line-height:1.3;color:var(--text);font-family:var(--mono);overflow-wrap:anywhere}
+.par-stat span{display:block;font-size:10px;line-height:1.4;color:var(--text-3);margin-top:2px;overflow-wrap:anywhere}
+.par-stat.blue{border-color:var(--blue-bd);background:var(--blue-bg)} .par-stat.blue b{color:var(--blue-fg)}
+.par-stat.green{border-color:var(--green-bd);background:var(--green-bg)} .par-stat.green b{color:var(--green-fg)}
+.par-stat.red{border-color:var(--red-bd);background:var(--red-bg)} .par-stat.red b{color:var(--red-fg)}
+.par-stat.amber{border-color:var(--amber-bd);background:var(--amber-bg)} .par-stat.amber b{color:var(--amber-fg)}
+.par-stat.gray b{color:var(--text-2)}
+.par-kv{display:flex;flex-wrap:wrap;gap:5px}
+.par-note{font-size:10.5px;line-height:1.55;color:var(--text-2);margin-top:6px;overflow-wrap:anywhere}
+.par-note b{color:var(--text)}
+.par-guard{display:flex;gap:6px;align-items:flex-start;border:1px solid var(--blue-bd);background:var(--blue-bg);border-radius:9px;padding:8px 9px;margin-bottom:10px;font-size:11px;line-height:1.55;color:var(--text-2);overflow-wrap:anywhere}
+.par-guard .pg-ico{flex:none;font-weight:700;color:var(--blue-fg);line-height:1.55}
+.par-guard b{color:var(--blue-fg)}
+.par-guard.warn{border-color:var(--amber-bd);background:var(--amber-bg)}
+.par-guard.warn .pg-ico,.par-guard.warn b{color:var(--amber-fg)}
+.par-guard.bad{border-color:var(--red-bd);background:var(--red-bg)}
+.par-guard.bad .pg-ico,.par-guard.bad b{color:var(--red-fg)}
+.par-guard.ok{border-color:var(--green-bd);background:var(--green-bg)}
+.par-guard.ok .pg-ico,.par-guard.ok b{color:var(--green-fg)}
+.par-guard .spin{width:8px;height:8px}
+.par-cards{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.par-pr{border:1px solid var(--line);border-left:3px solid var(--line);border-radius:10px;background:var(--dock-bg);padding:9px 10px;min-width:0}
+.par-pr.blue{border-left-color:var(--accent)}
+.par-pr.green{border-left-color:#1fa463}
+.par-pr.red{border-left-color:#e5484d}
+.par-pr.gray{border-left-color:var(--text-3)}
+.par-pr-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.par-pr-actions .btn{font-size:10.5px;padding:0 9px;line-height:1.4}
+.par-cooldown{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:7px;padding:6px 7px;border:1px dashed var(--amber-bd);background:var(--amber-bg);border-radius:7px;font-size:10px;line-height:1.5;color:var(--text-2);overflow-wrap:anywhere;min-width:0}
+.par-cooldown b{color:var(--amber-fg)}
+.par-snap{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:6px}
+.par-snap div{min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--dock-bg);padding:5px 7px;font-size:9.5px;line-height:1.45;color:var(--text-2);overflow-wrap:anywhere}
+.par-snap b{display:block;font-size:9.5px;font-weight:700;color:var(--text-3)}
+.par-snap code{font-family:var(--mono);font-size:9.5px;color:var(--text)}
+.par-agg{border:1px solid var(--amber-bd);background:var(--amber-bg);border-radius:9px;padding:9px 10px;margin-top:8px;min-width:0}
+.par-agg.ok{border-color:var(--green-bd);background:var(--green-bg)}
+.par-agg-title{font-size:11.5px;font-weight:700;color:var(--text);line-height:1.45;overflow-wrap:anywhere}
+.par-agg-meta{display:flex;flex-wrap:wrap;gap:4px 6px;margin-top:5px}
+.par-find .pf-src{font-family:var(--mono);font-size:9px;color:var(--blue-fg);background:var(--blue-bg);border:1px solid var(--blue-bd);border-radius:5px;padding:1px 5px;overflow-wrap:anywhere}
+.par-pr-head{display:flex;align-items:center;justify-content:space-between;gap:5px 6px;flex-wrap:wrap}
+.par-pr-name{font-size:12px;font-weight:700;color:var(--text);font-family:var(--mono)}
+.par-pr-sub{font-size:10px;color:var(--text-3);margin-top:4px;line-height:1.45;overflow-wrap:anywhere}
+.par-pr-text{font-size:11px;color:var(--text);margin-top:5px;line-height:1.5;overflow-wrap:anywhere}
+.par-pr-note{font-size:10px;color:var(--text-2);margin-top:5px;line-height:1.5;overflow-wrap:anywhere}
+.par-track{height:5px;border-radius:3px;background:var(--surface-2);margin-top:6px;overflow:hidden}
+.par-track i{display:block;height:100%;border-radius:3px;background:var(--accent)}
+.par-shard{border:1px solid var(--line);border-radius:9px;background:var(--dock-bg);margin-bottom:7px;overflow:hidden;min-width:0}
+.par-shard:last-child{margin-bottom:0}
+.par-shard.done{border-color:var(--green-bd)}
+.par-shard.failed{border-color:var(--red-bd)}
+.par-shard.running{border-color:var(--blue-bd)}
+.par-shard.cancelled{border-color:var(--line);opacity:.78}
+.par-sh-head{appearance:none;display:flex;align-items:center;gap:6px;width:100%;padding:8px 9px;background:var(--surface);border:0;color:var(--text);text-align:left;cursor:pointer;font:inherit;flex-wrap:wrap;min-width:0}
+.par-sh-head:hover{background:var(--surface-2)}
+.par-sh-head:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.par-sh-head-static{cursor:default;flex-wrap:wrap}
+.par-sh-head-static:hover{background:var(--surface)}
+.par-sh-name{font-size:11.5px;font-weight:700;min-width:0}
+.par-sh-glob{font-family:var(--mono);font-size:9.5px;color:var(--text-3);min-width:0;overflow-wrap:anywhere}
+.par-sh-pill{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;line-height:1;padding:4px 7px;border-radius:999px;white-space:nowrap;flex:none}
+.par-sh-pill.green{background:var(--green-bg);color:var(--green-fg)}
+.par-sh-pill.red{background:var(--red-bg);color:var(--red-fg)}
+.par-sh-pill.blue{background:var(--blue-bg);color:var(--blue-fg)}
+.par-sh-pill.gray{background:var(--gray-bg);color:var(--gray-fg)}
+.par-sh-pill.amber{background:var(--amber-bg);color:var(--amber-fg)}
+.par-sh-pill.indigo{background:var(--indigo-bg);color:var(--indigo-fg)}
+.par-sh-pill .spin{width:8px;height:8px}
+.par-sh-head .chev{width:13px;height:13px}
+.par-sh-head[aria-expanded="false"] .chev{transform:rotate(-90deg)}
+.par-sh-meta{display:flex;flex-wrap:wrap;gap:3px 10px;font-size:10px;color:var(--text-3);padding:0 9px 8px;background:var(--surface);line-height:1.5;overflow-wrap:anywhere}
+.par-sh-body{padding:8px 9px 9px;border-top:1px solid var(--line-soft);background:var(--dock-bg)}
+.par-sh-line{font-size:10.5px;line-height:1.55;color:var(--text-2);overflow-wrap:anywhere}
+.par-sh-line b{color:var(--text)}
+.par-sh-empty{font-size:10.5px;line-height:1.55;color:var(--text-3);overflow-wrap:anywhere}
+.par-sh-error{margin-top:5px;padding:6px 7px;border:1px solid var(--red-bd);background:var(--red-bg);border-radius:6px;font-size:10.5px;line-height:1.5;color:var(--red-fg);overflow-wrap:anywhere}
+.par-find{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.par-find li{display:flex;gap:4px 6px;align-items:flex-start;flex-wrap:wrap;font-size:10.5px;line-height:1.5;padding:5px 6px;border:1px solid var(--line-soft);border-radius:6px;background:var(--surface);min-width:0}
+.par-find .pf-id{font-family:var(--mono);font-size:9.5px;color:var(--accent);font-weight:700;flex:none}
+.par-find .pf-sev{font-family:var(--sans);font-size:9.5px;font-weight:700;color:var(--amber-fg);flex:none}
+.par-find .pf-loc{font-family:var(--mono);font-size:9.5px;color:var(--text-3);min-width:0;overflow-wrap:anywhere}
+.par-find .pf-text{flex:1 1 100%;color:var(--text);min-width:0;overflow-wrap:anywhere}
+.par-unit{border:1px solid var(--line);border-radius:10px;background:var(--dock-bg);padding:9px 10px;margin-bottom:7px;min-width:0}
+.par-unit:last-child{margin-bottom:0}
+.par-unit.done{border-left:3px solid #1fa463}
+.par-unit.running{border-left:3px solid var(--accent)}
+.par-unit.fail{border-left:3px solid #e5484d}
+.par-unit.warn{border-left:3px solid #d98a0b}
+.par-unit.wait{border-left:3px solid var(--line)}
+.par-unit-head{display:flex;align-items:center;justify-content:space-between;gap:5px 6px;flex-wrap:wrap}
+.par-unit-id{font-family:var(--mono);font-size:11.5px;font-weight:700;color:var(--text);min-width:0;overflow-wrap:anywhere}
+.par-unit-id small{font-family:var(--sans);font-weight:600;color:var(--text-2);margin-left:4px;font-size:10.5px}
+.par-branch{display:flex;flex-direction:column;gap:2px;margin-top:6px;min-width:0}
+.par-branch code{font-family:var(--mono);font-size:9.5px;line-height:1.5;color:var(--text-2);overflow-wrap:anywhere;word-break:break-all}
+.par-branch code b{color:var(--text-3);font-weight:600;font-family:var(--sans)}
+.par-unit-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.par-issue-row{display:flex;gap:6px;align-items:flex-start;margin-top:6px;padding-top:6px;border-top:1px solid var(--line-soft);min-width:0}
+.par-issue-row .inum{font-size:10.5px;flex:none}
+.par-issue-main{flex:1;min-width:0}
+.par-issue-title{font-size:11px;line-height:1.45;color:var(--text);overflow-wrap:anywhere}
+.par-issue-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 5px;margin-top:4px}
+.par-issue-note{font-size:10px;line-height:1.5;color:var(--text-3);margin-top:4px;overflow-wrap:anywhere}
+.par-pipe{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.par-step{display:flex;gap:7px;align-items:flex-start;border:1px solid var(--line);border-radius:8px;background:var(--dock-bg);padding:7px 8px;min-width:0}
+.par-step .ps-ico{flex:none;width:16px;height:16px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:700;background:var(--surface-2);color:var(--text-3);line-height:1;margin-top:1px}
+.par-step.done{border-color:var(--green-bd)}
+.par-step.done .ps-ico{background:var(--green-bg);color:var(--green-fg)}
+.par-step.active{border-color:var(--blue-bd);background:var(--blue-bg)}
+.par-step.active .ps-ico{background:var(--blue-bg);color:var(--blue-fg)}
+.par-step.failed{border-color:var(--red-bd);background:var(--red-bg)}
+.par-step-body{flex:1;min-width:0}
+.par-step-title{font-size:11px;font-weight:700;color:var(--text);line-height:1.45;overflow-wrap:anywhere}
+.par-step-detail{font-size:10px;line-height:1.5;color:var(--text-3);margin-top:2px;overflow-wrap:anywhere}
+.par-merge{margin-top:9px;border:1px solid var(--green-bd);background:var(--green-bg);border-radius:9px;padding:9px 10px;min-width:0}
+.par-merge-title{font-size:11.5px;font-weight:700;color:var(--green-fg);margin-bottom:3px;line-height:1.45}
+.par-merge-body{font-size:10.5px;line-height:1.55;color:var(--text-2);overflow-wrap:anywhere}
+.par-merge-meta{font-family:var(--mono);font-size:9.5px;color:var(--text-3);margin-top:5px;overflow-wrap:anywhere}
+.par-fail{border:1px solid var(--red-bd);background:var(--red-bg);border-radius:9px;padding:9px 10px;margin-bottom:10px;min-width:0}
+.par-fail .pf-title{font-size:12px;font-weight:700;color:var(--red-fg);margin-bottom:3px;line-height:1.45;overflow-wrap:anywhere}
+.par-fail .pf-body{font-size:11px;line-height:1.55;color:var(--text-2);overflow-wrap:anywhere}
+.par-fail .pf-next{font-size:10.5px;line-height:1.55;color:var(--text-2);margin-top:4px;overflow-wrap:anywhere}
+.par-fail.run{border-color:var(--blue-bd);background:var(--blue-bg)}
+.par-fail.run .pf-title{color:var(--blue-fg)}
+.par-fail.warn{border-color:var(--amber-bd);background:var(--amber-bg)}
+.par-fail.warn .pf-title{color:var(--amber-fg)}
+.par-serial-plan{margin-top:8px;border:1px solid var(--amber-bd);background:var(--amber-bg);border-radius:9px;padding:8px 10px;min-width:0}
+.par-serial-title{font-size:11.5px;font-weight:700;color:var(--amber-fg);margin-bottom:4px}
+.par-serial-list{margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:3px}
+.par-serial-list li{font-size:10.5px;line-height:1.5;color:var(--text-2);overflow-wrap:anywhere}
+.par-serial-note{font-size:10.5px;line-height:1.55;color:var(--text-2);margin-top:5px;overflow-wrap:anywhere}
+.par-fallback-box{border-color:var(--blue-bd);background:var(--blue-bg)}
 @media (max-width:880px){
   .layout{flex-direction:column;align-items:center}
   .side{position:static;width:min(400px,100%)}
+}
+@media (max-width:420px){
+  .page{padding-left:10px;padding-right:10px}
+  .layout{gap:16px}
+  .par-cards{grid-template-columns:minmax(0,1fr)}
+  .par-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 </style>
 </head>
@@ -398,7 +560,7 @@ button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;t
       </div>
       <div class="pane" id="pane"></div>
       <div class="dock-foot" id="dockFoot"></div>
-      <div class="toast" id="toast"></div>
+      <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
       <div class="modal-mask hidden" id="fixModal" role="dialog" aria-modal="true" aria-labelledby="fixModalTitle">
         <div class="modal">
           <div class="modal-kicker">手动发起 · 仅修复选中的建议</div>
@@ -2224,6 +2386,1191 @@ DATA.local_dialog = Object.assign({}, DATA.passed, {
   ]
 });
 
+/* ================= 并行审查（提案原型 · 生产待开发；仅原型演示，不接真实 PR） ================= */
+DATA['par-batch'] = {
+  label:'并行·多 PR 批次',
+  name:'多 PR 外层并行批次',
+  desc:'星阵/根 Agent 编队视角：外层同时推进最多 4 个 PR，每个 PR 由独立子 Agent 在自己的上下文里审查或修复；单个 PR 失败只隔离在该 PR，不影响其他 PR，也不会被写成通过。',
+  par:{ type:'batch' },
+  buttons:[ {label:'刷新批次状态',cls:'primary',action:'par-refresh-batch'} ],
+  logs:[
+    { title:'批次调度 · 外层并行', time:'12:00:00 – 进行中', events:[
+      { level:'ok', time:'12:00:00', text:'创建并行批次：3 个 PR · 并发上限 4', detail:'星阵 / 根 Agent 只负责编队与调度，不直接审查代码' },
+      { level:'ok', time:'12:00:01', text:'为每个 PR 派生独立子 Agent', detail:'pr-57 / pr-58 / pr-59 各自持有快照、上下文与隔离工作区' },
+      { level:'ok', time:'12:00:01', text:'pr-58 审查完成：结论为审查通过（clean）', detail:'快照一致 · 0 项阻塞 · 1 条建议' },
+      { level:'run', time:'12:00:02', text:'pr-57 审查中：2/4 分片完成', detail:'auth、api 完成；ui 运行中；tests 排队' },
+      { level:'err', time:'12:00:03', text:'pr-59 修复待处理：修复单元失败并隔离', detail:'失败只停在该 PR，不写成通过；等待重试或改为串行' },
+      { level:'warn', time:'12:00:04', text:'pr-57 ui 分片 worker 遇到 429 限流：冷却中（worker-ui-57 · attempts=2 · 剩余 28s）', detail:'并发上限 4 · 当前有效并发 1（pr-57 审查中；冷却中不计入有效并发；pr-59 失败隔离；pr-58 已完成）' },
+      { level:'info', time:'12:00:05', text:'批次汇总：进行中 1 / 已通过 1 / 需处理 1 / 已取消 0', detail:'不自动合并任何 PR；失败不写成通过；可单行取消或整批取消' }
+    ] }
+  ],
+  points:[
+    '外层并发上限 4：当前同时推进 3 个 PR，每个 PR 由独立子 Agent 执行，各自有独立上下文与隔离工作区，互不共享会话状态。',
+    '批次汇总只做计数：进行中 1 / 已通过 1 / 需处理 1。pr-58 的结论来自完整审查；pr-57 仅完成 2/4 分片，仍为进行中；pr-59 失败隔离，不会被写成通过。',
+    '单 PR 失败不影响其他：pr-59 的修复单元失败被隔离，pr-57 继续分片审查，pr-58 保持自己的结论。',
+    '并发上限 4、当前有效并发随取消实时变化；429 冷却行展示 worker、尝试次数与演示静态倒计时（标注静态，不递减）；可对单行「取消」或「整批取消」，取消只停止未完成 PR、不自动合并，也不影响其他批次。',
+    '本原型是提案演示（生产待开发）：不自动合并任何 PR，批次不代替用户的合并确认。'
+  ]
+};
+/* 分片发现 / 快照 / 聚合口径（par-review 与 par-review-degraded 共用，避免数据漂移） */
+const PAR_SHARD_FINDINGS = {
+  auth: [
+    { id:'F-01', sev:'高', dedupeKey:'sha256:d6103637cf8bd6e34b794a0d6a390804e1f5704eb30c7861350c88be83947cb7', loc:'src/auth/session.ts:42', text:'会话过期判断在刷新后缺失', sources:['auth','api'] },
+    { id:'F-02', sev:'中', dedupeKey:'sha256:3ff14110f9d6de20e5d25cec886ebb2e5c7c808c55cbc73f12cd9fbf0c1706d7', loc:'src/auth/guard.ts:18', text:'权限校验早退分支未覆盖访客角色', sources:['auth','api'] },
+    { id:'F-03', sev:'中', dedupeKey:'sha256:03a22abd0b5a056f548825eecce480c8c6d3c7318928c00a2f99b47938b77f95', loc:'src/auth/guard.ts:57', text:'错误响应可能泄露内部字段名', sources:['auth'] }
+  ],
+  api: [
+    { id:'F-04', sev:'高', dedupeKey:'sha256:0cf81c312b2d897d3904d27dc4c891653bd0f4720435c5bfb7edc2e722875005', loc:'src/api/export.ts:88', text:'超时重试可能重复写入导出记录', sources:['api'] },
+    { id:'F-05', sev:'中', dedupeKey:'sha256:2debc2d87ac4a5f19c7bb17b8e0b2e97c7f68fa179db2033b47944b9f1fd133f', loc:'src/api/export.ts:120', text:'导出筛选条件未透传项目范围', sources:['api'] }
+  ],
+  ui: [
+    { id:'F-06', sev:'中', dedupeKey:'sha256:b2b7079c892b1bc79c5b4f545afdefc5e007e85d177b6c3007e84b0b76388aa3', loc:'src/ui/ScoreTable.tsx:64', text:'空数据态把加载中误显示为暂无记录', sources:['ui'] },
+    { id:'F-07', sev:'低', dedupeKey:'sha256:d545cd7c2e0f66200c5c6e5025bc6e02cec95c765c5256eed36a3a1699f19194', loc:'src/ui/ScoreTable.tsx:91', text:'长项目名在窄屏下缺少换行', sources:['ui'] }
+  ],
+  tests: [
+    { id:'F-08', sev:'高', dedupeKey:'sha256:4e01f75feaff1a5e7055b9ce3cc19fb719fae7b1aa53329a75cc706aa302ed09', loc:'test/export.test.ts:33', text:'超时重试用例缺失，回归无法发现重复写入', sources:['tests'] }
+  ]
+};
+const PAR_SEV_RANK = { '低':1, '中':2, '高':3, '阻塞':4 };
+const PAR_SNAPSHOT = { baseSha:'6b21f0d', headSha:'9f2c7a1', diffHash:'sha256:4e9a7c21f0d8b3a6c17b', files:14, hunks:23, frozenAt:'2026-12-21T12:00:01+08:00' };
+const PAR_GEN_AT = { initial:'2026-12-21T12:00:30+08:00', retry_ok:'2026-12-21T12:01:52+08:00', fallback_done:'2026-12-21T12:02:10+08:00' };
+/* 修复范围唯一事实源：仅 F-01 / F-04 / F-08 三个高优项按路径归属进入隔离修复；5 个中低危不自动修 */
+const PAR_FIX_PLAN = [
+  { findingId:'F-01', unit:'unit-a', unitName:'auth 修复单元', glob:'src/auth/**' },
+  { findingId:'F-04', unit:'unit-b', unitName:'api 修复单元', glob:'src/api/**' },
+  { findingId:'F-08', unit:'unit-c', unitName:'tests 修复单元', glob:'test/**' }
+].map(function(x){
+  const f = PAR_SHARD_FINDINGS.auth.concat(PAR_SHARD_FINDINGS.api, PAR_SHARD_FINDINGS.ui, PAR_SHARD_FINDINGS.tests)
+    .filter(function(y){ return y.id === x.findingId; })[0];
+  return Object.assign({}, x, { f:f });
+});
+function parNormPath(loc){ return String(loc || '').split(':')[0].replace(/^\.\//, '').replace(/\\/g, '/'); }
+function parFindingLine(loc){ const mm = String(loc || '').match(/:(\d+)$/); return mm ? parseInt(mm[1], 10) : Infinity; }
+function parFixIssue(unitId, note){
+  const it = PAR_FIX_PLAN.filter(function(x){ return x.unit === unitId; })[0];
+  return { id:it.f.id, title:it.f.text, sev:it.f.sev, sevCls:it.f.sev === '高' ? 'high' : 'blocker', loc:it.f.loc, note:note };
+}
+function parDedupeFindings(items){
+  // dedupeKey 不含严重级：同一 key 合并为一条，severityMax 取最高，sources 保留全部来源 shardId
+  const map = {}, order = [];
+  items.forEach(function(item){
+    const f = item.f, src = item.src;
+    const key = f.dedupeKey || (f.loc + '|' + f.text);
+    if (!map[key]) { map[key] = { dedupeKey:key, severityMax:f.sev, sources:[], id:f.id, loc:f.loc, text:f.text }; order.push(key); }
+    const cur = map[key];
+    if (PAR_SEV_RANK[f.sev] > PAR_SEV_RANK[cur.severityMax]) { cur.severityMax = f.sev; cur.id = f.id; }
+    const srcs = (f.sources && f.sources.length ? f.sources : [src]);
+    srcs.forEach(function(s){ if (cur.sources.indexOf(s) < 0) cur.sources.push(s); });
+  });
+  return order.map(function(k){ return map[k]; }).sort(function(a, b){
+    const sev = (PAR_SEV_RANK[b.severityMax] || 0) - (PAR_SEV_RANK[a.severityMax] || 0);
+    if (sev) return sev;
+    const pa = parNormPath(a.loc), pb = parNormPath(b.loc);
+    if (pa < pb) return -1; if (pa > pb) return 1;
+    const la = parFindingLine(a.loc), lb = parFindingLine(b.loc);
+    if (la !== lb) return la - lb;
+    if (a.dedupeKey < b.dedupeKey) return -1; if (a.dedupeKey > b.dedupeKey) return 1;
+    return 0;
+  });
+}
+function parAggregateOf(views, complete, generatedAt){
+  const items = [];
+  views.forEach(function(v){ if (v.cnt && v.cnt.findings) v.cnt.findings.forEach(function(f){ items.push({ f:f, src:v.sh.id }); }); });
+  const findings = parDedupeFindings(items);
+  const hasFixable = findings.some(function(f){ return PAR_SEV_RANK[f.severityMax] >= 3; });
+  return { complete: !!complete, findings: findings, verdict: complete ? (hasFixable ? 'issues_found' : 'clean') : 'incomplete', generatedAt: generatedAt || PAR_GEN_AT.initial };
+}
+function parAggregateFromShards(shards){
+  const views = shards.map(function(sh){
+    return { sh:sh, st:sh.state, cnt: sh.state === 'done' ? { findings: sh.findings || [] } : null };
+  });
+  const allDone = shards.every(function(sh){ return sh.state === 'done'; });
+  return parAggregateOf(views, allDone);
+}
+const PAR_REVIEW_SHARDS = [
+  { id:'auth', name:'auth 分片', glob:'src/auth/**', state:'done', worker:'worker-auth-57', attempts:1, time:'12.4s', before:5, after:3, dup:'已去除 2 条跨分片重复',
+    coverage:[{file:'src/auth/session.ts', hunks:[{start:38, end:46}]}, {file:'src/auth/guard.ts', hunks:[{start:12, end:24}, {start:51, end:61}]}],
+    findings:PAR_SHARD_FINDINGS.auth },
+  { id:'api', name:'api 分片', glob:'src/api/**', state:'done', worker:'worker-api-57', attempts:1, time:'14.8s', before:4, after:2, dup:'已去除 2 条与 auth 分片重复',
+    coverage:[{file:'src/api/export.ts', hunks:[{start:84, end:92}, {start:116, end:124}]}],
+    findings:PAR_SHARD_FINDINGS.api },
+  { id:'ui', name:'ui 分片', glob:'src/ui/**', state:'done', worker:'worker-ui-57', attempts:1, time:'11.2s', before:3, after:2, dup:'已去除 1 条分片内重复',
+    coverage:[{file:'src/ui/ScoreTable.tsx', hunks:[{start:60, end:68}, {start:88, end:95}]}],
+    findings:PAR_SHARD_FINDINGS.ui },
+  { id:'tests', name:'tests 分片', glob:'test/**', state:'done', worker:'worker-tests-57', attempts:1, time:'18.0s', before:2, after:1, dup:'已去除 1 条分片内重复',
+    coverage:[{file:'test/export.test.ts', hunks:[{start:28, end:40}]}],
+    findings:PAR_SHARD_FINDINGS.tests }
+];
+const PAR_FULL_BEFORE = PAR_REVIEW_SHARDS.reduce(function(n, sh){ return n + sh.before; }, 0);
+function parCoverageText(sh){
+  return (sh.coverage || []).map(function(c){
+    return c.file + ':' + c.hunks.map(function(h){ return h.start + '-' + h.end; }).join(',');
+  }).join('、');
+}
+function parShardTotals(sh){
+  const cov = sh.coverage || [];
+  return { files: cov.length, hunks: cov.reduce(function(n, c){ return n + c.hunks.length; }, 0) };
+}
+function parFullAggregate(p, generatedAt){
+  // 单 Agent 全量审查口径：auth/api/ui 分片发现 + tests 分组覆盖；与是否回退无关，始终按同一来源去重
+  const items = [];
+  p.shards.forEach(function(sh){
+    const fs = sh.id === 'tests' ? PAR_SHARD_FINDINGS.tests : (sh.findings || []);
+    fs.forEach(function(f){ items.push({ f:f, src:sh.id }); });
+  });
+  const findings = parDedupeFindings(items);
+  const hasFixable = findings.some(function(f){ return PAR_SEV_RANK[f.severityMax] >= 3; });
+  return { complete:true, findings:findings, verdict: hasFixable ? 'issues_found' : 'clean', generatedAt: generatedAt || PAR_GEN_AT.initial };
+}
+DATA['par-review'] = {
+  label:'并行·分片审查',
+  name:'单 PR 只读审查分片完成与聚合',
+  desc:'单个 PR 的只读审查按文件组拆成 4 个独立只读分片（auth / api / ui / tests），全部完成且冻结快照一致后去重聚合形成审查结论。默认加载即 4/4 完成，展示冻结快照、每分片 worker / 文件与 hunk 绝对行范围 / 尝试次数，以及聚合后的逐条发现与全部来源分片。',
+  par:{ type:'review', head:'9f2c7a1', pr:'strategy #57', snapshot:PAR_SNAPSHOT, shards:PAR_REVIEW_SHARDS },
+  aggregate: parAggregateFromShards(PAR_REVIEW_SHARDS),
+  logs:[
+    { title:'分片调度 · 只读审查', time:'12:00:01 – 12:00:30（已完成）', events:[
+      { level:'ok', time:'12:00:01', text:'冻结审查快照：base 6b21f0d / head 9f2c7a1（只读）', detail:'diffHash sha256:4e9a7c21f0d8b3a6c17b · 14 文件 / 23 hunk · 所有分片基于同一快照运行，避免读到中间状态' },
+      { level:'ok', time:'12:00:02', text:'按文件组拆分 4 个分片：auth / api / ui / tests', detail:'分片独立并行、只读沙箱，互不写入' },
+      { level:'ok', time:'12:00:13', text:'ui 分片完成：发现去重前 3 → 去重后 2', detail:'worker-ui-57 · 尝试 1 次 · 11.2s · 1 文件 / 2 hunk（ScoreTable.tsx:60-68、88-95）' },
+      { level:'ok', time:'12:00:14', text:'auth 分片完成：发现去重前 5 → 去重后 3', detail:'worker-auth-57 · 尝试 1 次 · 12.4s · 2 文件 / 3 hunk（session.ts:38-46、guard.ts:12-24、51-61）' },
+      { level:'ok', time:'12:00:17', text:'api 分片完成：发现去重前 4 → 去重后 2', detail:'worker-api-57 · 尝试 1 次 · 14.8s · 1 文件 / 2 hunk（export.ts:84-92、116-124）' },
+      { level:'ok', time:'12:00:20', text:'tests 分片完成：发现去重前 2 → 去重后 1', detail:'worker-tests-57 · 尝试 1 次 · 18.0s · 1 文件 / 1 hunk（export.test.ts:28-40）' },
+      { level:'ok', time:'12:00:30', text:'聚合完成：4/4 分片完成且快照一致 → 去重前三合计 14 → 去重后 8 条发现', detail:'aggregate.complete=true · verdict=issues_found（非 clean：3 项高优）· 最高严重级与全部来源 shardId 见聚合结论' }
+    ] }
+  ],
+  points:[
+    '默认加载 4/4 分片全部完成：auth / api / ui / tests 均为 completed，且冻结快照 baseSha 6b21f0d / headSha 9f2c7a1 / diffHash 一致。',
+    '每个分片展示 worker、尝试次数、文件 / hunk 与绝对行范围；展开可查看该分片去重前后计数与发现列表，展开内容与计数同口径。',
+    '完成后聚合：aggregate.complete=true、verdict=issues_found（非 clean）；展示去重前 14 → 去重后 8，以及逐条聚合发现的最高严重级 severityMax 与全部来源 shardId；聚合结果按 severityRank desc → normalizePath asc → line asc → dedupeKey asc 排序。',
+    '分片只读运行，不写入代码、不提交、不推送；本原型不自动修复、不自动合并。'
+  ]
+};
+DATA['par-review-degraded'] = {
+  label:'并行·分片失败降级',
+  name:'分片失败 / 超时降级（partial）',
+  desc:'4 个只读分片中 tests 分片超时失败，整体状态为 partial（部分结果 · 审查未完成）。可重试失败分片，或回退为单 Agent 完整审查（fallbackUsed=true，回退后以单 Agent 结果为准）；未完成不触发自动修复。',
+  par:{ type:'review-degraded', head:'9f2c7a1', pr:'strategy #57', snapshot:PAR_SNAPSHOT, shards:[
+    { id:'auth', name:'auth 分片', glob:'src/auth/**', state:'done', worker:'worker-auth-57', attempts:1, time:'12.4s', before:5, after:3, dup:'已去除 2 条跨分片重复',
+      coverage:[{file:'src/auth/session.ts', hunks:[{start:38, end:46}]}, {file:'src/auth/guard.ts', hunks:[{start:12, end:24}, {start:51, end:61}]}],
+      findings:PAR_SHARD_FINDINGS.auth },
+    { id:'api', name:'api 分片', glob:'src/api/**', state:'done', worker:'worker-api-57', attempts:1, time:'14.8s', before:4, after:2, dup:'已去除 2 条与 auth 分片重复',
+      coverage:[{file:'src/api/export.ts', hunks:[{start:84, end:92}, {start:116, end:124}]}],
+      findings:PAR_SHARD_FINDINGS.api },
+    { id:'ui', name:'ui 分片', glob:'src/ui/**', state:'done', worker:'worker-ui-57', attempts:1, time:'11.2s', before:3, after:2, dup:'已去除 1 条分片内重复',
+      coverage:[{file:'src/ui/ScoreTable.tsx', hunks:[{start:60, end:68}, {start:88, end:95}]}],
+      findings:PAR_SHARD_FINDINGS.ui },
+    { id:'tests', name:'tests 分片', glob:'test/**', state:'failed', worker:'worker-tests-57', attempts:1, time:'90.0s',
+      coverage:[{file:'test/export.test.ts', hunks:[{start:28, end:40}]}],
+      error:'超时：90s 内未返回（timeout），被隔离终止' }
+  ] },
+  logs:[],
+  points:[
+    '失败/超时只影响单个分片：tests 分片超时后整体状态为 partial（部分结果 · 审查未完成，无最终结论），明确列出缺失分片 tests；不会给出最终审查结论。',
+    '重试失败分片：只重新运行 tests 分片，沿用同一冻结快照 9f2c7a1；重试中 → 重试成功后 4/4 分片完成且快照一致，展示与 par-review 同口径的聚合结论（去重前 14 → 去重后 8，verdict issues_found 非 clean）。',
+    '回退单 Agent 完整审查：取消分片并行，改由单个只读 Agent 完整审查同一快照（fallbackUsed=true · fallbackReason：tests 分片超时已改为单 Agent 全量审查）；回退后以单 Agent 结果为准，已完成的 3 个分片仅作参考、不参与结论汇总；单 Agent 结果含 tests 组，摘要与日志同源计算均为 8 条发现。',
+    '无论 partial、重试中还是回退中，都不触发自动修复，也不出现合并或推送按钮；partial 使用中性/警示色，不写成通过。'
+  ]
+};
+DATA['par-fix'] = {
+  label:'并行·隔离修复',
+  name:'隔离并行修复（含失败单元重试）',
+  desc:'审查发现的 3 个高优问题（F-01 / F-04 / F-08，均为高；其余 5 个中低危不自动修）按路径归属拆成 3 个修复单元（unit-a auth 1 项 / unit-b api 1 项 / unit-c tests 1 项），各自在独立 worktree 与分支中并行修改；unit-b 失败并隔离，可「仅重试失败单元」或「改为串行修复」；全部单元完成后才进入集成，当前尚未集成、尚未推送。',
+  par:{ type:'fix', run:'run-9f2c7a1', head:'9f2c7a1', snapshot:PAR_SNAPSHOT, units:[
+    { id:'unit-a', name:'auth 修复单元', glob:'src/auth/**', state:'done', summary:'1 项 · done',
+      branch:'codex-review/par/run-9f2c7a1/unit-a', label:'单元完成 · 待集成',
+      issues:[
+        parFixIssue('unit-a', 'unit-a 已完成编辑并保存在隔离 worktree；尚未集成、尚未推送，未复审。')
+      ] },
+    { id:'unit-b', name:'api 修复单元', glob:'src/api/**', state:'failed', summary:'1 项 · 失败隔离',
+      branch:'codex-review/par/run-9f2c7a1/unit-b', label:'单元失败 · 可重试 / 改串行',
+      error:'测试未通过：export 超时重试用例失败（失败隔离在该单元 worktree，未集成、未推送）',
+      issues:[
+        parFixIssue('unit-b', 'unit-b 运行失败并隔离在自己的 worktree；unit-a、unit-c 不受影响。可仅重试失败单元 unit-b（不重跑已成功单元），或改为串行修复。')
+      ] },
+    { id:'unit-c', name:'tests 修复单元', glob:'test/**', state:'done', summary:'1 项 · done',
+      branch:'codex-review/par/run-9f2c7a1/unit-c', label:'单元完成 · 待集成',
+      issues:[
+        parFixIssue('unit-c', 'unit-c 已完成编辑并保存在隔离 worktree；尚未集成、尚未推送，未复审。')
+      ] }
+  ] },
+  buttons:[ {label:'刷新单元状态',cls:'primary',action:'par-refresh-fix'} ],
+  logs:[
+    { title:'并行修复 · 隔离单元', time:'12:05:00 – 12:05:16（1 单元失败隔离）', events:[
+      { level:'ok', time:'12:05:00', text:'按路径归属拆分 3 个修复单元：unit-a auth（1 项 · F-01）/ unit-b api（1 项 · F-04）/ unit-c tests（1 项 · F-08）', detail:'仅 3 个高优项进入自动修复，5 个中低危不自动修；每个单元独立 worktree 与分支，互不写同一文件' },
+      { level:'info', time:'12:05:00', text:'本轮修复计 1 轮 · 单任务预算 10 轮（剩余 9 轮）', detail:'重试 / 失败不计额外轮次；不修改既有预算语义' },
+      { level:'ok', time:'12:05:01', text:'准备隔离工作区 unit-a：codex-review/par/run-9f2c7a1/unit-a', detail:'基于快照 9f2c7a1 · 独占 src/auth/**' },
+      { level:'ok', time:'12:05:01', text:'准备隔离工作区 unit-b：codex-review/par/run-9f2c7a1/unit-b', detail:'基于快照 9f2c7a1 · 独占 src/api/**' },
+      { level:'ok', time:'12:05:01', text:'准备隔离工作区 unit-c：codex-review/par/run-9f2c7a1/unit-c', detail:'基于快照 9f2c7a1 · 独占 test/**' },
+      { level:'ok', time:'12:05:12', text:'unit-a 已完成编辑（1 项 · F-01）', detail:'改动保存在隔离 worktree，尚未集成、尚未推送' },
+      { level:'ok', time:'12:05:15', text:'unit-c 已完成编辑（1 项 · F-08）', detail:'改动保存在隔离 worktree，尚未集成、尚未推送' },
+      { level:'err', time:'12:05:16', text:'unit-b 修复单元（F-04）失败：测试未通过（export 超时重试用例失败），已隔离', detail:'unit-a、unit-c 保持完成、不受影响；unit-b 等待「仅重试失败单元」或「改为串行修复」；尚未集成 / 推送' },
+      { level:'info', time:'12:05:16', text:'总阶段：2/3 单元完成 · 1 失败隔离（计 1 轮 · 预算 10 轮）；尚未集成 / 推送', detail:'不触发复审；unit-b 问题状态为「未解决 · 阻塞」，已完成的 unit-a、unit-c 保持「修复中 · 隔离工作区」' }
+    ] }
+  ],
+  points:[
+    '只有 3 个高优问题（均为「高」、无阻塞级）进入自动修复：F-01 src/auth/session.ts:42 会话过期判断在刷新后缺失、F-04 src/api/export.ts:88 超时重试可能重复写入导出记录、F-08 test/export.test.ts:33 超时重试用例缺失；按路径归属分到 unit-a（auth 1 项）、unit-b（api 1 项）、unit-c（tests 1 项），每个单元有独立 worktree 与分支，不共享写入。其余 5 个中低危（F-02、F-03、F-05、F-06、F-07）不自动修。',
+    'unit-b 失败并隔离（不写成通过、不影响 unit-a / unit-c）；提供「仅重试失败单元」只重跑 unit-b、不重跑已成功单元，以及「改为串行修复」在单一工作区按 unit-a → unit-b → unit-c 顺序收敛。',
+    '本轮计 1 轮 · 单任务预算 10 轮（剩余 9 轮），重试与改串行不追加轮次；总阶段在全部单元完成前保持「尚未集成 / 推送」，完成后才进入集中集成验证、单一集成提交与一次普通推送。',
+    '不显示问题关闭或合并完成状态，也不提前写入任何提交 / 推送结果；本原型为提案演示，生产待开发。'
+  ]
+};
+DATA['par-integrate'] = {
+  label:'并行·集成与复审',
+  name:'集中集成验证 / 单次推送 / 独立复审',
+  desc:'3/3 修复单元完成：在新的集成 worktree 中依次应用全部单元、运行完整测试、生成单一集成提交 a1b2c3d、普通 push 一次，然后由独立只读 Agent 复审。复审通过前问题保持「待复审」；通过后变为已解决并停在待用户确认合并（不自动合并）。',
+  par:{ type:'integrate', run:'run-9f2c7a1', head:'9f2c7a1', commit:'a1b2c3d', pr:'strategy #57',
+    branch:'codex-review/par/run-9f2c7a1/integrate',
+    units:[
+      { id:'unit-a', name:'auth', count:1 },
+      { id:'unit-b', name:'api', count:1 },
+      { id:'unit-c', name:'tests', count:1 }
+    ],
+    issues:[
+      { id:'F-01', title:PAR_FIX_PLAN[0].f.text, sev:PAR_FIX_PLAN[0].f.sev, sevCls:'high', loc:PAR_FIX_PLAN[0].f.loc },
+      { id:'F-04', title:PAR_FIX_PLAN[1].f.text, sev:PAR_FIX_PLAN[1].f.sev, sevCls:'high', loc:PAR_FIX_PLAN[1].f.loc },
+      { id:'F-08', title:PAR_FIX_PLAN[2].f.text, sev:PAR_FIX_PLAN[2].f.sev, sevCls:'high', loc:PAR_FIX_PLAN[2].f.loc }
+    ] },
+  logs:[],
+  points:[
+    '3/3 单元完成后进入集中集成：新建集成 worktree，依次应用全部单元 → 完整测试通过 → 单一集成提交 a1b2c3d → 普通 push 一次 → 独立只读复审。',
+    '集成与推送期间问题保持「待复审」；只有独立只读复审完成且未再报告，才转为「已解决」。',
+    '点击「模拟复审完成」演示：问题变为已解决，并出现「待用户确认合并」提示；仍不自动合并，合并需用户在 Forge 页面手动确认。',
+    '不暴露强制推送或自动合并控件；本原型为提案演示，生产待开发。'
+  ]
+};
+DATA['par-conflict'] = {
+  label:'并行·集成冲突',
+  name:'集成冲突 / 失败不推送',
+  desc:'把全部单元应用到集成 worktree 时，unit-b（api）与集成基线在 src/api/export.ts 冲突，集成失败并停止：未创建集成提交、未推送，问题保持未解决 / 阻塞，各隔离工作区与分支保留。',
+  par:{ type:'conflict', run:'run-9f2c7a1', head:'9f2c7a1', pr:'strategy #57', conflictFile:'src/api/export.ts',
+    branch:'codex-review/par/run-9f2c7a1/integrate',
+    units:[
+      { id:'unit-a', name:'auth 修复单元', glob:'src/auth/**', applied:true },
+      { id:'unit-b', name:'api 修复单元', glob:'src/api/**', applied:false },
+      { id:'unit-c', name:'tests 修复单元', glob:'test/**', applied:true }
+    ],
+    issues:[
+      { id:'F-01', title:PAR_FIX_PLAN[0].f.text, sev:PAR_FIX_PLAN[0].f.sev, sevCls:'high', loc:PAR_FIX_PLAN[0].f.loc },
+      { id:'F-04', title:PAR_FIX_PLAN[1].f.text, sev:PAR_FIX_PLAN[1].f.sev, sevCls:'high', loc:PAR_FIX_PLAN[1].f.loc },
+      { id:'F-08', title:PAR_FIX_PLAN[2].f.text, sev:PAR_FIX_PLAN[2].f.sev, sevCls:'high', loc:PAR_FIX_PLAN[2].f.loc }
+    ] },
+  logs:[],
+  points:[
+    '集成冲突时停止：unit-b 与集成 worktree 在 src/api/export.ts 冲突，状态为「集成失败 · 未推送」，不创建集成提交、不推送。',
+    '问题保持「未解决 · 阻塞」，在验证完成前不改变状态；各单元隔离 worktree 与分支全部保留，便于排查与重试。',
+    '仅重试失败单元：只在自己的隔离 worktree 重放 unit-b 的改动，不写集成 worktree；原型演示重试后仍冲突，继续保持未推送，可改为串行修复。',
+    '改为串行修复：unit-a → unit-b → unit-c 在单一工作区依次重放，仍不提交、不推送；问题保持未解决 / 阻塞，直到后续验证完成。',
+    '本场景不提供合并或推送操作；本原型为提案演示，生产待开发。'
+  ]
+};
+
+/* ================= 并行审查 · 提案原型的状态机与渲染（不接真实 PR / 模型 / Forge 写操作） ================= */
+const PAR_TESTS_FINDINGS = PAR_SHARD_FINDINGS.tests;
+const PAR_INIT = {};
+const parTimers = {};
+function parClearTimers(sc){
+  (parTimers[sc] || []).forEach(function(id){ clearTimeout(id); });
+  parTimers[sc] = [];
+}
+function parLater(sc, fn, ms){
+  if (!parTimers[sc]) parTimers[sc] = [];
+  parTimers[sc].push(setTimeout(function(){
+    if (state.cur !== sc) return;
+    fn();
+  }, ms));
+}
+function parReset(sc){
+  parClearTimers(sc);
+  delete PAR_INIT[sc];
+}
+function parInitState(sc){
+  if (PAR_INIT[sc]) return PAR_INIT[sc];
+  let s;
+  if (sc === 'par-batch') {
+    s = { kind:'batch', prs:[
+      { id:'pr-57', pr:'strategy #57', head:'9f2c7a1', agent:'独立子 Agent · agent/pr-57', state:'reviewing', tone:'blue',
+        badge:'审查中 2/4 分片',
+        worker:'worker-ui-57', attempts:2, cooling:true, cooldownLeft:28,
+        steps:[ {t:'建立只读上下文',s:'done'}, {t:'auth / api / ui / tests 分片',s:'run'}, {t:'汇总（需 4/4 且快照一致）',s:'wait'} ],
+        note:'ui 运行中 · tests 排队；仅完成 2/4 分片，未形成审查结论，不触发修复。隔离工作区：无（只读分片）' },
+      { id:'pr-58', pr:'strategy #58', head:'a7e11c9', agent:'独立子 Agent · agent/pr-58', state:'clean', tone:'green',
+        badge:'审查通过 · clean',
+        worker:'worker-review-58', attempts:1, cooling:false,
+        steps:[ {t:'建立只读上下文',s:'done'}, {t:'4/4 分片完成',s:'done'}, {t:'汇总（快照一致）',s:'done'} ],
+        note:'快照 a7e11c9 一致 · 0 项阻塞 · 1 条建议；结论只代表代码审查，等待用户确认合并（不自动合并）' },
+      { id:'pr-59', pr:'strategy #59', head:'c4d58e2', agent:'独立子 Agent · agent/pr-59', state:'failed', tone:'red',
+        badge:'需处理 · 修复隔离',
+        worker:'worker-fix-59', attempts:1, cooling:false,
+        steps:[ {t:'建立只读上下文',s:'done'}, {t:'隔离并行修复',s:'run'}, {t:'集中集成',s:'fail'} ],
+        note:'unit-b 修复单元失败并隔离：失败只停在该 PR，不写成通过；等待重试失败单元或改为串行修复。隔离分支 codex-review/par/pr-59/unit-b 保留' }
+    ], logExtra:[], batchCancelled:false };
+  } else if (sc === 'par-review') {
+    s = { kind:'review', open:{} };
+  } else if (sc === 'par-review-degraded') {
+    s = { kind:'review-degraded', phase:'partial', open:{} };
+  } else if (sc === 'par-fix') {
+    s = { kind:'fix', phase:'idle', serialStep:0, attempts:{ 'unit-a':1, 'unit-b':1, 'unit-c':1 } };
+  } else if (sc === 'par-integrate') {
+    s = { kind:'integrate', phase:'reviewing' };
+  } else if (sc === 'par-conflict') {
+    s = { kind:'conflict', phase:'idle', serialStep:0 };
+  } else {
+    s = {};
+  }
+  PAR_INIT[sc] = s;
+  return s;
+}
+
+function parStepIco(s){
+  return s === 'done' ? '✓' : s === 'fail' ? '✕' : s === 'run' ? '<span class="spin"></span>' : '○';
+}
+function parIssueStatus(kind){
+  if (kind === 'fixing') return '<span class="status fix"><span class="spin"></span>修复中 · 隔离工作区</span>';
+  if (kind === 'pending') return '<span class="status wait"><span class="si">◷</span>待复审</span>';
+  if (kind === 'resolved') return '<span class="status ok"><span class="si">✓</span>已解决</span>';
+  return '<span class="status bad"><span class="si">✕</span>未解决 · 阻塞</span>';
+}
+function parPipeStep(cls, title, detail){
+  const ico = cls === 'done' ? '✓' : cls === 'failed' ? '✕' : cls === 'active' ? '<span class="spin"></span>' : '○';
+  return '<li class="par-step ' + cls + '"><span class="ps-ico">' + ico + '</span><div class="par-step-body">' +
+    '<div class="par-step-title">' + esc(title) + '</div><div class="par-step-detail">' + esc(detail) + '</div></div></li>';
+}
+
+/* ---------- 1) par-batch：多 PR 外层并行批次 ---------- */
+function renderParBatch(d, ps){
+  const prs = ps.prs;
+  const isCancelled = function(x){ return !!x.cancelled || x.state === 'cancelled'; };
+  const running = prs.filter(function(x){ return !isCancelled(x) && x.state === 'reviewing'; }).length;
+  const clean = prs.filter(function(x){ return !isCancelled(x) && x.state === 'clean'; }).length;
+  const need = prs.filter(function(x){ return !isCancelled(x) && x.state === 'failed'; }).length;
+  const cancelled = prs.filter(isCancelled).length;
+  const active = running; // 当前有效并发：仅统计正在执行且未取消的 PR 子 Agent（429 冷却中的 worker 不计入）
+  let html = '';
+  html += '<div class="par-panel">' +
+    '<div class="par-sec-title"><span>并行批次 · 外层调度</span><span class="par-sec-sub">星阵 / 根 Agent 编队视角</span></div>' +
+    '<div class="par-summary-line">批次汇总：进行中 ' + running + ' / 已通过 ' + clean + ' / 需处理 ' + need + ' / 已取消 ' + cancelled + '</div>' +
+    '<div class="par-stats four">' +
+      '<div class="par-stat blue"><b>' + running + '</b><span>进行中（分片未齐）</span></div>' +
+      '<div class="par-stat green"><b>' + clean + '</b><span>已通过（clean）</span></div>' +
+      '<div class="par-stat red"><b>' + need + '</b><span>需处理（失败隔离）</span></div>' +
+      '<div class="par-stat gray"><b>' + cancelled + '</b><span>已取消（不自动合并）</span></div>' +
+    '</div>' +
+    '<div class="par-meta">' +
+      '<span class="par-tag ro">并发上限 4</span>' +
+      '<span class="par-tag ' + (active > 0 ? 'warn' : '') + '" data-effective-concurrency="' + active + '">当前有效并发 ' + active + ' / 4</span>' +
+      '<span class="par-tag">当前批次 3 个 PR</span>' +
+      '<span class="par-tag">每个 PR 独立子 Agent · 独立上下文</span>' +
+      '<span class="par-tag warn">不自动合并</span>' +
+      '<span class="par-tag bad">失败不写成通过</span>' +
+    '</div>' +
+    '<div class="par-note">单 PR 失败只隔离在该 PR：pr-59 的修复单元失败不影响 pr-57 继续分片审查，也不影响 pr-58 已形成的审查结论。当前有效并发只统计正在执行的 PR（' + active + '）；429 冷却中的 worker 与已取消 PR 不计入。</div>' +
+  '</div>';
+  html += '<div class="par-cards">';
+  prs.forEach(function(pr){
+    const pc = pr.tone === 'green' ? 'green' : pr.tone === 'red' ? 'red' : pr.tone === 'gray' ? 'gray' : pr.tone === 'amber' ? 'amber' : 'blue';
+    const prCancelled = isCancelled(pr);
+    const cancellable = (pr.state === 'reviewing' || pr.state === 'failed') && !prCancelled && !ps.batchCancelled;
+    const cooling = pr.state === 'reviewing' && pr.cooling && !prCancelled && !ps.batchCancelled;
+    html += '<div class="par-pr ' + pc + '" data-pr="' + esc(pr.id) + '" data-pr-state="' + esc(pr.state) + '" data-worker="' + esc(pr.worker || '') + '" data-attempts="' + esc(String(pr.attempts || 1)) + '">' +
+      '<div class="par-pr-head"><span class="par-pr-name">' + esc(pr.pr) + '</span>' +
+        '<span class="par-sh-pill ' + pc + '">' + (pr.state === 'reviewing' ? '<span class="spin"></span>' : '') + esc(pr.badge) + '</span></div>' +
+      '<div class="par-pr-sub">head ' + esc(pr.head) + ' · ' + esc(pr.agent) + '</div>' +
+      '<div class="par-pr-text">' + esc(pr.note) + '</div>' +
+      (cooling
+        ? '<div class="par-cooldown" data-cooldown="429" data-worker="' + esc(pr.worker) + '" data-attempts="' + esc(String(pr.attempts)) + '">' +
+            '<b>429 冷却中</b><span>worker ' + esc(pr.worker) + ' · attempts=' + esc(String(pr.attempts)) + ' · 剩余 ' + esc(String(pr.cooldownLeft)) + 's 后可重试（演示静态倒计时，不递减）</span></div>'
+        : '') +
+      '<div class="par-kv" style="margin-top:7px">' + pr.steps.map(function(st){
+        return '<span class="par-tag ' + (st.s === 'done' ? 'ok' : st.s === 'fail' ? 'bad' : '') + '">' + parStepIco(st.s) + ' ' + esc(st.t) + '</span>';
+      }).join('') + '</div>' +
+      '<div class="par-pr-actions">' +
+        (cancellable
+          ? '<button class="btn" type="button" data-action="par-cancel-pr" data-pr-id="' + esc(pr.id) + '">取消</button><span class="par-pr-sub">取消只停止该 PR，不自动合并、不影响其他 PR / 批次</span>'
+          : '<button class="btn" type="button" data-action="par-cancel-pr" data-pr-id="' + esc(pr.id) + '" disabled aria-disabled="true">取消</button><span class="par-pr-sub">' + (pr.state === 'clean' ? '已完成审查，不可取消' : '已取消 · 不自动合并') + '</span>') +
+      '</div>' +
+    '</div>';
+  });
+  html += '</div>';
+  html += '<div class="par-guard warn"><span class="pg-ico">!</span><span><b>批次规则：</b>不自动合并任何 PR；审查通过（clean）只是该 PR 的审查结论，合并仍需用户在 Forge 页面确认；失败 / 隔离不会写成通过。取消只更新本批次当前 PR 状态与日志，不污染其他批次。</span></div>';
+  return html;
+}
+
+/* ---------- 2) par-review / 3) par-review-degraded：只读审查分片 ---------- */
+function shardPill(st){
+  switch (st) {
+    case 'done': return ['green', '完成'];
+    case 'running': return ['blue', '运行中 · 未完成'];
+    case 'waiting': return ['gray', '排队中 · 未完成'];
+    case 'failed': return ['red', '失败 · 超时（缺失）'];
+    case 'retrying': return ['amber', '重试中 · 未完成'];
+    case 'fallback_running': return ['amber', '已跳过 · 回退中'];
+    case 'fallback_skipped': return ['gray', '已跳过 · 由单 Agent 覆盖'];
+    default: return ['gray', '未完成'];
+  }
+}
+function shardCounts(sh, st, degraded, phase){
+  if (st !== 'done') return null;
+  if (degraded && phase === 'retry_ok' && sh.id === 'tests') {
+    return { before:2, after:1, dup:'已去除 1 条分片内重复', findings:PAR_TESTS_FINDINGS };
+  }
+  return { before:sh.before, after:sh.after, dup:sh.dup || '', findings:sh.findings || [] };
+}
+function renderParReview(d, ps, degraded){
+  const p = d.par;
+  const phase = degraded ? ps.phase : 'review';
+  const open = ps.open || (ps.open = {});
+  const views = p.shards.map(function(sh){
+    let st = sh.state;
+    if (degraded && sh.id === 'tests') {
+      if (phase === 'retrying') st = 'retrying';
+      else if (phase === 'retry_ok') st = 'done';
+      else if (phase === 'fallback_running') st = 'fallback_running';
+      else if (phase === 'fallback_done') st = 'fallback_skipped';
+    }
+    return { sh:sh, st:st, cnt: shardCounts(sh, st, degraded, phase) };
+  });
+  const total = views.length;
+  const doneCount = views.filter(function(v){ return v.st === 'done'; }).length;
+  let sumAfter = 0, sumBefore = 0;
+  views.forEach(function(v){ if (v.cnt) { sumAfter += v.cnt.after; sumBefore += v.cnt.before; } });
+  const pct = Math.round(doneCount / total * 100);
+  const failedCount = views.filter(function(v){ return v.st === 'failed'; }).length;
+  const retryingCount = views.filter(function(v){ return v.st === 'retrying'; }).length;
+  const isFallback = degraded && (phase === 'fallback_running' || phase === 'fallback_done');
+  const aggTime = degraded && phase === 'retry_ok' ? PAR_GEN_AT.retry_ok : degraded && phase === 'fallback_done' ? PAR_GEN_AT.fallback_done : undefined;
+  const fullAgg = parFullAggregate(p, aggTime);
+  const fullTotal = fullAgg.findings.length;
+  const fullHigh = fullAgg.findings.filter(function(f){ return PAR_SEV_RANK[f.severityMax] >= 3; }).length;
+  const aggComplete = !degraded || phase === 'retry_ok' || phase === 'fallback_done';
+  const agg = !degraded ? (d.aggregate || fullAgg) : (aggComplete ? fullAgg : null);
+  let secSub;
+  if (!degraded) secSub = doneCount + ' 完成 ' + (total - doneCount) + ' 运行中';
+  else if (phase === 'partial') secSub = doneCount + ' 完成 ' + failedCount + ' 失败';
+  else if (phase === 'retrying') secSub = doneCount + ' 完成 ' + retryingCount + ' 重试中';
+  else if (phase === 'retry_ok') secSub = doneCount + ' 完成 · 全部完成';
+  else if (phase === 'fallback_running') secSub = '回退单 Agent 中';
+  else secSub = '已回退单 Agent';
+
+  let tone, spin, badgeText, guardCls, guardText;
+  if (!degraded) {
+    tone = 'amber'; spin = false;
+    badgeText = '审查完成 · ' + doneCount + '/' + total + ' 分片 · 结论 ' + ((agg && agg.verdict) || 'incomplete') + '（非 clean）';
+    guardCls = 'warn';
+    guardText = '<b>只读审查完成：' + total + '/' + total + ' 分片完成且冻结快照一致 → 聚合结论 verdict=' + esc((agg && agg.verdict) || 'incomplete') + '（非 clean，' + fullHigh + ' 项高优）。</b>分片只读运行，不写入代码、不提交、不推送；不触发自动修复、不合并。';
+  } else if (phase === 'partial') {
+    tone = 'amber'; spin = false;
+    badgeText = '部分结果 · 审查未完成（partial）';
+    guardCls = 'warn';
+    guardText = '<b>部分结果 · 审查未完成（partial）：</b>缺失分片 tests（超时被隔离）；未形成审查结论，不触发自动修复；不提供合并按钮，不标记为完成。';
+  } else if (phase === 'retrying') {
+    tone = 'amber'; spin = true;
+    badgeText = '部分结果 · 审查未完成（tests 重试中）';
+    guardCls = 'warn';
+    guardText = '<b>部分结果 · 审查未完成：</b>正在仅重试 tests 分片（同一快照 9f2c7a1）；重试中不算完成，不形成结论，不触发自动修复，不标记为完成。';
+  } else if (phase === 'retry_ok') {
+    tone = 'amber'; spin = false;
+    badgeText = total + '/' + total + ' 分片完成 · 结论 ' + ((agg && agg.verdict) || 'issues_found') + '（非 clean）';
+    guardCls = 'warn';
+    guardText = '<b>重试成功：' + total + '/' + total + ' 分片完成且快照 9f2c7a1 一致 → 已形成聚合结论（去重后共 ' + ((agg && agg.findings.length) || fullTotal) + ' 条发现 · ' + fullHigh + ' 项高优 · verdict ' + ((agg && agg.verdict) || 'issues_found') + ' 非 clean）。</b>原型演示到此为止：不触发自动修复、不合并、不推送。';
+  } else if (phase === 'fallback_running') {
+    tone = 'amber'; spin = true;
+    badgeText = '已回退单 Agent · 完整审查中（fallbackUsed=true）';
+    guardCls = 'warn';
+    guardText = '<b>已回退单 Agent 完整审查（fallbackUsed=true）：</b>fallbackReason：tests 分片超时（90s 内未返回），已改为单 Agent 全量审查；回退后以单 Agent 结果为准，已完成的 auth / api / ui 分片仅作参考、不参与结论汇总；仍不触发自动修复。';
+  } else {
+    tone = 'amber'; spin = false;
+    badgeText = '单 Agent 完整审查完成 · 共 ' + fullTotal + ' 条 · 结论 ' + fullAgg.verdict + '（非 clean）';
+    guardCls = 'warn';
+    guardText = '<b>单 Agent 完整审查完成（fallbackUsed=true）：</b>fallbackReason：tests 分片超时（90s 内未返回），已改为单 Agent 全量审查；回退后以单 Agent 结果为准 —— 同快照 9f2c7a1、含 tests 组，去重后共 ' + fullTotal + ' 条发现（' + fullHigh + ' 项高优），verdict ' + fullAgg.verdict + '（非 clean）。不触发自动修复、不合并、不推送。';
+  }
+
+  let html = '';
+  html += '<div class="par-head"><div class="pr-left">当前 PR:<span class="pr-name">strategy #57</span> · head <code>9f2c7a1</code></div>' +
+    '<span class="badge ' + tone + '">' + (spin ? '<span class="spin"></span>' : '<span class="bdot"></span>') + esc(badgeText) + '</span></div>';
+  html += '<div class="par-meta">' +
+    '<span class="par-tag ro">只读审查 · 不写代码</span>' +
+    '<span class="par-tag mono">快照 9f2c7a1</span>' +
+    '<span class="par-tag">按文件组拆分 · 独立并行</span>' +
+    '<span class="par-tag warn">未完成不触发自动修复</span>' +
+    (isFallback
+      ? '<span class="par-tag warn">fallbackUsed=true</span><span class="par-tag">fallbackReason：tests 分片超时（90s 内未返回），已改为单 Agent 全量审查；回退后以单 Agent 结果为准</span>'
+      : '<span class="par-tag warn">全部完成且快照一致才形成审查结论</span>') +
+  '</div>';
+  html += '<div class="par-guard ' + guardCls + '"><span class="pg-ico">' + ((guardCls === 'bad' || guardCls === 'warn') ? '!' : guardCls === 'ok' ? '✓' : 'i') + '</span><span>' + guardText + '</span></div>';
+  const snap = p.snapshot || PAR_SNAPSHOT;
+  html += '<div class="par-panel" data-snapshot="frozen"><div class="par-sec-title"><span>冻结快照（只读）</span><span class="par-sec-sub">所有有效分片基于同一快照</span></div>' +
+    '<div class="par-snap">' +
+      '<div><b>baseSha</b><code>' + esc(snap.baseSha) + '</code></div>' +
+      '<div><b>headSha</b><code>' + esc(snap.headSha) + '</code></div>' +
+      '<div><b>diffHash</b><code>' + esc(snap.diffHash) + '</code></div>' +
+      '<div><b>冻结时间</b><code>' + esc(snap.frozenAt) + '</code></div>' +
+      '<div><b>范围</b><code>' + esc(String(snap.files)) + ' 文件 / ' + esc(String(snap.hunks)) + ' hunk</code></div>' +
+      '<div><b>一致性</b><code>所有有效分片 head 一致</code></div>' +
+    '</div></div>';
+  html += '<div class="par-panel"><div class="par-sec-title"><span>只读审查分片</span><span class="par-sec-sub">' + doneCount + '/' + total + ' 完成 · ' + esc(secSub) + '</span></div>' +
+    '<div class="par-summary-line">分片进度：' + doneCount + '/' + total + (doneCount >= total ? ' 完成' : isFallback ? ' 分片完成（已回退单 Agent 完整审查）' : ' 完成（未齐）') + '</div>' +
+    '<div class="par-track"><i style="width:' + pct + '%"></i></div>';
+
+  views.forEach(function(v){
+    const sh = v.sh, st = v.st, cnt = v.cnt;
+    const pill = shardPill(st);
+    const canToggle = st === 'done';
+    const isOpen = !!(open && open[sh.id]);
+    let body = '';
+    if (st === 'done' && cnt) {
+      if (isOpen) {
+        body = '<div class="par-sh-body">' +
+          '<div class="par-sh-line">发现去重：<b>' + esc(cnt.dup || '无重复') + '</b>；发现数 去重前 <b>' + cnt.before + '</b> 条 → 去重后 <b>' + cnt.after + '</b> 条。</div>' +
+          (cnt.findings.length
+            ? '<ul class="par-find">' + cnt.findings.map(function(f){
+                return '<li><span class="pf-id">' + esc(f.id) + '</span><span class="pf-sev">' + esc(f.sev) + '</span><span class="pf-loc">' + esc(f.loc) + '</span><span class="pf-text">' + esc(f.text) + '</span></li>';
+              }).join('') + '</ul>'
+            : '<div class="par-sh-empty" style="margin-top:5px">该分片未发现问题。</div>') +
+          (degraded && (phase === 'fallback_running' || phase === 'fallback_done') ? '<div class="par-sh-empty" style="margin-top:5px">回退后仅作参考，不参与结论汇总。</div>' : '') +
+        '</div>';
+      }
+    } else if (st === 'running') {
+      body = '<div class="par-sh-body"><div class="par-sh-line"><span class="spin"></span> tests 分片运行中… 尚未返回发现；在 4/4 完成前不形成审查结论。</div></div>';
+    } else if (st === 'failed') {
+      body = '<div class="par-sh-body"><div class="par-sh-error">✕ ' + esc(sh.error || '分片失败') + '；未返回任何发现，tests 文件组未覆盖。</div>' +
+        '<div class="par-sh-line" style="margin-top:6px">可点击下方「重试失败分片」仅重跑 tests，或「回退单 Agent 完整审查」；在此之前整体保持 partial。</div></div>';
+    } else if (st === 'retrying') {
+      body = '<div class="par-sh-body"><div class="par-sh-line"><span class="spin"></span> 正在重试 tests 分片（仅失败分片 · 同一快照 9f2c7a1）…重试中仍为 partial，无最终结论。</div></div>';
+    } else if (st === 'fallback_running') {
+      body = '<div class="par-sh-body"><div class="par-sh-line">已回退单 Agent 完整审查：tests 分片不再单独重跑；已完成的 auth / api / ui 分片结果不参与结论汇总。</div></div>';
+    } else if (st === 'fallback_skipped') {
+      body = '<div class="par-sh-body"><div class="par-sh-line">tests 文件组已由单 Agent 完整审查覆盖；本分片不参与汇总。</div></div>';
+    }
+    const headInner = '<span class="par-sh-name">' + esc(sh.name) + '</span><span class="par-sh-glob">' + esc(sh.glob) + '</span>' +
+      '<span class="par-sh-pill ' + pill[0] + '">' + ((st === 'running' || st === 'retrying' || st === 'fallback_running') ? '<span class="spin"></span>' : '') + esc(pill[1]) + '</span>' +
+      (canToggle ? '<svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>' : '');
+    const head = canToggle
+      ? '<button class="par-sh-head" type="button" data-action="par-toggle-shard" data-shard="' + esc(sh.id) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '">' + headInner + '</button>'
+      : '<div class="par-sh-head par-sh-head-static">' + headInner + '</div>';
+    let countText;
+    if (cnt) countText = '问题数：去重后 ' + cnt.after + ' 条（去重前 ' + cnt.before + ' 条）';
+    else if (st === 'fallback_skipped') countText = '问题数：由单 Agent 完整审查覆盖';
+    else if (st === 'running' || st === 'retrying' || st === 'fallback_running') countText = '问题数：待分片完成后汇总';
+    else countText = '问题数：未返回（缺失）';
+    const tot = parShardTotals(sh);
+    const covText = parCoverageText(sh);
+    const attempts = (degraded && sh.id === 'tests' && phase !== 'partial') ? 2 : (sh.attempts || 1);
+    html += '<div class="par-shard ' + (st === 'done' ? 'done' : st === 'failed' ? 'failed' : st === 'running' ? 'running' : '') + '" data-shard="' + esc(sh.id) + '" data-shard-state="' + esc(st) + '" data-worker="' + esc(sh.worker || '') + '" data-attempts="' + esc(String(attempts)) + '">' +
+      head +
+      '<div class="par-sh-meta"><span>worker ' + esc(sh.worker || '—') + '</span><span>尝试 ' + esc(String(attempts)) + ' 次</span><span>' + tot.files + ' 文件 · ' + tot.hunks + ' hunk</span><span>耗时 ' + esc(sh.time || '—') + '</span><span>' + esc(countText) + '</span></div>' +
+      (covText ? '<div class="par-sh-meta" data-coverage="1"><span class="par-sh-glob">绝对行范围：' + esc(covText) + '</span></div>' : '') +
+      body +
+    '</div>';
+  });
+
+  html += '<div class="par-note">已返回分片发现合计：去重后 ' + sumAfter + ' 条（去重前 ' + sumBefore + ' 条）' +
+    (degraded && (phase === 'fallback_running' || phase === 'fallback_done') ? '；仅作参考，回退后不参与结论汇总' : '') +
+    '。分片只读运行，不写入代码、不提交、不推送。' +
+    (degraded && !aggComplete ? '<b>聚合未完成：aggregate.complete=false（部分结果 · 审查未完成，不形成审查结论）。</b>' : '') +
+    '</div></div>';
+  if (aggComplete && agg) {
+    const aggLabel = (degraded && phase === 'fallback_done') ? '单 Agent 完整审查结论（回退后以单 Agent 结果为准）' : '聚合结论（aggregate）';
+    html += '<div class="par-agg" data-aggregate-complete="' + (agg.complete ? 'true' : 'false') + '" data-verdict="' + esc(agg.verdict) + '">' +
+      '<div class="par-agg-title">' + esc(aggLabel) + '：verdict ' + esc(agg.verdict) + '（非 clean）</div>' +
+      '<div class="par-agg-meta">' +
+        '<span class="par-tag ' + (agg.complete ? 'ok' : 'bad') + '">aggregate.complete=' + (agg.complete ? 'true' : 'false') + '</span>' +
+        '<span class="par-tag warn">' + fullHigh + ' 项高优</span>' +
+        '<span class="par-tag mono">generatedAt ' + esc(agg.generatedAt) + '</span>' +
+        '<span class="par-tag">去重前 ' + PAR_FULL_BEFORE + ' 条 → 去重后 ' + agg.findings.length + ' 条</span>' +
+        '<span class="par-tag" data-dedupe-count="' + agg.findings.length + '">聚合后逐条发现 ' + agg.findings.length + ' 条</span>' +
+      '</div>' +
+      '<ul class="par-find">' + agg.findings.map(function(f){
+        return '<li data-dedupe-key="' + esc(f.dedupeKey) + '"><span class="pf-id">' + esc(f.id) + '</span>' +
+          '<span class="pf-sev">最高严重级：' + esc(f.severityMax) + '</span>' +
+          '<span class="pf-loc">' + esc(f.loc) + '</span>' +
+          '<span class="pf-src">来源 ' + esc(f.sources.join(' / ')) + '</span>' +
+          '<span class="pf-text">' + esc(f.text) + '</span></li>';
+      }).join('') + '</ul>' +
+      '<div class="par-note">聚合结果按 severityRank desc → normalizePath asc → line asc → dedupeKey asc 排序；dedupeKey 为 sha256: 指纹且不含严重级；同 key 合并后 severityMax 取最高严重级，sources 保留全部来源 shardId；聚合后共 ' + agg.findings.length + ' 条（去重前 ' + PAR_FULL_BEFORE + ' 条）。</div>' +
+    '</div>';
+  }
+  return html;
+}
+
+/* ---------- 4) par-fix：隔离并行修复 ---------- */
+function parFixUnitViews(p, ps){
+  const phase = ps.phase || 'idle';
+  const order = ['unit-a', 'unit-b', 'unit-c'];
+  const attempts = ps.attempts || {};
+  return p.units.map(function(u){
+    let st = u.state;
+    if (phase === 'retrying') { if (u.id === 'unit-b') st = 'running'; }
+    else if (phase === 'retry_ok') { st = 'done'; }
+    else if (phase === 'serial_running') {
+      const idx = order.indexOf(u.id);
+      const step = ps.serialStep == null ? 0 : ps.serialStep;
+      st = idx < step ? 'done' : idx === step ? 'running' : 'waiting';
+    } else if (phase === 'serial_done') { st = 'done'; }
+    return { u:u, st:st, attempts: attempts[u.id] || 1 };
+  });
+}
+function renderParFix(d, ps){
+  const p = d.par;
+  const phase = ps.phase || 'idle';
+  const views = parFixUnitViews(p, ps);
+  const doneUnits = views.filter(function(v){ return v.st === 'done'; }).length;
+  const runningUnits = views.filter(function(v){ return v.st === 'running'; }).length;
+  const failedUnits = views.filter(function(v){ return v.st === 'failed'; }).length;
+  const waitingUnits = views.filter(function(v){ return v.st === 'waiting'; }).length;
+  const allDone = doneUnits === views.length && runningUnits === 0;
+  const serial = phase === 'serial_running' || phase === 'serial_done';
+  let tone = 'amber', spin = false, badgeText = '隔离并行修复 · 1 单元失败（隔离）', guardTitle = '总阶段：2/3 单元完成 · 1 失败隔离，尚未集成 / 推送。';
+  if (phase === 'retrying') { tone = 'blue'; spin = true; badgeText = '仅重试失败单元中 · unit-b'; guardTitle = '总阶段：仅重试 unit-b（不重跑 unit-a、unit-c），尚未集成 / 推送。'; }
+  else if (phase === 'retry_ok') { tone = 'green'; badgeText = '重试成功 · 3/3 单元完成 · 待集成'; guardTitle = '总阶段：3/3 单元完成（unit-b 重试成功，unit-a、unit-c 未重跑），尚未集成 / 推送。'; }
+  else if (phase === 'serial_running') { tone = 'blue'; spin = true; badgeText = '改为串行修复中 · 单一工作区依序重放'; guardTitle = '总阶段：改为串行修复，unit-a → unit-b → unit-c 依次重放，尚未集成 / 推送。'; }
+  else if (phase === 'serial_done') { tone = 'green'; badgeText = '串行修复完成 · 3/3 单元依序收敛 · 待集成'; guardTitle = '总阶段：3/3 单元依序收敛完成，尚未集成 / 推送。'; }
+  let html = '';
+  html += '<div class="par-head"><div class="pr-left">当前 PR:<span class="pr-name">' + esc(p.pr) + '</span> · head <code>' + esc(p.head) + '</code></div>' +
+    '<span class="badge ' + tone + '">' + (spin ? '<span class="spin"></span>' : '<span class="bdot"></span>') + esc(badgeText) + '</span></div>';
+  html += '<div class="par-meta">' +
+    '<span class="par-tag ro">' + (serial ? '单一串行工作区 · 按序重放' : '隔离工作区 · 独占文件组') + '</span>' +
+    '<span class="par-tag mono">run ' + esc(p.run) + '</span>' +
+    '<span class="par-tag">' + (serial ? '3 个修复单元 · 单一串行工作区按序重放' : '3 个修复单元 · 独立 worktree / 分支') + '</span>' +
+    '<span class="par-tag ro">计 1 轮 · 预算 10 轮</span>' +
+    '<span class="par-tag warn">尚未集成 / 推送</span>' +
+  '</div>';
+  html += '<div class="par-guard warn"><span class="pg-ico">!</span><span><b>' + esc(guardTitle) + '</b>本轮计 1 轮 · 单任务预算 10 轮（剩余 9 轮），重试 / 改串行不追加轮次。' + (serial ? '改为串行后不再并行合并多个 worktree，改动在单一串行工作区按 unit-a → unit-b → unit-c 依次重放；' : '每个单元只在自己的隔离 worktree / 分支修改独占文件组，互不写同一文件；') + '单元完成不等于问题关闭，问题保持「修复中 · 隔离工作区」，不显示问题关闭或合并完成状态。</span></div>';
+  html += '<div class="par-panel"><div class="par-sec-title"><span>修复单元（独占文件组）</span><span class="par-sec-sub">' + doneUnits + '/3 单元完成 · ' + runningUnits + ' 运行中 · ' + failedUnits + ' 失败 · ' + waitingUnits + ' 排队 · 0 集成</span></div>';
+  views.forEach(function(v){
+    const u = v.u, st = v.st;
+    const ucls = st === 'done' ? 'done' : st === 'running' ? 'running' : st === 'failed' ? 'fail' : 'wait';
+    const pillTone = st === 'done' ? 'green' : st === 'running' ? 'blue' : st === 'failed' ? 'red' : 'gray';
+    const pillText = st === 'done' ? (phase === 'retry_ok' || phase === 'serial_done' ? '完成 · 待集成' : u.summary.split(' · ')[0] + ' · done') : st === 'running' ? (phase === 'serial_running' ? '串行重放中…' : '仅重试中 · unit-b') : st === 'failed' ? u.summary : '排队中（串行）';
+    const issueState = st === 'failed' ? 'blocked' : 'fixing';
+    html += '<div class="par-unit ' + ucls + '" data-unit="' + esc(u.id) + '" data-unit-state="' + esc(st) + '" data-attempts="' + esc(String(v.attempts)) + '">' +
+      '<div class="par-unit-head"><span class="par-unit-id">' + esc(u.id) + '<small>' + esc(u.name) + ' · 独占 ' + esc(u.glob) + '</small></span>' +
+        '<span class="par-sh-pill ' + pillTone + '">' + (st === 'running' ? '<span class="spin"></span>' : '') + esc(pillText) + '</span></div>' +
+      (serial
+        ? '<div class="par-branch"><code><b>workspace </b>单一串行工作区（按序重放，不再使用独立 worktree）</code><code><b>branch </b>' + esc(u.branch) + '</code></div>'
+        : '<div class="par-branch"><code><b>worktree </b>.worktrees/' + esc(u.id) + '（隔离）</code><code><b>branch </b>' + esc(u.branch) + '</code></div>') +
+      '<div class="par-sh-meta" style="padding:6px 0 0;background:transparent"><span>worker 修复子 Agent · ' + esc(u.id) + '</span><span>尝试 ' + esc(String(v.attempts)) + ' 次</span></div>' +
+      '<div class="par-unit-tags">' + (serial ? '<span class="par-tag ro">单一串行工作区</span>' : '<span class="par-tag ro">隔离徽标 · 独立 worktree</span>') + '<span class="par-tag ' + (st === 'failed' ? 'bad' : st === 'done' ? 'ok' : 'warn') + '">' + esc(st === 'failed' ? '单元失败 · 可重试 / 改串行' : st === 'running' ? '运行中' : st === 'waiting' ? '排队中' : '单元完成 · 待集成') + '</span></div>' +
+      (st === 'failed' && u.error ? '<div class="par-sh-error">✕ ' + esc(u.error) + '</div>' : '') +
+      u.issues.map(function(it){
+        return '<div class="par-issue-row" data-issue="' + esc(it.id) + '"><span class="inum">' + esc(it.id) + '</span><div class="par-issue-main">' +
+          '<div class="par-issue-title">' + esc(it.title) + '</div>' +
+          '<div class="par-issue-meta"><span class="sev ' + it.sevCls + '">' + esc(it.sev) + '</span>' + parIssueStatus(issueState) + '</div>' +
+          '<div class="par-issue-note">' + esc(it.note) + '</div></div></div>';
+      }).join('') +
+    '</div>';
+  });
+  html += '<div class="par-note">' + (allDone ? '3/3 单元已完成并可进入集中集成：新建集成 worktree 集中应用改动、运行完整测试、生成单一集成提交并普通 push 一次。' : '尚未全部完成：仅可「仅重试失败单元」（只重跑 unit-b，不重跑已成功单元）或「改为串行修复」（单一工作区按 unit-a → unit-b → unit-c 依次重放收敛）。') + '本轮计 1 轮 · 预算 10 轮；当前未集成、未推送、未复审。</div></div>';
+  return html;
+}
+
+/* ---------- 5) par-integrate：集中集成验证 / 单次推送 / 独立复审 ---------- */
+function renderParIntegrate(d, ps){
+  const p = d.par;
+  const passed = ps.phase === 'review_passed';
+  const issueState = passed ? 'resolved' : 'pending';
+  let html = '';
+  html += '<div class="par-head"><div class="pr-left">当前 PR:<span class="pr-name">' + esc(p.pr) + '</span> · 审查快照 head <code>' + esc(p.head) + '</code> · 推送后 head <code>' + esc(p.commit) + '</code></div>' +
+    '<span class="badge ' + (passed ? 'green' : 'blue') + '">' + (passed ? '<span class="bdot"></span>复审通过 · 待用户确认合并' : '<span class="spin"></span>独立只读复审中') + '</span></div>';
+  html += '<div class="par-meta">' +
+    '<span class="par-tag ro">普通 push 一次 · 仅普通推送</span>' +
+    '<span class="par-tag ro">计 1 轮 · 预算 10 轮</span>' +
+    '<span class="par-tag mono">集成 worktree .worktrees/integrate</span>' +
+    '<span class="par-tag mono">分支 ' + esc(p.branch) + '</span>' +
+    '<span class="par-tag ' + (passed ? 'ok' : 'warn') + '">' + (passed ? '问题已解决 · 待确认合并' : '问题保持待复审') + '</span>' +
+  '</div>';
+  html += '<div class="par-guard ' + (passed ? 'ok' : '') + '"><span class="pg-ico">' + (passed ? '✓' : 'i') + '</span><span><b>' +
+    (passed ? '独立复审通过：' + p.issues.length + ' 项问题已解决；出现「待用户确认合并」（不自动合并）。'
+            : '独立只读复审中：问题保持「待复审」，复审通过前不会提前关闭。') +
+    '</b>本轮计 1 轮 · 单任务预算 10 轮（剩余 9 轮），不改预算语义；集中集成在新建的集成 worktree 内进行；不提供强制推送或自动合并开关。</span></div>';
+  html += '<div class="par-panel"><div class="par-sec-title"><span>集中集成流水线</span><span class="par-sec-sub">3/3 单元完成 · 单一集成提交 ' + esc(p.commit) + '</span></div><ol class="par-pipe">';
+  html += parPipeStep('done', '应用全部单元（3/3）', 'unit-a auth ×1（F-01）、unit-b api ×1（F-04）、unit-c tests ×1（F-08）全部应用到新的集成 worktree');
+  html += parPipeStep('done', '完整测试通过', '全量测试命令执行成功（演示数据）');
+  html += parPipeStep('done', '单一集成提交 ' + p.commit, '一个提交包含全部 3 个单元改动，不是把各单元提交分别推上去');
+  html += parPipeStep('done', '普通 push 一次', '普通推送到 PR 源分支 · 仅此一次');
+  if (passed) html += parPipeStep('done', '独立只读复审完成', '独立只读 Agent 基于 ' + p.commit + ' 复审：' + p.issues.length + ' 项问题转为已解决');
+  else html += parPipeStep('active', '独立只读复审中', '独立只读 Agent 正在基于 ' + p.commit + ' 复审… 问题保持「待复审」');
+  html += '</ol></div>';
+  html += '<div class="par-panel"><div class="par-sec-title"><span>问题状态</span><span class="par-sec-sub">' + (passed ? '独立复审通过后：待复审 → 已解决' : '复审通过前：全部保持待复审') + '</span></div>';
+  p.issues.forEach(function(it){
+    html += '<div class="par-issue-row" data-issue="' + esc(it.id) + '" data-issue-state="' + issueState + '">' +
+      '<span class="inum">' + esc(it.id) + '</span><div class="par-issue-main">' +
+      '<div class="par-issue-title">' + esc(it.title) + '</div>' +
+      '<div class="par-issue-meta"><span class="sev ' + it.sevCls + '">' + esc(it.sev) + '</span>' + parIssueStatus(issueState) + '</div>' +
+      (passed ? '' : '<div class="par-issue-note">独立复审通过前保持待复审。</div>') +
+      '</div></div>';
+  });
+  html += '</div>';
+  if (passed) {
+    html += '<div class="par-merge" data-merge-gate="awaiting-user"><div class="par-merge-title">✓ 待用户确认合并（不会自动合并）</div>' +
+      '<div class="par-merge-body">' + p.issues.length + ' 项问题已解决，独立只读复审通过。合并需由用户手动在 Forge 页面确认；本原型不执行合并，也没有自动合并开关。</div>' +
+      '<div class="par-merge-meta">PR strategy #57 · 集成提交 ' + esc(p.commit) + ' · 快照 ' + esc(p.head) + ' · 仅普通 push 一次</div></div>';
+  } else {
+    html += '<div class="par-note">复审通过后才会出现「待用户确认合并」；本原型不会自动合并任何 PR。</div>';
+  }
+  return html;
+}
+
+/* ---------- 6) par-conflict：集成冲突 / 失败不推送 ---------- */
+function renderParConflict(d, ps){
+  const p = d.par;
+  const ph = ps.phase;
+  let tone = 'red', spin = false, badgeText = '集成失败 · 未推送';
+  if (ph === 'retrying') { tone = 'amber'; spin = true; badgeText = '仅重试失败单元中 · 未推送'; }
+  else if (ph === 'retry_ok') { tone = 'amber'; badgeText = '重试后仍冲突 · 未推送'; }
+  else if (ph === 'serial_running') { tone = 'amber'; spin = true; badgeText = '改为串行修复中 · 未推送'; }
+  else if (ph === 'serial_done') { tone = 'amber'; badgeText = '串行修复已重放 · 待人工处理 · 未推送'; }
+  let html = '';
+  html += '<div class="par-head"><div class="pr-left">当前 PR:<span class="pr-name">' + esc(p.pr) + '</span> · head <code>' + esc(p.head) + '</code></div>' +
+    '<span class="badge ' + tone + '">' + (spin ? '<span class="spin"></span>' : '<span class="bdot"></span>') + esc(badgeText) + '</span></div>';
+  html += '<div class="par-meta">' +
+    '<span class="par-tag bad">状态：集成失败 · 未推送</span>' +
+    '<span class="par-tag bad">无提交 · 无推送</span>' +
+    '<span class="par-tag warn">问题保持未解决 / 阻塞</span>' +
+    '<span class="par-tag ro">计 1 轮 · 预算 10 轮</span>' +
+    '<span class="par-tag">保留隔离工作区</span>' +
+    '<span class="par-tag mono">集成 worktree .worktrees/integrate</span>' +
+  '</div>';
+  // 失败 / 重试 / 串行 状态提示
+  if (ph === 'idle') {
+    html += '<div class="par-fail"><div class="pf-title">集成失败 · 未推送（无集成提交、无推送）</div>' +
+      '<div class="pf-body">把单元应用到集成 worktree 时，unit-b（api 修复单元）与集成基线在 <code>' + esc(p.conflictFile) + '</code> 冲突；集成已停止：未创建集成提交，未推送，未复审。</div>' +
+      '<div class="pf-next">unit-a、unit-c 已应用到集成 worktree（仅本地、未提交）；unit-b 未应用。各单元隔离 worktree 与分支全部保留；问题保持未解决 / 阻塞。</div></div>';
+  } else if (ph === 'retrying') {
+    html += '<div class="par-fail run"><div class="pf-title"><span class="spin"></span> 仅重试失败单元：unit-b 正在自己的隔离 worktree 重放…（原型演示）</div>' +
+      '<div class="pf-body">只重放 unit-b 的改动，不改写集成 worktree；仍不创建集成提交、不推送，问题保持未解决 / 阻塞。</div></div>';
+  } else if (ph === 'retry_ok') {
+    html += '<div class="par-fail warn"><div class="pf-title">仅重试失败单元完成：unit-b 仍与集成基线冲突 · 未推送</div>' +
+      '<div class="pf-body">unit-b 在隔离 worktree 重放后仍与 <code>' + esc(p.conflictFile) + '</code> 基线冲突；集成 worktree 未改变，无集成提交、无推送、未复审；问题保持未解决 / 阻塞。</div>' +
+      '<div class="pf-next">可点击「改为串行修复」，在单一工作区依次重放 unit-a → unit-b → unit-c。</div></div>';
+  } else if (ph === 'serial_running') {
+    html += '<div class="par-fail run"><div class="pf-title"><span class="spin"></span> 改为串行修复中：unit-a → unit-b → unit-c 在单一工作区依次重放…（原型演示）</div>' +
+      '<div class="pf-body">串行修复只重放改动，不创建提交、不推送；unit-b 仍存在 <code>' + esc(p.conflictFile) + '</code> 冲突风险，问题保持未解决 / 阻塞。</div></div>';
+  } else {
+    html += '<div class="par-fail warn"><div class="pf-title">串行修复已重放 · 仍待人工处理 · 未推送</div>' +
+      '<div class="pf-body">已改为串行修复：unit-a → unit-b → unit-c 在单一工作区依次重放完成（原型演示）；未创建提交、未推送、未复审，问题保持未解决 / 阻塞。</div>' +
+      '<div class="pf-next">需要人工处理 <code>' + esc(p.conflictFile) + '</code> 冲突并重新验证后，才可能进入集成与推送。</div></div>';
+  }
+  // 单元
+  html += '<div class="par-panel"><div class="par-sec-title"><span>单元应用结果（集成 worktree 内）</span><span class="par-sec-sub">冲突文件 ' + esc(p.conflictFile) + '</span></div>';
+  p.units.forEach(function(u){
+    let st, pillTone, tag, spin = false;
+    if (ph === 'serial_running') {
+      if (u.id === 'unit-a') { st = 'done'; pillTone = 'green'; tag = '串行重放：已完成（仅重放）'; }
+      else if (u.id === 'unit-b') { st = 'running'; pillTone = 'blue'; tag = '串行重放中…'; spin = true; }
+      else { st = 'wait'; pillTone = 'gray'; tag = '串行重放：排队'; }
+    } else if (ph === 'serial_done') {
+      if (u.id === 'unit-b') { st = 'warn'; pillTone = 'amber'; tag = '已串行重放 · 仍需人工处理冲突（未提交、未推送）'; }
+      else { st = 'done'; pillTone = 'green'; tag = '已串行重放（仅重放 · 未提交、未推送）'; }
+    } else if (ph === 'retrying' && u.id === 'unit-b') {
+      st = 'running'; pillTone = 'blue'; tag = '仅重试中（隔离 worktree 内重放）'; spin = true;
+    } else if (ph === 'retry_ok' && u.id === 'unit-b') {
+      st = 'fail'; pillTone = 'red'; tag = '重试后仍冲突 · 未应用';
+    } else if (u.applied) {
+      st = 'done'; pillTone = 'green'; tag = '已应用到集成 worktree（未提交、未推送）';
+    } else {
+      st = 'fail'; pillTone = 'red'; tag = '未应用 · 冲突在 ' + p.conflictFile;
+    }
+    const ucls = st === 'done' ? 'done' : st === 'running' ? 'running' : st === 'fail' ? 'fail' : st === 'warn' ? 'warn' : 'wait';
+    const tagCls = st === 'done' ? 'ok' : st === 'running' ? 'ro' : st === 'fail' ? 'bad' : st === 'warn' ? 'warn' : '';
+    html += '<div class="par-unit ' + ucls + '" data-unit="' + esc(u.id) + '" data-unit-state="' + esc(st) + '">' +
+      '<div class="par-unit-head"><span class="par-unit-id">' + esc(u.id) + '<small>' + esc(u.name) + ' · 独占 ' + esc(u.glob) + '</small></span>' +
+        '<span class="par-sh-pill ' + pillTone + '">' + (spin ? '<span class="spin"></span>' : '') + esc(tag) + '</span></div>' +
+      '<div class="par-branch"><code><b>branch </b>codex-review/par/' + esc(p.run) + '/' + esc(u.id) + '</code></div>' +
+      '<div class="par-unit-tags"><span class="par-tag ro">隔离工作区保留</span><span class="par-tag ' + tagCls + '">' + esc(tag) + '</span><span class="par-tag">当前状态：' + esc(st === 'done' ? '已应用 / 已重放' : st === 'running' ? '重放中' : st === 'warn' ? '已重放 · 待人工处理' : st === 'fail' ? '未应用 / 冲突' : '排队中') + '</span></div>' +
+    '</div>';
+  });
+  html += '<div class="par-note">集成 worktree 保留现场用于排查；不提供合并或推送操作。</div></div>';
+  // 串行计划
+  if (ph === 'serial_running' || ph === 'serial_done') {
+    html += '<div class="par-serial-plan"><div class="par-serial-title">改为串行修复 · 执行计划</div>' +
+      '<ol class="par-serial-list">' +
+        '<li>在单一串行工作区依次重放 unit-a（auth 1 项 · F-01）→ unit-b（api 1 项 · F-04）→ unit-c（tests 1 项 · F-08）</li>' +
+        '<li>不再并行合并多个单元；冲突在每一步重放时立即暴露</li>' +
+        '<li>仍不创建提交、不推送；问题保持未解决 / 阻塞，直到后续验证完成</li>' +
+      '</ol>' +
+      '<div class="par-serial-note">原型演示：串行修复不会自动消除 <code>' + esc(p.conflictFile) + '</code> 的内容冲突。</div></div>';
+  }
+  // 问题
+  html += '<div class="par-panel"><div class="par-sec-title"><span>问题状态</span><span class="par-sec-sub">集成失败 / 串行重放期间：全部未解决 · 阻塞</span></div>';
+  p.issues.forEach(function(it){
+    html += '<div class="par-issue-row" data-issue="' + esc(it.id) + '" data-issue-state="blocked">' +
+      '<span class="inum">' + esc(it.id) + '</span><div class="par-issue-main">' +
+      '<div class="par-issue-title">' + esc(it.title) + '</div>' +
+      '<div class="par-issue-meta"><span class="sev ' + it.sevCls + '">' + esc(it.sev) + '</span>' + parIssueStatus('blocked') + '</div>' +
+      '</div></div>';
+  });
+  html += '<div class="par-note">未创建集成提交、未推送、未复审；问题保持未解决 / 阻塞，不会标记为关闭。</div></div>';
+  return html;
+}
+
+function renderPar(d){
+  const p = d.par || {};
+  const ps = parInitState(state.cur);
+  let body = '';
+  if (p.type === 'batch') body = renderParBatch(d, ps);
+  else if (p.type === 'review') body = renderParReview(d, ps, false);
+  else if (p.type === 'review-degraded') body = renderParReview(d, ps, true);
+  else if (p.type === 'fix') body = renderParFix(d, ps);
+  else if (p.type === 'integrate') body = renderParIntegrate(d, ps);
+  else if (p.type === 'conflict') body = renderParConflict(d, ps);
+  return '<div class="par-scene" data-par="' + esc(p.type) + '">' +
+    '<div class="par-proposal"><span class="pp-tag">提案原型 · 生产待开发</span><span>以下为演示数据与演示交互，不代表已上线能力；不调用真实模型，也不执行真实 Forge 写操作。</span></div>' +
+    body + '</div>';
+}
+
+function parButtons(d, ps){
+  const p = d.par || {};
+  const mk = function(label, action, cls, disabled){
+    return '<button class="btn ' + (cls || '') + '" type="button" data-action="' + action + '"' + (disabled ? ' disabled aria-disabled="true"' : '') + '>' + esc(label) + '</button>';
+  };
+  const wrap = function(inner){ return '<div class="par-pr-actions">' + inner + '</div>'; };
+  if (p.type === 'fix') {
+    const phase = ps.phase || 'idle';
+    const views = parFixUnitViews(p, ps);
+    const hasFailed = views.some(function(v){ return v.st === 'failed'; });
+    const busy = phase === 'retrying' || phase === 'serial_running';
+    const allDone = views.every(function(v){ return v.st === 'done'; });
+    const retryLabel = (phase === 'retry_ok' || phase === 'serial_done') ? '刷新单元状态' : '仅重试失败单元（unit-b）';
+    const retryAction = (phase === 'retry_ok' || phase === 'serial_done') ? 'par-refresh-fix' : 'par-retry-fix-unit';
+    let html = mk(retryLabel, retryAction, (phase === 'idle' || phase === 'retry_ok' || phase === 'serial_done') ? 'primary' : '', busy || (!hasFailed && phase !== 'retry_ok' && phase !== 'serial_done')) +
+      mk('改为串行修复', 'par-serial-fix', phase === 'retry_ok' ? 'primary' : '', busy || phase === 'serial_done' || allDone) +
+      mk('刷新单元状态', 'par-refresh-fix', '', false) +
+      mk('重新演示修复', 'par-reset', '', busy);
+    return wrap(html);
+  }
+  if (p.type === 'batch') {
+    const prs = ps.prs || [];
+    const cancellable = prs.some(function(x){ return !x.cancelled && x.state !== 'clean'; });
+    let html = mk('整批取消', 'par-cancel-batch', 'danger', ps.batchCancelled || !cancellable) +
+      mk('刷新批次状态', 'par-refresh-batch', 'primary', false) +
+      mk('重置演示', 'par-reset', '', false);
+    return wrap(html);
+  }
+  if (p.type === 'review-degraded') {
+    const phase = ps.phase;
+    const busy = phase === 'retrying' || phase === 'fallback_running';
+    const done = phase === 'retry_ok' || phase === 'fallback_done';
+    let html = mk('重试失败分片', 'par-retry-shard', (!done && !busy) ? 'primary' : '', busy || done) +
+      mk('回退单 Agent 完整审查', 'par-fallback-single', phase === 'retry_ok' ? 'primary' : '', busy || done);
+    if (done) html += mk('重新演示降级', 'par-reset', '', false);
+    return wrap(html);
+  }
+  if (p.type === 'integrate') {
+    return wrap(mk('模拟复审完成', 'par-review-done', 'primary', ps.phase !== 'reviewing') +
+      (ps.phase === 'review_passed' ? mk('重新演示复审', 'par-reset', '', false) : ''));
+  }
+  if (p.type === 'conflict') {
+    const phase = ps.phase;
+    const busy = phase === 'retrying' || phase === 'serial_running';
+    const retryDisabled = busy || phase === 'serial_done' || phase === 'retry_ok';
+    const serialDisabled = busy || phase === 'serial_done';
+    let html = mk('仅重试失败单元', 'par-retry-unit', (phase === 'idle') ? 'primary' : '', retryDisabled) +
+      mk('改为串行修复', 'par-fallback-serial', (phase === 'retry_ok') ? 'primary' : '', serialDisabled);
+    if (phase === 'serial_done') html += mk('重新演示冲突', 'par-reset', '', false);
+    return wrap(html);
+  }
+  return '';
+}
+
+function parDynamicLogs(sc, d){
+  const p = d.par || {};
+  const ps = parInitState(sc);
+  if (p.type === 'batch') {
+    const prs = ps.prs || [];
+    const active = prs.filter(function(x){ return !x.cancelled && x.state === 'reviewing'; }).length;
+    const cancelled = prs.filter(function(x){ return x.cancelled; }).length;
+    const base = d.logs[0];
+    const events = base.events.slice();
+    (ps.logExtra || []).forEach(function(e){ events.push(e); });
+    const time = ps.batchCancelled ? '12:00:00 – 12:00:08（整批已取消）' : (active > 0 ? '12:00:00 – 进行中' : '12:00:00 – 12:00:08（无进行中 PR）');
+    return [{ title:'批次调度 · 外层并行', time: time, events: events }];
+  }
+  if (p.type === 'fix') {
+    const phase = ps.phase || 'idle';
+    const views = parFixUnitViews(p, ps);
+    const base = d.logs[0];
+    const events = base.events.slice();
+    let time = '12:05:00 – 12:05:16（1 单元失败隔离 · 尚未集成 / 推送）';
+    let suffix = ' · 1 单元失败隔离（2/3 完成）';
+    if (phase === 'retrying') {
+      time = '12:05:00 – 12:05:24（仅重试 unit-b 中 · 尚未集成 / 推送）'; suffix = ' · 仅重试失败单元中';
+      events.push({ level:'run', time:'12:05:18', text:'仅重试失败单元：只重新运行 unit-b（api 1 项），不重跑已成功的 unit-a、unit-c', detail:'unit-b 在自有的隔离 worktree / 分支重放（attempts=2）；unit-a、unit-c 保持完成后状态且 attempts 仍为 1；仍不集成、不推送' });
+    } else if (phase === 'retry_ok') {
+      time = '12:05:00 – 12:05:26（仅重试成功 · 3/3 单元完成 · 待集成）'; suffix = ' · 仅重试成功（3/3 完成）';
+      events.push({ level:'ok', time:'12:05:26', text:'仅重试失败单元 unit-b 成功（attempts=2）：只重跑失败单元、不重跑已成功的 unit-a、unit-c；测试通过，改动保存在隔离 worktree', detail:'unit-a（attempts=1）、unit-c（attempts=1）未重跑、未被重写；unit-b 结果与已成功单元并列' });
+      events.push({ level:'info', time:'12:05:26', text:'总阶段：3/3 单元完成 · 待进入集中集成；本轮计 1 轮 · 预算 10 轮（剩余 9 轮）', detail:'重试不追加轮次；尚未集成、未推送、未复审，问题仍保持「修复中 · 隔离工作区」' });
+    } else if (phase === 'serial_running') {
+      const step = ps.serialStep == null ? 0 : ps.serialStep;
+      const cur = ['unit-a', 'unit-b', 'unit-c'][step] || 'unit-a';
+      time = '12:05:00 – 12:05:30（串行修复进行中 · 尚未集成 / 推送）'; suffix = ' · 改为串行修复中';
+      events.push({ level:'run', time:'12:05:18', text:'改为串行修复：取消并行合并，在单一工作区按 unit-a → unit-b → unit-c 依次重放', detail:'当前步骤：' + cur + '（attempts=2）；每一步重放后才进入下一步，冲突即时暴露；仍不集成、不推送' });
+    } else if (phase === 'serial_done') {
+      time = '12:05:00 – 12:05:36（串行修复完成 · 3/3 单元收敛 · 待集成）'; suffix = ' · 串行修复完成（3/3 完成）';
+      events.push({ level:'ok', time:'12:05:36', text:'串行修复依次收敛：unit-a → unit-b → unit-c 全部完成（3/3，各 attempts=2）', detail:'单一工作区按顺序逐单元重放完成；不再并行合并多个 worktree' });
+      events.push({ level:'info', time:'12:05:36', text:'总阶段：3/3 单元完成（串行修复收敛）· 待进入集中集成；本轮计 1 轮 · 预算 10 轮（剩余 9 轮）', detail:'改串行不追加轮次；尚未集成、未推送、未复审，问题仍保持「修复中 · 隔离工作区」' });
+    }
+    return [{ title:'并行修复 · 隔离单元' + suffix, time: time, events: events }];
+  }
+  if (p.type === 'review-degraded') {
+    const fullAgg = parFullAggregate(p);
+    const fullTotal = fullAgg.findings.length;
+    const fullHigh = fullAgg.findings.filter(function(f){ return PAR_SEV_RANK[f.severityMax] >= 3; }).length;
+    let logTime = '12:00:01 – 部分结果 · 审查未完成（partial）';
+    if (ps.phase === 'retrying') logTime = '12:00:01 – tests 分片重试中（仍 partial · 未完成）';
+    else if (ps.phase === 'retry_ok') logTime = '12:00:01 – 12:01:52（重试成功 · 4/4 完成 · 聚合完成）';
+    else if (ps.phase === 'fallback_running') logTime = '12:00:01 – 回退单 Agent · 完整审查中';
+    else if (ps.phase === 'fallback_done') logTime = '12:00:01 – 12:02:10（单 Agent 完整审查完成 · 回退后以单 Agent 结果为准）';
+    const ev = [
+      { level:'ok', time:'12:00:01', text:'锁定审查快照 9f2c7a1（只读）', detail:'分片基于同一快照运行，避免读到中间状态' },
+      { level:'ok', time:'12:00:02', text:'按文件组拆分 4 个分片：auth / api / ui / tests', detail:'分片独立并行、只读沙箱，互不写入' },
+      { level:'ok', time:'12:00:13', text:'ui 分片完成：发现去重前 3 → 去重后 2' },
+      { level:'ok', time:'12:00:14', text:'auth 分片完成：发现去重前 5 → 去重后 3' },
+      { level:'ok', time:'12:00:17', text:'api 分片完成：发现去重前 4 → 去重后 2' }
+    ];
+    if (ps.phase === 'partial' || ps.phase === 'retrying' || ps.phase === 'retry_ok') {
+      ev.push({ level:'err', time:'12:01:32', text:'tests 分片失败：超时（90s 内未返回）', detail:'分片被隔离终止；未返回任何发现，tests 文件组缺失' });
+      if (ps.phase === 'partial') ev.push({ level:'warn', time:'12:01:32', text:'部分结果 · 审查未完成：整体状态 partial（部分完成，无最终结论，不标记为完成）', detail:'未完成不触发自动修复；缺失分片不会形成审查结论，更不会标记为完成' });
+      if (ps.phase === 'retrying') ev.push({ level:'run', time:'12:01:40', text:'重试失败分片：仅重新运行 tests 分片（同一快照 9f2c7a1，attempts=2）', detail:'重试中仍为「部分结果 · 审查未完成」，无最终结论，不标记为完成' });
+      if (ps.phase === 'retry_ok') {
+        ev.push({ level:'ok', time:'12:01:52', text:'tests 分片重试成功（attempts=2）：去重前 2 → 去重后 1', detail:'耗时 11.6s · 4/4 分片完成且快照一致' });
+        ev.push({ level:'ok', time:'12:01:52', text:'聚合完成（aggregate.complete=true）：去重前 ' + PAR_FULL_BEFORE + ' → 去重后 ' + fullTotal + ' 条发现（' + fullHigh + ' 项高优）· verdict ' + fullAgg.verdict + '（非 clean）', detail:'由已完成分片 findings 同源计算；原型演示到此为止：不触发自动修复、不合并、不推送' });
+      }
+    } else {
+      ev.push({ level:'warn', time:'12:01:35', text:'回退单 Agent 完整审查（fallbackUsed=true）：fallbackReason：tests 分片超时（90s 内未返回），已改为单 Agent 全量审查', detail:'取消分片并行，已完成分片仅作参考；回退后以单 Agent 结果为准；单个只读 Agent 基于同一快照 9f2c7a1 重新完整审查' });
+      if (ps.phase === 'fallback_running') ev.push({ level:'run', time:'12:01:40', text:'单 Agent 完整审查进行中…（fallbackUsed=true）', detail:'等待单个只读 Agent 返回完整审查结果；回退后以单 Agent 结果为准' });
+      if (ps.phase === 'fallback_done') {
+        ev.push({ level:'ok', time:'12:02:10', text:'单 Agent 完整审查完成（fallbackUsed=true）：去重前 ' + PAR_FULL_BEFORE + ' → 去重后共 ' + fullTotal + ' 条发现（' + fullHigh + ' 项高优）· verdict ' + fullAgg.verdict + '（非 clean）', detail:'同源计算含 tests 组单 Agent 覆盖结果（F-08）；回退后以单 Agent 结果为准；原型演示到此为止：不触发自动修复、不合并、不推送' });
+      }
+    }
+    return [{ title:'只读审查分片 · 失败与降级', time: logTime, events: ev }];
+  }
+  if (p.type === 'integrate') {
+    const ev = [
+      { level:'info', time:'12:08:02', text:'本轮修复 / 集成计 1 轮 · 预算 10 轮（单任务预算 10 轮，剩余 9 轮）', detail:'集成与复审不追加轮次；不修改既有预算语义' },
+      { level:'ok', time:'12:08:02', text:'3/3 修复单元完成：unit-a（auth 1 项 · F-01）/ unit-b（api 1 项 · F-04）/ unit-c（tests 1 项 · F-08）' },
+      { level:'ok', time:'12:08:03', text:'新建集成 worktree / 分支 codex-review/par/run-9f2c7a1/integrate', detail:'基于快照 9f2c7a1 · 不直接复用任何单元的 worktree' },
+      { level:'ok', time:'12:08:04', text:'应用全部单元：unit-a、unit-b、unit-c 的改动全部应用到集成 worktree' },
+      { level:'ok', time:'12:08:31', text:'完整测试通过', detail:'全量测试命令执行成功（演示数据）' },
+      { level:'ok', time:'12:08:40', text:'单一集成提交 a1b2c3d', detail:'一个提交包含全部 3 个单元改动，不保留单元各自的提交历史' },
+      { level:'ok', time:'12:08:45', text:'普通 push 一次：集成分支推送到 PR 源分支', detail:'仅普通推送一次 · 不自动合并' }
+    ];
+    if (ps.phase === 'reviewing') {
+      ev.push({ level:'run', time:'12:08:46', text:'独立只读复审中… 问题保持「待复审」', detail:'独立只读 Agent 基于提交 a1b2c3d 复审；通过前问题不会变为已解决' });
+    } else {
+      ev.push({ level:'ok', time:'12:09:20', text:'独立只读复审完成：未再报告 ' + (p.issues || []).length + ' 项问题 → ' + (p.issues || []).length + ' 项转为已解决', detail:'基于提交 a1b2c3d 的独立复审；原型演示' });
+      ev.push({ level:'info', time:'12:09:20', text:'待用户确认合并（不自动合并）', detail:'合并需用户在 Forge 页面手动确认；原型不执行任何合并操作' });
+    }
+    const intTime = ps.phase === 'reviewing' ? '12:08:02 – 12:08:46（独立复审中）' : '12:08:02 – 12:09:20（复审通过 · 待用户确认合并）';
+    return [{ title:'集中集成 · 单次推送 · 独立复审' + (ps.phase === 'reviewing' ? ' · 待复审' : ' · 已完成（待确认合并）'), time: intTime, events: ev }];
+  }
+  if (p.type === 'conflict') {
+    const ev = [
+      { level:'info', time:'12:08:02', text:'本轮修复 / 集成计 1 轮 · 预算 10 轮（单任务预算 10 轮，剩余 9 轮）', detail:'重试与改串行不追加轮次；不修改既有预算语义' },
+      { level:'ok', time:'12:08:02', text:'3/3 修复单元完成：unit-a / unit-b / unit-c' },
+      { level:'ok', time:'12:08:03', text:'新建集成 worktree / 分支 codex-review/par/run-9f2c7a1/integrate' },
+      { level:'ok', time:'12:08:04', text:'应用 unit-a（auth 1 项 · F-01）、unit-c（tests 1 项 · F-08）成功（仅本地，未提交）' },
+      { level:'err', time:'12:08:05', text:'应用 unit-b（api 1 项）失败：与集成基线在 src/api/export.ts 冲突', detail:'集成停止：未创建集成提交、未推送、未复审' },
+      { level:'err', time:'12:08:05', text:'状态：集成失败 · 未推送；问题保持未解决 / 阻塞', detail:'各单元隔离 worktree 与分支保留；无合并操作' }
+    ];
+    if (ps.phase === 'retrying') ev.push({ level:'run', time:'12:08:20', text:'仅重试失败单元：unit-b 在自己的隔离 worktree 重放…', detail:'不改写集成 worktree；仍不提交、不推送' });
+    if (ps.phase === 'retry_ok') ev.push({ level:'err', time:'12:08:30', text:'仅重试失败单元完成：unit-b 仍与 src/api/export.ts 冲突 · 未推送', detail:'集成 worktree 未改变；无集成提交、无推送、未复审' });
+    if (ps.phase === 'serial_running') ev.push({ level:'run', time:'12:08:30', text:'改为串行修复中：unit-a → unit-b → unit-c 在单一工作区依次重放…', detail:'仅重放改动，不提交、不推送' });
+    if (ps.phase === 'serial_done') ev.push({ level:'warn', time:'12:08:45', text:'改为串行修复已重放（原型演示）：仍待人工处理 src/api/export.ts 冲突', detail:'未创建提交、未推送、未复审；问题保持未解决 / 阻塞' });
+    let cTime = '12:08:02 – 12:08:05（集成失败 · 未推送）';
+    let cSuffix = ' · 集成失败停止';
+    if (ps.phase === 'retrying') { cTime = '12:08:02 – 12:08:20（仅重试 unit-b 中 · 未推送）'; cSuffix = ' · 仅重试失败单元中'; }
+    else if (ps.phase === 'retry_ok') { cTime = '12:08:02 – 12:08:30（重试后仍冲突 · 已停止 · 未推送）'; cSuffix = ' · 重试后仍冲突'; }
+    else if (ps.phase === 'serial_running') { cTime = '12:08:02 – 12:08:30（串行修复中 · 未推送）'; cSuffix = ' · 改为串行修复中'; }
+    else if (ps.phase === 'serial_done') { cTime = '12:08:02 – 12:08:45（串行修复已重放 · 待人工处理 · 未推送）'; cSuffix = ' · 串行重放完成（待人工处理）'; }
+    return [{ title:'集成冲突 · 未提交 / 未推送' + cSuffix, time: cTime, events: ev }];
+  }
+  return null;
+}
+
+function logsOf(d){
+  if (d.par && d.par.type) {
+    const dy = parDynamicLogs(state.cur, d);
+    if (dy) return dy;
+  }
+  return d.logs;
+}
+
+function parSideHtml(d){
+  let html = '<div class="side-card">' +
+    '<div class="side-kicker">当前场景 · 并行编队（提案）</div>' +
+    '<h2>' + esc(d.name) + '</h2>' +
+    '<p class="side-desc">' + esc(d.desc) + '</p>' +
+    '<div class="side-kicker">设计看点</div>' +
+    '<ol class="points">' + d.points.map(function(p){ return '<li>' + esc(p) + '</li>'; }).join('') + '</ol>' +
+    '</div>';
+  html += '<div class="side-card">' +
+    '<div class="side-kicker">并行编队图例（提案原型）</div>' +
+    '<h3>原型状态口径</h3>' +
+    '<ul class="rules">' +
+      '<li><b>数据隔离</b>：每个 PR / 分片 / 修复单元由独立子 Agent 或独立进程执行，各自持有快照与上下文，不共享会话状态。</li>' +
+      '<li><b>只读审查</b>：分片只读运行，不写代码、不提交、不推送；全部分片完成且快照一致才形成审查结论，未完成不触发自动修复。</li>' +
+      '<li><b>partial</b>：部分完成、无最终结论；缺失分片不会导致审查通过，也不会触发自动修复。</li>' +
+      '<li><b>隔离修复</b>：每个单元独占文件组、独立 worktree / 分支；单元完成不等于问题关闭，问题保持「修复中 · 隔离工作区」。</li>' +
+      '<li><b>集中集成</b>：应用全部单元 → 完整测试 → 单一集成提交 → 普通 push 一次 → 独立只读复审；冲突或失败则不提交、不推送。</li>' +
+      '<li><b>合并</b>：任何场景都不自动合并；复审通过后仅提示待用户确认合并。</li>' +
+    '</ul>' +
+    '<div class="doc-ref">提案原型 · 生产待开发。本页全部为演示数据与演示交互，不代表已上线能力。<br>并行审查为提案，正式口径以 PRD / 测试用例评审为准。</div>' +
+    '</div>';
+  return html;
+}
+
+function handleParAction(action, t, d){
+  const sc = state.cur;
+  const ps = parInitState(sc);
+  const keepScroll = function(fn){ const top = paneEl.scrollTop; fn(); paneEl.scrollTop = top; };
+  if (action === 'par-reset') {
+    parReset(sc); render(); showToast('已重新开始本场景演示'); return;
+  }
+  if (action === 'par-refresh-batch') {
+    keepScroll(render);
+    const prs = ps.prs || [];
+    const active = prs.filter(function(x){ return x.state === 'reviewing' && !x.cancelled; }).length;
+    const clean = prs.filter(function(x){ return !x.cancelled && x.state === 'clean'; }).length;
+    const failed = prs.filter(function(x){ return !x.cancelled && x.state === 'failed'; }).length;
+    const cancelled = prs.filter(function(x){ return x.cancelled; }).length;
+    const cooling = prs.filter(function(x){ return x.cooling && !x.cancelled; }).length;
+    showToast('已刷新批次状态：进行中 ' + active + ' / 已通过 ' + clean + ' / 需处理 ' + failed + ' / 已取消 ' + cancelled + '；并发上限 4 · 当前有效并发 ' + active + (cooling ? '；429 冷却中 ' + cooling + '（不计入有效并发）' : ''));
+    return;
+  }
+  if (action === 'par-cancel-pr') {
+    const pid = t.dataset.prId;
+    const pr = (ps.prs || []).filter(function(x){ return x.id === pid; })[0];
+    if (!pr) return;
+    if (pr.cancelled || pr.state === 'clean') { showToast(pr.cancelled ? '该 PR 已取消，无需重复操作' : 'pr-58 已完成（clean），不可取消'); return; }
+    const stamp = function(){ return '12:00:' + String(Math.min(59, 6 + (ps.logExtra || []).length)).padStart(2, '0'); };
+    pr.cancelled = true; pr.state = 'cancelled'; pr.cooling = false; pr.tone = 'gray'; pr.badge = '已取消 · 审查未完成（用户取消）';
+    pr.note = '用户取消：仅停止该 PR 的未完成工作（不标记为完成）；不影响其他 PR；不自动合并。可点击「重置演示」恢复。';
+    (ps.logExtra || (ps.logExtra = [])).push({ level:'warn', time: stamp(), text:'取消 PR ' + pr.id + '（' + pr.pr + '）：停止该 PR 的未完成工作（仅影响本 PR）', detail:'取消不自动合并；不写成通过；其他 PR 不受影响；已取消不计入有效并发' });
+    const active = ps.prs.filter(function(x){ return x.state === 'reviewing' && !x.cancelled; }).length;
+    const clean = ps.prs.filter(function(x){ return !x.cancelled && x.state === 'clean'; }).length;
+    const failed = ps.prs.filter(function(x){ return !x.cancelled && x.state === 'failed'; }).length;
+    const cancelled = ps.prs.filter(function(x){ return x.cancelled; }).length;
+    ps.logExtra.push({ level:'info', time: stamp(), text:'批次汇总：进行中 ' + active + ' / 已通过 ' + clean + ' / 需处理 ' + failed + ' / 已取消 ' + cancelled + '；并发上限 4 · 当前有效并发 ' + active, detail:'不自动合并；取消只影响本批次，不污染其他批次或其他场景' });
+    keepScroll(render);
+    showToast('已取消 ' + pr.id + '（' + pr.pr + '）：仅停止该 PR（不标记为完成），其他 PR 不受影响；不自动合并');
+    return;
+  }
+  if (action === 'par-cancel-batch') {
+    if (ps.batchCancelled) return;
+    const pending = (ps.prs || []).filter(function(x){ return !x.cancelled && x.state !== 'clean'; });
+    if (!pending.length) { showToast('没有可取消的未完成 PR'); return; }
+    const stamp = function(){ return '12:00:' + String(Math.min(59, 6 + (ps.logExtra || []).length)).padStart(2, '0'); };
+    pending.forEach(function(pr){
+      pr.cancelled = true; pr.state = 'cancelled'; pr.cooling = false; pr.tone = 'gray'; pr.badge = '已取消 · 审查未完成（整批取消）';
+      pr.note = '整批取消：停止该 PR 的未完成工作（不标记为完成）；不自动合并；可点击「重置演示」恢复。';
+    });
+    ps.batchCancelled = true;
+    (ps.logExtra || (ps.logExtra = [])).push({ level:'warn', time: stamp(), text:'整批取消：已取消 ' + pending.length + ' 个未完成 PR（' + pending.map(function(x){ return x.id + (x.cooling ? '含 429 冷却中' : ''); }).join(' / ') + '）；pr-58（clean）不受影响', detail:'整批取消不自动合并任何 PR；取消只影响本批次（par-batch），不污染其他批次或其他场景' });
+    ps.logExtra.push({ level:'info', time: stamp(), text:'批次汇总：进行中 0 / 已通过 1 / 需处理 0 / 已取消 ' + pending.length + '；并发上限 4 · 当前有效并发 0', detail:'不自动合并；可点击「重置演示」重置批次状态' });
+    keepScroll(render);
+    showToast('已整批取消：' + pending.length + ' 个未完成 PR（含 429 冷却项）；pr-58 保持结论；不自动合并，不影响其他批次');
+    return;
+  }
+  if (action === 'par-refresh-fix') {
+    const views = parFixUnitViews(d.par || {}, ps);
+    const done = views.filter(function(v){ return v.st === 'done'; }).length;
+    const fail = views.filter(function(v){ return v.st === 'failed'; }).length;
+    const run = views.filter(function(v){ return v.st === 'running'; }).length;
+    keepScroll(render);
+    showToast('已刷新单元状态：' + done + '/3 完成' + (fail ? ' · ' + fail + ' 失败隔离' : '') + (run ? ' · ' + run + ' 运行中' : '') + '；本轮计 1 轮 · 预算 10 轮；尚未集成 / 推送');
+    return;
+  }
+  if (action === 'par-retry-fix-unit') {
+    if (ps.phase !== 'idle') return;
+    ps.attempts = ps.attempts || { 'unit-a':1, 'unit-b':1, 'unit-c':1 };
+    ps.attempts['unit-b'] = (ps.attempts['unit-b'] || 1) + 1;
+    ps.phase = 'retrying'; keepScroll(render);
+    showToast('仅重试失败单元 unit-b（attempts=' + ps.attempts['unit-b'] + '）：只重跑 unit-b，不重跑已成功的 unit-a、unit-c…');
+    parLater(sc, function(){
+      ps.phase = 'retry_ok'; keepScroll(render);
+      showToast('unit-b 重试成功（attempts=' + ps.attempts['unit-b'] + '）：3/3 单元完成、待进入集成；unit-a / unit-c 未重跑（attempts 仍为 1）；本轮计 1 轮 · 预算 10 轮');
+    }, 1200);
+    return;
+  }
+  if (action === 'par-serial-fix') {
+    if (ps.phase !== 'idle' && ps.phase !== 'retry_ok') return;
+    parClearTimers(sc);
+    ps.attempts = ps.attempts || { 'unit-a':1, 'unit-b':1, 'unit-c':1 };
+    ['unit-a', 'unit-b', 'unit-c'].forEach(function(id){ ps.attempts[id] = (ps.attempts[id] || 1) + 1; });
+    ps.phase = 'serial_running'; ps.serialStep = 0; keepScroll(render);
+    showToast('已改为串行修复：单一工作区按 unit-a → unit-b → unit-c 依次重放（各 attempts=' + ps.attempts['unit-a'] + '）；计 1 轮 · 预算 10 轮，不追加轮次…');
+    parLater(sc, function(){ ps.serialStep = 1; keepScroll(render); }, 450);
+    parLater(sc, function(){ ps.serialStep = 2; keepScroll(render); }, 900);
+    parLater(sc, function(){
+      ps.phase = 'serial_done'; ps.serialStep = 3; keepScroll(render);
+      showToast('串行修复完成：unit-a → unit-b → unit-c 依次收敛（3/3，各 attempts=' + ps.attempts['unit-a'] + '）；仍计 1 轮 · 预算 10 轮；尚未集成 / 推送');
+    }, 1350);
+    return;
+  }
+  if (action === 'par-toggle-shard') {
+    const sid = t.dataset.shard;
+    if (!ps.open) ps.open = {};
+    ps.open[sid] = !ps.open[sid];
+    keepScroll(render);
+    showToast(ps.open[sid] ? '已展开 ' + sid + ' 分片发现' : '已收起 ' + sid + ' 分片发现');
+    return;
+  }
+  if (action === 'par-retry-shard') {
+    if (ps.phase !== 'partial' && ps.phase !== 'retry_ok') return;
+    ps.phase = 'retrying'; keepScroll(render);
+    showToast('正在重试 tests 分片（仅失败分片 · 同一快照 9f2c7a1 · attempts=2）… 仍为「部分结果 · 审查未完成」');
+    parLater(sc, function(){
+      ps.phase = 'retry_ok'; keepScroll(render);
+      const fa = parFullAggregate((d && d.par) || {}, PAR_GEN_AT.retry_ok);
+      const hi = fa.findings.filter(function(f){ return PAR_SEV_RANK[f.severityMax] >= 3; }).length;
+      showToast('tests 分片重试成功：4/4 分片完成且快照一致 → 聚合完成（去重后 ' + fa.findings.length + ' 条 · ' + hi + ' 项高优 · verdict ' + fa.verdict + ' 非 clean；演示：不触发自动修复）');
+    }, 1200);
+    return;
+  }
+  if (action === 'par-fallback-single') {
+    if (ps.phase !== 'partial' && ps.phase !== 'retry_ok') return;
+    parClearTimers(sc);
+    ps.phase = 'fallback_running'; keepScroll(render);
+    showToast('已回退单 Agent 完整审查（fallbackUsed=true）：fallbackReason：tests 分片超时（90s 内未返回），已改为单 Agent 全量审查；回退后以单 Agent 结果为准…');
+    parLater(sc, function(){
+      ps.phase = 'fallback_done'; keepScroll(render);
+      const fa = parFullAggregate((d && d.par) || {}, PAR_GEN_AT.fallback_done);
+      const hi = fa.findings.filter(function(f){ return PAR_SEV_RANK[f.severityMax] >= 3; }).length;
+      showToast('回退完成（fallbackUsed=true）：单 Agent 完整审查（同快照 9f2c7a1，含 tests 组）去重后共 ' + fa.findings.length + ' 条发现 · ' + hi + ' 项高优 · verdict ' + fa.verdict + '（非 clean）；回退后以单 Agent 结果为准');
+    }, 1200);
+    return;
+  }
+  if (action === 'par-review-done') {
+    if (ps.phase !== 'reviewing') return;
+    ps.phase = 'review_passed'; keepScroll(render);
+    showToast('模拟复审完成：' + ((d.par && d.par.issues) ? d.par.issues.length : 3) + ' 项问题已转为已解决；出现「待用户确认合并」（不自动合并）');
+    return;
+  }
+  if (action === 'par-retry-unit') {
+    if (ps.phase !== 'idle') return;
+    ps.phase = 'retrying'; keepScroll(render);
+    showToast('仅重试失败单元：unit-b 在自己的隔离 worktree 重新重放（不改写集成 worktree）…');
+    parLater(sc, function(){
+      ps.phase = 'retry_ok'; keepScroll(render);
+      showToast('重试完成：unit-b 仍与 src/api/export.ts 冲突；未提交、未推送，可改为串行修复');
+    }, 1200);
+    return;
+  }
+  if (action === 'par-fallback-serial') {
+    if (ps.phase !== 'idle' && ps.phase !== 'retry_ok') return;
+    parClearTimers(sc);
+    ps.phase = 'serial_running'; keepScroll(render);
+    showToast('已改为串行修复：在单一工作区依次重放 unit-a → unit-b → unit-c…');
+    parLater(sc, function(){
+      ps.phase = 'serial_done'; keepScroll(render);
+      showToast('串行修复已重放（原型演示）：仍待人工处理 src/api/export.ts 冲突；未提交、未推送');
+    }, 1200);
+    return;
+  }
+  showToast('原型演示：按钮不执行真实操作');
+}
+
 /* ================= 状态 ================= */
 const params = new URLSearchParams(location.search);
 const localMode = params.get('local') === '1';
@@ -2469,14 +3816,15 @@ function eventHtml(ev, key, forceOpen){
   '</div>';
 }
 function renderLogs(d){
-  const total = d.logs.reduce(function(n, g){ return n + g.events.length; }, 0);
+  const groups = logsOf(d);
+  const total = groups.reduce(function(n, g){ return n + g.events.length; }, 0);
   let html = '<div class="logs-toolbar">' +
     '<div class="seg" role="group" aria-label="日志详细程度">' +
       '<button class="seg-btn' + (!state.showAll ? ' active' : '') + '" type="button" data-all="0">关键事件</button>' +
       '<button class="seg-btn' + (state.showAll ? ' active' : '') + '" type="button" data-all="1">含技术输出</button>' +
     '</div><span class="log-total">' + total + ' 条事件</span></div>';
   if (!total) return html + '<div class="logs-empty">暂无运行日志</div>';
-  d.logs.forEach(function(g, gi){
+  groups.forEach(function(g, gi){
     html += '<div class="log-group"><div class="lg-head"><span class="lg-title">' + esc(g.title) + '</span><span class="lg-time">' + esc(g.time) + '</span></div>' +
       '<div class="log-list">' + g.events.map(function(ev, ei){ return eventHtml(ev, gi + '-' + ei, state.showAll); }).join('') + '</div></div>';
   });
@@ -2485,6 +3833,7 @@ function renderLogs(d){
 
 /* ================= 渲染：整体 ================= */
 function renderSide(d){
+  if (d.par && d.par.type) { sideEl.innerHTML = parSideHtml(d); return; }
   let html = '<div class="side-card">' +
     '<div class="side-kicker">当前场景</div>' +
     '<h2>' + esc(d.name) + '</h2>' +
@@ -2532,39 +3881,83 @@ function renderSide(d){
 }
 
 function renderBar(){
-  barEl.innerHTML = '<span class="sb-label">场景</span>' + Object.keys(DATA).map(function(k){
-    return '<button class="sc-btn' + (state.cur === k ? ' active' : '') + '" type="button" data-sc="' + k + '">' + esc(DATA[k].label) + '</button>';
-  }).join('');
+  let html = '<span class="sb-label">场景</span>';
+  let parStarted = false;
+  Object.keys(DATA).forEach(function(k){
+    const isPar = !!(DATA[k].par && DATA[k].par.type);
+    if (isPar && !parStarted) {
+      parStarted = true;
+      html += '<span class="sb-sep" aria-hidden="true"></span><span class="sb-label par-sb-label">并行编队</span>';
+    }
+    html += '<button class="sc-btn' + (state.cur === k ? ' active' : '') + '" type="button" data-sc="' + k + '"' + (isPar ? ' data-par-sc="1"' : '') + '>' + esc(DATA[k].label) + '</button>';
+  });
+  barEl.innerHTML = html;
 }
 
 function render(){
+  const keepScrollTop = paneEl.scrollTop;
   const d = DATA[state.cur];
-  const total = d.logs.reduce(function(n, g){ return n + g.events.length; }, 0);
+  const parMode = !!(d.par && d.par.type);
+  if (parMode) parInitState(state.cur);
+  dockEl.classList.toggle('par-mode', parMode);
+  const total = logsOf(d).reduce(function(n, g){ return n + g.events.length; }, 0);
   document.getElementById('tabReview').classList.toggle('active', state.tab === 'review');
   document.getElementById('tabLogs').classList.toggle('active', state.tab === 'logs');
   document.getElementById('tabReview').setAttribute('aria-selected', state.tab === 'review');
   document.getElementById('tabLogs').setAttribute('aria-selected', state.tab === 'logs');
   document.getElementById('logCount').textContent = total;
   if (state.tab === 'review') {
-    paneEl.innerHTML = renderReview(d);
-    footEl.classList.remove('hidden');
-    const batchBtn = d.fixableAdvisories >= 2
-      ? '<button class="btn primary wide" type="button" data-action="fix-all">✎ 修复全部建议（' + d.fixableAdvisories + ' 条）</button>'
-      : '';
-    const canAutoUpdate = Array.isArray(d.branchUpdates) && d.branchUpdates.length > 0;
-    const trueConflict = d.mergeability === 'conflicting' && !canAutoUpdate;
-    const branchBtn = canAutoUpdate && !d.readOnly && !d.running
-      ? '<button class="btn primary wide" type="button" data-action="update-branch">↻ 更新分支</button>'
-      : '';
-    const localActionAllowed = { 'local-restart':1, 'local-refresh':1 };
-    const buttonsHtml = (d.buttons || []).filter(function(b){ return !d.local || localActionAllowed[b.action]; }).map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '"' + (b.disabled ? ' disabled aria-disabled="true"' : '') + '>' + esc(b.label) + '</button>'; }).join('');
-    footEl.innerHTML = (d.local ? '' : batchBtn + branchBtn) + buttonsHtml;
+    if (parMode) {
+      const reviewD = Object.assign({}, DATA.passed, d, { allowAdvisoryFix: false, badge: { tone:'blue', text:'并行编队演示' } });
+      const sepOpen = '<div style="margin-top:16px;padding-top:12px;border-top:2px dashed var(--amber-bd)">' +
+        '<div class="par-sec-sub" style="margin-bottom:6px">以下为并行编队区块（位于代码审查内容最后，同一滚动窗口上下查看）</div>';
+      paneEl.innerHTML = renderReview(reviewD) + sepOpen + renderPar(d) + '</div>';
+      const ps = parInitState(state.cur);
+      const parHtml = parButtons(d, ps);
+      const parActions = {};
+      parHtml.replace(/data-action="([^"]+)"/g, function(m, a){ parActions[a] = 1; return m; });
+      const batchBtn = d.fixableAdvisories >= 2
+        ? '<button class="btn primary wide" type="button" data-action="fix-all">✎ 修复全部建议（' + d.fixableAdvisories + ' 条）</button>'
+        : '';
+      const canAutoUpdate = Array.isArray(d.branchUpdates) && d.branchUpdates.length > 0;
+      const branchBtn = canAutoUpdate && !d.readOnly && !d.running
+        ? '<button class="btn primary wide" type="button" data-action="update-branch">↻ 更新分支</button>'
+        : '';
+      const localActionAllowed = { 'local-restart':1, 'local-refresh':1 };
+      const buttonsHtml = (d.buttons || []).filter(function(b){
+        const act = b.action || 'demo';
+        if (act.indexOf('par-') === 0 || parActions[act]) return false;
+        return !d.local || !!localActionAllowed[b.action];
+      }).map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '"' + (b.disabled ? ' disabled aria-disabled="true"' : '') + '>' + esc(b.label) + '</button>'; }).join('');
+      footEl.classList.remove('hidden');
+      footEl.innerHTML = (d.local ? '' : batchBtn + branchBtn) + buttonsHtml + parHtml;
+    } else {
+      paneEl.innerHTML = renderReview(d);
+      footEl.classList.remove('hidden');
+      const batchBtn = d.fixableAdvisories >= 2
+        ? '<button class="btn primary wide" type="button" data-action="fix-all">✎ 修复全部建议（' + d.fixableAdvisories + ' 条）</button>'
+        : '';
+      const canAutoUpdate = Array.isArray(d.branchUpdates) && d.branchUpdates.length > 0;
+      const trueConflict = d.mergeability === 'conflicting' && !canAutoUpdate;
+      const branchBtn = canAutoUpdate && !d.readOnly && !d.running
+        ? '<button class="btn primary wide" type="button" data-action="update-branch">↻ 更新分支</button>'
+        : '';
+      const localActionAllowed = { 'local-restart':1, 'local-refresh':1 };
+      const buttonsHtml = (d.buttons || []).filter(function(b){ return !d.local || localActionAllowed[b.action]; }).map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '"' + (b.disabled ? ' disabled aria-disabled="true"' : '') + '>' + esc(b.label) + '</button>'; }).join('');
+      footEl.innerHTML = (d.local ? '' : batchBtn + branchBtn) + buttonsHtml;
+    }
   } else {
     paneEl.innerHTML = renderLogs(d);
     footEl.classList.add('hidden');
     footEl.innerHTML = '';
   }
-  paneEl.scrollTop = 0;
+  if (parMode && state.tab === 'review' && state.lastSc === state.cur && state.lastTab === 'review') {
+    paneEl.scrollTop = keepScrollTop;
+  } else {
+    paneEl.scrollTop = 0;
+  }
+  state.lastSc = state.cur;
+  state.lastTab = state.tab;
   renderSide(d);
   renderBar();
 }
@@ -2590,6 +3983,11 @@ document.addEventListener('click', function(e){
   const t = e.target.closest ? e.target.closest('[data-sc],[data-tab],[data-card],[data-tech],[data-all],[data-sort],[data-action],[data-discussion-action],[data-fix],[data-modal],[data-branch-modal],#themeBtn') : null;
   if (!t) return;
   const d = DATA[state.cur];
+  if (t.dataset.action && t.dataset.action.indexOf('par-') === 0) {
+    if (t.disabled) return;
+    handleParAction(t.dataset.action, t, d);
+    return;
+  }
   if (d.local && t.dataset.action === 'local-restart') { showToast('原型演示：重新审查当前本地工作区（只读演示，不调用真实模型）'); return; }
   if (d.local && t.dataset.action === 'local-refresh') { showToast('原型演示：已刷新本地审查状态（只读演示）'); return; }
   if (d.local && t.dataset.action === 'settings') { showToast('原型演示：模型设置复用共享 ModelSettings 面板'); return; }
@@ -2599,7 +3997,7 @@ document.addEventListener('click', function(e){
     themeBtn.textContent = dark ? '深色预览' : '浅色预览';
     return;
   }
-  if (t.dataset.sc) { closeFixModal(); closeBranchModal(); clearRetryTimers(); state.cur = t.dataset.sc; state.openTech.clear(); state.collapsed.clear(); render(); return; }
+  if (t.dataset.sc) { closeFixModal(); closeBranchModal(); clearRetryTimers(); if (String(t.dataset.sc).indexOf('par-') === 0) parReset(t.dataset.sc); state.cur = t.dataset.sc; state.openTech.clear(); state.collapsed.clear(); render(); return; }
   if (t.dataset.tab) { closeFixModal(); closeBranchModal(); clearRetryTimers(); state.tab = t.dataset.tab; render(); return; }
   if (t.dataset.card) {
     const k = t.dataset.card;
@@ -6253,6 +7651,7 @@ renderAll();
   <button class="ut-tab" type="button" data-mode="flow" data-flow="discussion"><b>④ PR 讨论修复</b><small>待处理 → 修复 → 复审回复</small></button>
   <button class="ut-tab" type="button" data-mode="flow" data-flow="branch"><b>⑤ 分支冲突与更新</b><small>更新分支 / 本地解冲突</small></button>
   <button class="ut-tab" type="button" data-mode="flow" data-flow="retry"><b>⑥ 失败重试与重新推送</b><small>推送 / 复审 / 手动修复重试</small></button>
+  <button class="ut-tab" type="button" data-mode="flow" data-flow="parallel"><b>⑦ 并行编队</b><small>多 PR / 分片审查 / 隔离修复</small></button>
   <button class="ut-tab" type="button" data-mode="proto" data-proto="main"><b>常规原型 · 主原型</b><small>会话内嵌三分区 + 模型/回退</small></button>
   <button class="ut-tab" type="button" data-mode="proto" data-proto="ci"><b>常规原型 · CI 修复</b><small>检查失败自动修复</small></button>
 </div>
@@ -6355,9 +7754,24 @@ renderAll();
           ['manual_review_retry_passed','重试通过']
         ]}
       ]
+    },
+    parallel: {
+      title: '场景 ⑦ · 并行编队（v3.10.0）',
+      desc: '多 PR 外层并行（并发上限 4、429 冷却）、单 PR 只读分片审查与降级/回退、隔离单元并行修复与集中集成（模拟复审/单次推送）；集成冲突时不推送、不提交、不复审、不自动合并。',
+      subs: [
+        { name:'多 PR 并行审查', steps:[
+          ['par-batch','多 PR 编队（并发上限 4 · 429 冷却）']
+        ]},
+        { name:'单 PR 只读分片', steps:[
+          ['par-review','4/4 分片完成 · 聚合结论'], ['par-review-degraded','分片降级 · 部分结果/回退']
+        ]},
+        { name:'隔离修复与集中集成', steps:[
+          ['par-fix','隔离单元修复'], ['par-integrate','集中集成 · 模拟复审/推送'], ['par-conflict','集成冲突 · 不推送 / 不复审']
+        ]}
+      ]
     }
   };
-  var ORDER = ['auto','fixblock','advisory','discussion','branch','retry'];
+  var ORDER = ['auto','fixblock','advisory','discussion','branch','retry','parallel'];
   var current = { mode:'catalog', flow:'auto', sub:0, step:0, proto:'rounds' };
   var playTimer = null;
   function stopPlay(){ if (playTimer) { clearInterval(playTimer); playTimer = null; } }

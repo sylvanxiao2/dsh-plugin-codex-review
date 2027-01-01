@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const ReactDOM = require('react-dom');
     const h = React.createElement;
-    const { useState, useEffect, useLayoutEffect, useCallback, useRef } = React;
+    const { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } = React;
 
     const STATUS_META = {
       running: { label: '运行中', color: '#f59e0b' },
@@ -20,6 +20,33 @@ window.__ModuleLoader__.load({
       interrupted: { label: '已中断', color: '#9ca3af' },
       push_failed: { label: '推送失败', color: '#ef4444' },
     };
+
+    // PR discussion snapshot helpers. `state`/`auto` envelopes carry the
+    // persisted discussion snapshot at the top level; an absent field means
+    // the caller must keep the previous discussion state, while an explicit
+    // null clears it (for example after switching to a PR with none).
+    function discussionFromEnvelope(data) {
+      if (!data || typeof data !== 'object') return undefined;
+      if (!Object.prototype.hasOwnProperty.call(data, 'discussion')) return undefined;
+      return data.discussion || null;
+    }
+
+    // Default tab: running → 修复中; done/partial/failed → 修复后; otherwise 修复前.
+    // A manual choice always wins and is intentionally not cleared by polling.
+    function discussionCategoryFor(status, choice) {
+      if (choice) return choice;
+      const value = status === undefined || status === null ? '' : String(status);
+      if (value === 'running') return 'during';
+      if (value === 'done' || value === 'partial' || value === 'failed') return 'after';
+      return 'before';
+    }
+
+    // null means the snapshot has not been read yet (threads missing/null);
+    // an array means it was read (possibly empty). Never conflate the two.
+    function normalizeDiscussionThreads(state) {
+      if (!state || !Array.isArray(state.threads)) return null;
+      return state.threads.filter((thread) => thread && thread.id && !thread.isResolved);
+    }
 
     const SEVERITY_COLOR = {
       blocker: '#dc2626',
@@ -1772,7 +1799,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function prApi(action, target, modelSelection, extra) {
+      async function prApiEnvelope(action, target, modelSelection, extra) {
         const payload = Object.assign({ action }, extra || {});
         if (target) payload.url = target;
         if (modelSelection) payload.modelSelection = modelSelection;
@@ -1797,7 +1824,12 @@ window.__ModuleLoader__.load({
           const message = data && data.error && data.error.message;
           throw new Error(message || ('PR 审查服务请求失败（HTTP ' + response.status + '）'));
         }
-        return data.snapshot || null;
+        return data;
+      }
+
+      async function prApi(action, target, modelSelection, extra, returnEnvelope) {
+        const data = await prApiEnvelope(action, target, modelSelection, extra);
+        return returnEnvelope === true ? data : (data.snapshot || null);
       }
 
       async function prApiData(action, extra) {
@@ -1853,6 +1885,34 @@ window.__ModuleLoader__.load({
         const snapshot = data.snapshot || null;
         if (snapshot && data.discussion !== undefined) snapshot.discussion = data.discussion;
         return snapshot;
+      }
+
+      // Same-origin control plane for the parallel formation. Disabled by
+      // default; polling errors stay silent so a missing/closed parallel API
+      // never affects the existing single-agent dock.
+      async function parallelApi(action, body) {
+        let response;
+        try {
+          response = await fetch('/codex-review/parallel-api', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(Object.assign({}, body || {}, { action })),
+          });
+        } catch {
+          throw new Error('无法连接 DSH 的并行编队服务。');
+        }
+        let data = null;
+        try {
+          data = await response.json();
+        } catch {
+          // Handled below with a status error.
+        }
+        if (!response.ok || !data || data.ok !== true) {
+          const message = data && data.error && data.error.message;
+          throw new Error(message || ('并行编队服务请求失败（HTTP ' + response.status + '）'));
+        }
+        return data;
       }
 
       // `embedded` renders the very same review panel inside the right sidebar
@@ -2946,7 +3006,7 @@ window.__ModuleLoader__.load({
 
       // Prototype-faithful dock panel. The legacy PrPanel is a settings-heavy
       // overlay; inside a 372px permanent column it collapses into a cramped
-      // form. This compact view follows docs/PR审查面板内嵌原型.html: status
+      // form. This compact view follows the current PR dock panel design in docs/原型.html: status
       // header, source, four-step progress, issue list, actions and real logs.
       // Theme-adaptive palette. Every surface, border, text and state color is
       // derived from DSH's light/dark aliases so the embedded card follows the
@@ -3110,6 +3170,881 @@ window.__ModuleLoader__.load({
         return order === 'asc' ? list : list.reverse();
       }
 
+      // ---- Parallel formation section (production Dock, opt-in via /parallel-api status) ----
+      const PARALLEL_POLL_MS = 1500;
+      const PARALLEL_STATUS_LABEL = {
+        queued: '排队中', running: '运行中', cooldown: '429 冷却中',
+        integrating: '集中集成中', applying: '串行应用中', applied: '已应用（未提交）',
+        testing: '完整测试中', test_failed: '完整测试未通过',
+        committed: '已单一提交（未推送）', pushing: '推送中',
+        pushed: '已推送，等待独立复审', push_failed: '推送失败（未推送）',
+        reviewing: '独立只读复审中', reviewed: '复审未再报告',
+        partial: '部分结果 · 未完成', completed: '流程完成', failed: '失败',
+        cancelled: '已取消 · 无结论', pending: '待集成', conflict: '集成冲突',
+        incomplete: '不完整 · 未形成结论', clean: '审查结论：clean',
+        issues_found: '审查结论：发现阻塞问题',
+      };
+      function parallelObj(v) {
+        return v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+      }
+      function parallelItemKind(obj) {
+        const o = parallelObj(obj);
+        if (!o || o.kind === 'lock') return null;
+        if (o.batchId && !o.reviewId && !o.fixRunId) return 'batch';
+        if (o.reviewId && !o.batchId && !o.fixRunId) return 'review';
+        if (o.fixRunId && !o.batchId && !o.reviewId) return 'fix';
+        if (Array.isArray(o.items) && !Array.isArray(o.shards) && !Array.isArray(o.units)) return 'batch';
+        if (Array.isArray(o.shards) && !Array.isArray(o.items)) return 'review';
+        if (Array.isArray(o.units) && !Array.isArray(o.items)) return 'fix';
+        return null;
+      }
+      function parallelHasRun(data) {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+        const kindOf = (v) => {
+          if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+          if (v.batchId && !v.reviewId && !v.fixRunId) return 'batch';
+          if (v.reviewId && !v.batchId && !v.fixRunId) return 'review';
+          if (v.fixRunId && !v.batchId && !v.reviewId) return 'fix';
+          if (Array.isArray(v.items)) return 'batch';
+          if (Array.isArray(v.shards)) return 'review';
+          if (Array.isArray(v.units)) return 'fix';
+          return null;
+        };
+        const singles = [data.parallelBatch, data.parallelReview, data.parallelFix, data.batch, data.review, data.fix];
+        const pools = singles.reduce((acc, s) => acc.concat(Array.isArray(s) ? s : [s]), [])
+          .concat(Array.isArray(data.batches) ? data.batches : [])
+          .concat(Array.isArray(data.reviews) ? data.reviews : [])
+          .concat(Array.isArray(data.fixes) ? data.fixes : []);
+        return pools.some((cand) => kindOf(cand) !== null);
+      }
+      function parallelLabel(status, fallback) {
+        return PARALLEL_STATUS_LABEL[String(status || '')] || String(status || fallback || '未知状态');
+      }
+      function parallelTone(status) {
+        const s = String(status || '');
+        if (['completed', 'clean', 'reviewed'].includes(s)) return 'green';
+        if (['failed', 'partial', 'conflict', 'test_failed', 'push_failed', 'incomplete', 'issues_found'].includes(s)) return 'red';
+        if (['cancelled', 'pending', 'queued'].includes(s)) return 'gray';
+        if (['cooldown'].includes(s)) return 'amber';
+        return 'blue';
+      }
+      function parallelErrorText(err) {
+        if (!err) return '';
+        return err.message ? String(err.message) : (err.code ? String(err.code) : String(err));
+      }
+      function parallelCooldownText(until) {
+        const target = Number(until);
+        if (!Number.isFinite(target) || target <= 0) return '';
+        const left = Math.max(0, Math.ceil((target - Date.now()) / 1000));
+        return `429 冷却约 ${left}s`;
+      }
+      function parallelShort(value) {
+        return String(value || '').replace(/^.*[/\\]/, '').slice(0, 28);
+      }
+      function parallelFieldText(value, max) {
+        const text = String(value || '').trim();
+        const cap = max || 140;
+        return text.length > cap ? text.slice(0, cap) + '…' : text;
+      }
+      function isParallelTerminalStatus(status) {
+        return ['completed', 'partial', 'failed', 'cancelled'].includes(String(status || ''));
+      }
+      function parallelTimeOf(item) {
+        const o = parallelObj(item);
+        if (!o) return 0;
+        for (const key of ['finishedAtMs', 'updatedAtMs', 'createdAtMs']) {
+          if (typeof o[key] === 'number' && Number.isFinite(o[key])) return o[key];
+        }
+        for (const key of ['finishedAt', 'updatedAt', 'createdAt']) {
+          if (o[key]) {
+            const parsed = Date.parse(o[key]);
+            if (Number.isFinite(parsed)) return parsed;
+          }
+        }
+        return 0;
+      }
+      function parallelSectionMeta(data) {
+        const x = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+        const pickKind = (kind, singles, arrays) => {
+          const candidates = [];
+          const collect = (value) => {
+            if (parallelItemKind(value) === kind) candidates.push(parallelObj(value));
+          };
+          for (const s of singles) collect(s);
+          for (const arr of arrays) {
+            if (!Array.isArray(arr)) continue;
+            for (const item of arr) collect(item);
+          }
+          // Prefer non-terminal (running/queued) over finished records, then newest timestamp;
+          // keep original collection order on exact ties (Array.prototype.sort is stable).
+          candidates.sort((a, b) => {
+            const ta = isParallelTerminalStatus(a.status);
+            const tb = isParallelTerminalStatus(b.status);
+            if (ta !== tb) return ta ? 1 : -1;
+            return parallelTimeOf(b) - parallelTimeOf(a);
+          });
+          return candidates.length ? candidates[0] : null;
+        };
+        const onlyKind = (arr, kind) => (Array.isArray(arr) ? arr.filter((i) => parallelItemKind(i) === kind) : []);
+        const batch = pickKind('batch', [x.parallelBatch, x.batch], [x.batches, x.reviews, x.fixes]);
+        const review = pickKind('review', [x.parallelReview, x.review], [x.reviews, x.batches, x.fixes]);
+        const fix = pickKind('fix', [x.parallelFix, x.fix], [x.fixes, x.reviews, x.batches]);
+        return {
+          batch,
+          review,
+          fix,
+          effective: parallelObj(x.scheduler) || parallelObj(batch && batch.effective) || null,
+          batches: onlyKind(x.batches, 'batch'),
+          reviews: onlyKind(x.reviews, 'review'),
+          fixes: onlyKind(x.fixes, 'fix'),
+        };
+      }
+      function normalizeParallelStatusData(rawData) {
+        const meta = parallelSectionMeta(rawData);
+        return {
+          parallelBatch: meta.batch,
+          parallelReview: meta.review,
+          parallelFix: meta.fix,
+          batch: meta.batch,
+          review: meta.review,
+          fix: meta.fix,
+          batches: meta.batches,
+          reviews: meta.reviews,
+          fixes: meta.fixes,
+          scheduler: parallelObj(rawData && rawData.scheduler) || meta.effective || null,
+        };
+      }
+      function integStatusOf(fix) {
+        const integ = fix && parallelObj(fix.integration);
+        return String((integ && integ.status) || 'pending');
+      }
+      function parallelItemMatchesPr(item, prUrl) {
+        const obj = parallelObj(item);
+        if (!obj || !prUrl) return true;
+        const target = String(prUrl || '').trim();
+        const normTarget = typeof normalizePrUrl === 'function' ? normalizePrUrl(target) : target;
+        const matchRef = (ref) => {
+          const s = String(ref || '').trim();
+          if (!s) return false;
+          const norm = typeof normalizePrUrl === 'function' ? normalizePrUrl(s) : s;
+          return norm === normTarget || s === target;
+        };
+        if (Array.isArray(obj.items) && obj.items.length > 0) {
+          const itemRefs = [];
+          obj.items.forEach((it) => {
+            if (it && typeof it.prRef === 'string' && it.prRef.trim()) itemRefs.push(it.prRef);
+            if (it && typeof it.prUrl === 'string' && it.prUrl.trim()) itemRefs.push(it.prUrl);
+          });
+          if (itemRefs.length) return itemRefs.some(matchRef);
+        }
+        const refs = [obj.prRef, obj.prUrl].filter((r) => typeof r === 'string' && r.trim());
+        if (!refs.length) return false;
+        return refs.some(matchRef);
+      }
+      function scopeParallelDataToPr(data, prUrl) {
+        const meta = parallelSectionMeta(data);
+        const batches = meta.batches.filter((b) => parallelItemMatchesPr(b, prUrl));
+        const reviews = meta.reviews.filter((r) => parallelItemMatchesPr(r, prUrl));
+        const fixes = meta.fixes.filter((f) => parallelItemMatchesPr(f, prUrl));
+        const batch = meta.batch && parallelItemMatchesPr(meta.batch, prUrl) ? meta.batch : null;
+        const review = meta.review && parallelItemMatchesPr(meta.review, prUrl) ? meta.review : null;
+        const fix = meta.fix && parallelItemMatchesPr(meta.fix, prUrl) ? meta.fix : null;
+        return normalizeParallelStatusData({
+          parallelBatch: batch,
+          parallelReview: review,
+          parallelFix: fix,
+          batches,
+          reviews,
+          fixes,
+          scheduler: meta.effective,
+        });
+      }
+
+      function CodexReviewParallelSection(props) {
+        const [parWorkers, setParWorkers] = useState(4);
+        const data = props && props.data;
+        const notice = props && typeof props.notice === 'string' ? props.notice.trim() : '';
+        const prUrl = String((props && props.prUrl) || '');
+        const isLocal = Boolean(props && props.isLocal);
+        const prRefsInput = Array.isArray(props && props.prRefs) ? props.prRefs : [];
+        const busy = props && props.busy ? String(props.busy) : '';
+        const onAction = typeof (props && props.onAction) === 'function' ? props.onAction : () => {};
+        const active = parallelSectionMeta(data);
+        const { batch, review, fix, effective } = active;
+        const monoFont = typeof DOCK_MONO !== 'undefined' ? DOCK_MONO : 'ui-monospace, monospace';
+        const wrapText = { overflowWrap: 'anywhere', wordBreak: 'break-word', minWidth: 0 };
+        const badgeBorder = (tone) => {
+          const color = tone === 'blue' ? DOCK_C.accent : tone === 'green' ? DOCK_C.green
+            : tone === 'amber' ? DOCK_C.amber : tone === 'red' ? DOCK_C.red : DOCK_C.line;
+          return dockTint(color, 38, DOCK_C.line);
+        };
+        const leftBarColor = (tone) => {
+          if (tone === 'blue') return DOCK_C.accent;
+          if (tone === 'green') return DOCK_C.green;
+          if (tone === 'amber') return DOCK_C.amber;
+          if (tone === 'red') return DOCK_C.red;
+          return DOCK_C.dim;
+        };
+        const parTag = (label, tone, opts) => {
+          const palette = DOCK_BADGE[tone || 'gray'];
+          const plain = !tone || tone === 'gray';
+          return h('span', {
+            key: opts && opts.key,
+            style: {
+              display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%',
+              fontSize: (opts && opts.mono) ? 9.5 : 10, lineHeight: 1.45,
+              padding: '3px 7px', borderRadius: 6,
+              background: palette && !plain ? palette.bg : DOCK_C.panel,
+              border: `1px solid ${tone && !plain ? badgeBorder(tone) : DOCK_C.line}`,
+              color: palette && !plain ? palette.fg : DOCK_C.muted,
+              fontWeight: (opts && opts.ro) ? 700 : 500,
+              fontFamily: (opts && opts.mono) ? monoFont : 'inherit',
+              whiteSpace: 'normal', overflowWrap: 'anywhere', wordBreak: 'break-word', minWidth: 0,
+            },
+          }, label);
+        };
+        const guardBox = (tone, icon, title, text, attrs) => {
+          const palette = DOCK_BADGE[tone] || DOCK_BADGE.blue;
+          return h('div', {
+            ...(attrs || {}),
+            style: {
+              display: 'flex', alignItems: 'flex-start', gap: 6, flexWrap: 'wrap',
+              border: `1px solid ${badgeBorder(tone)}`, background: palette.bg,
+              borderRadius: 9, padding: '8px 9px', marginBottom: 10,
+              fontSize: 11, lineHeight: 1.55, color: DOCK_C.muted, minWidth: 0, ...wrapText,
+            },
+          },
+            h('span', { style: { flex: 'none', fontWeight: 700, color: palette.fg, lineHeight: 1.55 } }, icon),
+            h('span', { style: { flex: '1 1 160px', minWidth: 0, ...wrapText } },
+              title ? h('b', { style: { color: palette.fg } }, title) : null, text));
+        };
+        const errBox = (obj, prefix) => {
+          const code = obj && obj.code ? String(obj.code) : '';
+          const msg = obj && obj.message ? parallelFieldText(obj.message, 180) : '';
+          if (!code && !msg) return null;
+          return h('div', {
+            'data-codex-review-parallel-error': code || 'true',
+            style: {
+              marginTop: 5, padding: '6px 7px', border: `1px solid ${badgeBorder('red')}`,
+              background: DOCK_BADGE.red.bg, borderRadius: 6, fontSize: 10.5, lineHeight: 1.5,
+              color: DOCK_C.redText, ...wrapText,
+            },
+          }, `✕ ${prefix || '错误'}${code ? ' [' + code + ']' : ''}${msg ? '：' + msg : ''}`);
+        };
+        const coolBox = (until, workerIndex, attempts) => {
+          const target = Number(until);
+          if (!Number.isFinite(target) || target <= 0) return null;
+          const left = Math.max(0, Math.ceil((target - Date.now()) / 1000));
+          return h('div', {
+            'data-codex-review-parallel-cooldown': '429',
+            'data-cooldown': '429',
+            style: {
+              display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 6px',
+              marginTop: 7, padding: '6px 7px', border: `1px dashed ${badgeBorder('amber')}`,
+              background: DOCK_BADGE.amber.bg, borderRadius: 7, fontSize: 10, lineHeight: 1.5,
+              color: DOCK_C.muted, minWidth: 0, ...wrapText,
+            },
+          },
+            h('b', { style: { color: DOCK_C.amberText } }, '429 冷却中'),
+            h('span', null, `worker ${workerIndex !== undefined && workerIndex !== null && workerIndex >= 0 ? workerIndex : '—'} · attempts=${attempts !== undefined ? attempts : '—'} · 剩余 ${left}s 后可重试`));
+        };
+        const btn = (action, label, params, disabled, title) => h('button', {
+          key: `${action}:${label}`,
+          type: 'button',
+          'data-codex-review-parallel-action': action,
+          'data-busy': busy === action ? 'true' : 'false',
+          disabled: Boolean(disabled || busy),
+          title: title || (disabled ? '当前状态不可执行此操作' : label),
+          onClick: () => onAction(action, params),
+          style: {
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '4px 9px',
+            maxWidth: '100%', minWidth: 0, boxSizing: 'border-box',
+            borderRadius: 6, border: `1px solid ${disabled || busy ? DOCK_C.line : dockTint(DOCK_C.accent, 45, DOCK_C.line)}`,
+            background: disabled || busy ? DOCK_C.button : dockTint(DOCK_C.accent, 10, DOCK_C.panel),
+            color: disabled || busy ? DOCK_C.dim : DOCK_C.blueText,
+            fontSize: 10.5, fontWeight: 600, lineHeight: 1.5, fontFamily: 'inherit',
+            cursor: disabled || busy ? 'not-allowed' : 'pointer',
+            whiteSpace: 'normal', textAlign: 'center', overflowWrap: 'anywhere', wordBreak: 'break-word',
+            opacity: disabled || busy ? 0.65 : 1,
+          },
+        }, busy === action ? '提交中…' : label);
+        const panel = (key, title, sub, tone, ...children) => h('div', {
+          key,
+          style: {
+            border: `1px solid ${tone ? badgeBorder(tone) : DOCK_C.line}`, borderRadius: 10,
+            background: DOCK_C.panel, padding: 10, marginBottom: 10, minWidth: 0, ...wrapText,
+          },
+        },
+          h('div', {
+            style: {
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px 8px',
+              flexWrap: 'wrap', fontSize: 11.5, fontWeight: 700, color: DOCK_C.text, margin: '0 0 6px', lineHeight: 1.45,
+            },
+          },
+            h('span', null, title),
+            sub ? h('span', { style: { fontSize: 10, fontWeight: 400, color: DOCK_C.muted, ...wrapText } }, sub) : null),
+          ...children);
+        const actionsRow = (...buttons) => h('div', {
+          style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8, minWidth: 0 },
+        }, buttons);
+        const metaInfo = (text) => h('div', {
+          style: { fontSize: 10, color: DOCK_C.muted, lineHeight: 1.5, marginTop: 6, ...wrapText },
+        }, text);
+        const body = [];
+
+        if (batch) {
+          const items = Array.isArray(batch.items) ? batch.items : [];
+          const maxWorkers = Number(batch.maxWorkers || (effective && effective.maxWorkers) || 4) || 4;
+          const isCancelled = (i) => Boolean(i && (i.status === 'cancelled' || i.cancelled === true));
+          const running = items.filter((i) => i && !isCancelled(i) && (i.status === 'running' || i.status === 'cooldown')).length;
+          const clean = items.filter((i) => i && !isCancelled(i) && (i.status === 'clean' || i.status === 'completed')).length;
+          const failed = items.filter((i) => i && !isCancelled(i) && ['failed', 'partial', 'issues_found'].includes(String(i.status))).length;
+          const cancelled = items.filter(isCancelled).length;
+          const activeConcurrency = items.filter((i) => i && i.status === 'running' && !Number(i.cooldownUntil > Date.now())).length;
+          const effMax = effective && Number.isFinite(Number(effective.effectiveConcurrency))
+            ? Number(effective.effectiveConcurrency) : maxWorkers;
+          const effDisplay = activeConcurrency;
+          const batchAlert = failed > 0 || cancelled > 0 || batch.status === 'partial' || batch.status === 'failed';
+          const statCard = (tone, value, label, keyName) => {
+            const palette = DOCK_BADGE[tone] || { bg: DOCK_C.bg, fg: DOCK_C.text };
+            return h('div', {
+              key: `par-stat-${keyName}`,
+              'data-codex-review-parallel-stat': keyName,
+              'data-par-tone': tone,
+              style: {
+                border: `1px solid ${tone === 'gray' ? DOCK_C.line : badgeBorder(tone)}`,
+                borderRadius: 8, background: tone === 'gray' ? DOCK_C.bg : palette.bg,
+                padding: '7px 7px 6px', minWidth: 0, ...wrapText,
+              },
+            },
+              h('b', {
+                style: {
+                  display: 'block', fontSize: 14, lineHeight: 1.3, fontFamily: monoFont,
+                  color: tone === 'gray' ? DOCK_C.text : palette.fg, overflowWrap: 'anywhere',
+                },
+              }, String(value)),
+              h('span', { style: { display: 'block', fontSize: 10, lineHeight: 1.4, color: DOCK_C.muted, marginTop: 2, overflowWrap: 'anywhere' } }, label));
+          };
+          const stepTagTone = (item, label) => {
+            const st = String(item.status || '');
+            if (st === 'failed' || st === 'partial') return 'red';
+            if (st === 'completed' || st === 'clean') return 'green';
+            if (st === 'cancelled') return 'gray';
+            if (/审查中|运行中|冷却/.test(label)) return 'blue';
+            return 'gray';
+          };
+          body.push(h('div', {
+            key: 'par-batch',
+            'data-codex-review-parallel-block': 'batch',
+            'data-parallel-batch-status': String(batch.status || 'unknown'),
+            style: { marginBottom: 4, minWidth: 0, ...wrapText },
+          },
+            panel('batch-panel', '并行批次 · 外层调度', '外层并行编排', null,
+              h('div', {
+                style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 },
+              },
+                h('span', { style: { fontSize: 12, fontWeight: 700, color: DOCK_C.text } },
+                  `批次汇总：进行中 ${running} / 已通过 ${clean} / 需处理 ${failed} / 已取消 ${cancelled}`),
+                dockStatusPill(parallelTone(batch.status), parallelLabel(batch.status, '未知'))),
+              h('div', {
+                'data-codex-review-parallel-stats': 'four',
+                style: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6, marginBottom: 8 },
+              },
+                statCard('blue', running, '进行中（分片未齐）', 'running'),
+                statCard('green', clean, '审查结论通过（clean）', 'clean'),
+                statCard('red', failed, '需处理（失败隔离）', 'need'),
+                statCard('gray', cancelled, '已取消（不自动合并）', 'cancelled')),
+              h('div', {
+                'data-codex-review-parallel-concurrency': 'true',
+                style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 4, minWidth: 0 },
+              },
+                parTag(`并发上限 ${maxWorkers}`, 'blue', { ro: true }),
+                h('span', {
+                  'data-effective-concurrency': String(effDisplay),
+                  style: { display: 'inline-flex' },
+                }, parTag(`当前有效并发 ${effDisplay} / ${maxWorkers}`, activeConcurrency > 0 ? 'amber' : 'gray')),
+                parTag(`当前批次 ${items.length} 个 PR`),
+                parTag('每个 PR 独立子 Agent · 独立上下文'),
+                parTag('不自动合并', 'amber'),
+                parTag('失败不写成通过', 'red')),
+              h('div', { style: { fontSize: 10.5, lineHeight: 1.55, color: DOCK_C.muted, marginTop: 6, ...wrapText } },
+                `批次 ${parallelFieldText(batch.batchId, 60)}：单 PR 失败只隔离在该 PR，不影响其他 PR 的审查或已形成的结论。当前有效并发只统计正在执行的 PR（${activeConcurrency}，调度槽位上限 ${effMax}）；429 冷却中的 worker 与已取消 PR 不计入。`),
+              batchAlert ? h('div', {
+                'data-codex-review-parallel-batch-alert': 'partial',
+                style: { marginTop: 6, color: DOCK_C.amberText, fontSize: 10.5, fontWeight: 600, ...wrapText },
+              }, `部分完成 / 存在失败隔离（需处理 ${failed} · 已取消 ${cancelled}）；不写「全部通过」，不自动合并任何 PR。`) : null,
+              errBox(batch.error, '批次错误')),
+            h('div', {
+              style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8, minWidth: 0, marginBottom: 10 },
+            },
+              items.map((item, idx) => {
+                const st = String(item && item.status || 'unknown');
+                const itemCancelled = isCancelled(item);
+                const tone = itemCancelled ? 'gray'
+                  : st === 'cooldown' ? 'amber'
+                    : (st === 'completed' || st === 'clean') ? 'green'
+                      : (st === 'failed' || st === 'partial') ? 'red' : 'blue';
+                const coolTarget = Number(item && item.cooldownUntil);
+                const isCooling = !itemCancelled && Number.isFinite(coolTarget) && coolTarget > Date.now();
+                const shortHead = parallelShort(item && (item.headSha || item.snapshotHeadSha || item.head));
+                const note = item && (item.note || item.summary || (item.progress && typeof item.progress === 'string' ? item.progress : ''));
+                const fallbackNote = st === 'running' ? '子 Agent 正在独立上下文中执行审查，尚未返回最终结论。'
+                  : st === 'cooldown' || isCooling ? '触发 429 限流，当前 worker 冷却释放槽位，按顺序等待重试。'
+                    : st === 'failed' ? '该 PR 审查失败并隔离；失败不写成通过，不影响其他 PR。'
+                      : st === 'cancelled' ? '已取消 · 不自动合并，不影响其他 PR。'
+                        : st === 'completed' || st === 'clean' ? '审查流程已返回结论（详见审查结论；合并仍需用户手动确认）。'
+                          : '排队等待调度槽位；每个 PR 使用独立子 Agent。';
+                const stepLabels = [
+                  '独立子 Agent 已分配',
+                  isCooling ? '429 冷却等待重试' : `分片/审查${st === 'running' ? '执行中' : st === 'completed' || st === 'clean' ? '已返回' : st === 'cancelled' ? '已终止' : st === 'failed' ? '未通过' : '待执行'}`,
+                  st === 'completed' || st === 'clean' ? '结论已汇总（不自动合并）' : '结论未形成 · 不合并',
+                ];
+                const cancellable = ['queued', 'running', 'cooldown'].includes(st) && !itemCancelled;
+                return h('div', {
+                  key: `batch-item-${idx}`,
+                  'data-codex-review-parallel-item': String(item && item.prRef || idx),
+                  'data-codex-review-parallel-row': `batch-item-${idx}`,
+                  'data-parallel-item-status': st,
+                  'data-codex-review-parallel-card': 'pr',
+                  'data-pr-tone': tone,
+                  style: {
+                    border: `1px solid ${DOCK_C.line}`, borderLeft: `3px solid ${leftBarColor(tone)}`,
+                    borderRadius: 10, background: DOCK_C.panel, padding: '9px 10px', minWidth: 0, ...wrapText,
+                  },
+                },
+                  h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '5px 6px', flexWrap: 'wrap' } },
+                    h('span', { style: { fontSize: 12, fontWeight: 700, color: DOCK_C.text, fontFamily: monoFont, ...wrapText } },
+                      parallelFieldText(item && item.prRef, 80) || 'PR'),
+                    dockStatusPill(tone, isCooling ? '429 冷却中' : parallelLabel(st, '未知'))),
+                  h('div', { style: { fontSize: 10, color: DOCK_C.muted, marginTop: 4, lineHeight: 1.45, ...wrapText } },
+                    `head ${shortHead || '—'} · worker ${item && item.workerIndex !== undefined && item.workerIndex !== null && item.workerIndex >= 0 ? item.workerIndex : '—'} · agent ${item && item.agentId ? parallelFieldText(item.agentId, 32) : `PR 子 Agent（独立上下文）`}`),
+                  h('div', { style: { fontSize: 11, color: DOCK_C.text, marginTop: 5, lineHeight: 1.5, ...wrapText } },
+                    note ? parallelFieldText(note, 160) : fallbackNote),
+                  isCooling ? coolBox(coolTarget, item && item.workerIndex, item && item.attempts) : null,
+                  errBox(item && item.error, '失败原因'),
+                  h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 7 } },
+                    stepLabels.map((label, si) => parTag(`${tone === 'green' ? '✓ ' : st === 'failed' ? '✕ ' : '· '}${label}`, stepTagTone(item, label), { key: `step-${idx}-${si}` })),
+                    item && item.attempts !== undefined ? parTag(`尝试 ${item.attempts} 次`, 'gray') : null),
+                  h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 7 } },
+                    btn('cancel', '取消', { batchId: batch.batchId, prRef: item && item.prRef }, !cancellable),
+                    h('span', { style: { fontSize: 10, color: DOCK_C.muted, lineHeight: 1.45, flex: '1 1 140px', ...wrapText } },
+                      !cancellable ? (itemCancelled ? '已取消 · 不自动合并' : (st === 'completed' || st === 'clean') ? '已完成审查，不可取消；合并仍需用户确认' : '当前状态不可取消')
+                        : '取消只停止该 PR，不自动合并、不影响其他 PR / 批次')));
+              })),
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4, marginBottom: 10 } },
+              btn('batch.plan', '刷新/规划批次', { prRefs: items.map((i) => i && i.prRef).filter(Boolean), batchId: batch.batchId }, items.length === 0),
+              btn('cancel', '整批取消', { batchId: batch.batchId }, ['completed', 'partial', 'failed', 'cancelled'].includes(String(batch.status || '')))),
+            guardBox('amber', '!', '批次规则：', '不自动合并任何 PR；审查通过（clean）只是该 PR 的审查结论，合并仍需用户在 Forge 页面确认；失败 / 隔离不会写成通过。取消只更新本批次当前 PR 状态，不污染其他批次。', {
+              'data-codex-review-parallel-batch-rules': 'true',
+              style: {
+                display: 'flex', alignItems: 'flex-start', gap: 6, flexWrap: 'wrap',
+                border: `1px solid ${badgeBorder('amber')}`, background: DOCK_BADGE.amber.bg,
+                borderRadius: 9, padding: '8px 9px', marginBottom: 10,
+                fontSize: 11, lineHeight: 1.55, color: DOCK_C.muted, minWidth: 0, ...wrapText,
+              },
+            })));
+        }
+
+        if (review) {
+          const shards = Array.isArray(review.shards) ? review.shards : [];
+          const agg = review.aggregate || {};
+          const snap = review.snapshot || {};
+          const complete = Boolean(agg.complete) && String(review.status) === 'completed' && review.snapshotMatch !== false;
+          const degraded = ['partial', 'failed', 'cancelled'].includes(String(review.status)) || agg.complete === false || review.snapshotMatch === false;
+          const before = shards.reduce((n, s) => n + (Array.isArray(s && s.findings) ? s.findings.length : 0), 0);
+          const findings = Array.isArray(agg.findings) ? agg.findings : [];
+          const total = shards.length;
+          const doneCount = shards.filter((s) => s && s.status === 'completed').length;
+          const failedCount = shards.filter((s) => s && s.status === 'failed').length;
+          const runningCount = shards.filter((s) => s && s.status === 'running').length;
+          const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
+          const sevRank = { blocker: 5, critical: 5, high: 4, medium: 3, low: 2, info: 1 };
+          const sortedFindings = findings.slice().sort((a, b) => (sevRank[String(b && (b.severityMax || b.severity))] || 0) - (sevRank[String(a && (a.severityMax || a.severity))] || 0));
+          const highCount = sortedFindings.filter((f) => (sevRank[String(f && (f.severityMax || f.severity))] || 0) >= 4).length;
+          const topSev = sortedFindings.length ? String(sortedFindings[0].severityMax || sortedFindings[0].severity || '—') : '—';
+          const allSources = [...new Set(sortedFindings.flatMap((f) => Array.isArray(f && f.sources) ? f.sources : []))];
+          const secSub = String(review.status) === 'cancelled' ? '已取消 · 无结论'
+            : review.fallbackUsed ? `回退单 Agent · ${doneCount}/${total} 分片`
+              : failedCount > 0 ? `${doneCount} 完成 ${failedCount} 失败` : `${doneCount} 完成 ${Math.max(0, total - doneCount)} 运行中/待完成`;
+          body.push(h('div', {
+            key: 'par-review',
+            'data-codex-review-parallel-block': 'review',
+            'data-parallel-review-status': String(review.status || 'unknown'),
+            'data-parallel-aggregate-complete': complete ? 'true' : 'false',
+            style: { marginBottom: 4, minWidth: 0, ...wrapText },
+          },
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } },
+              h('span', { style: { fontWeight: 700, fontSize: 11.5, color: DOCK_C.text } }, '只读审查 · 分片并行'),
+              dockStatusPill(parallelTone(review.status), parallelLabel(review.status, '未知')),
+              review.fallbackUsed ? dockStatusPill('amber', '已回退单 Agent') : null),
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 8 } },
+              parTag('只读审查 · 不写代码', 'blue', { ro: true }),
+              parTag(`快照 ${parallelShort(snap.headSha) || '—'}`, 'gray', { mono: true }),
+              parTag(`模式 ${review.mode || 'sharded'} · 按文件组拆分`, 'gray'),
+              parTag('未完成不触发自动修复', 'amber'),
+              review.fallbackUsed ? parTag('fallbackUsed=true', 'amber') : parTag('全部完成且快照一致才形成审查结论', 'amber')),
+            guardBox(degraded || review.fallbackUsed ? 'amber' : complete ? 'blue' : 'amber', complete ? '✓' : '!',
+              degraded
+                ? (String(review.status) === 'cancelled' ? '已取消 · 无结论：' : '部分结果 · 审查未完成（非通过）：')
+                : review.fallbackUsed ? '已回退单 Agent 完整审查（fallbackUsed=true）：' : complete ? '聚合结论已生成：' : '分片审查进行中：',
+              String(review.status) === 'cancelled'
+                ? '分片审查已取消，无有效结论；不触发自动修复、不自动合并。'
+                : review.snapshotMatch === false ? '快照已漂移，旧分片结果不参与结论汇总，不判 clean、不代表通过。'
+                  : review.fallbackUsed ? '已改为单 Agent 全量审查；回退后以单 Agent 结果为准，旧分片仅作参考、不参与汇总；不触发自动修复、不合并。'
+                    : complete ? '仅表示分片只读审查结论已汇总（clean 与否见下方 verdict），不自动修复、不自动合并。'
+                      : `分片只读运行（${doneCount}/${total} 完成），未写代码、未提交、未推送；未齐前不形成审查结论。`,
+              { 'data-codex-review-parallel-degraded': degraded ? 'true' : 'false' }),
+            panel('review-panel', '只读审查分片', `${doneCount}/${total} 完成 · ${secSub}`, null,
+              h('div', { style: { fontSize: 12, fontWeight: 700, color: DOCK_C.text, marginBottom: 6 } },
+                `分片进度：${doneCount}/${total}${doneCount >= total && total > 0 ? ' 完成' : ' 完成（未齐）'}`),
+              h('div', {
+                'data-codex-review-parallel-progress': 'track',
+                style: { height: 5, borderRadius: 3, background: DOCK_C.button, marginTop: 4, marginBottom: 10, overflow: 'hidden' },
+              },
+                h('i', {
+                  'data-codex-review-parallel-progress-bar': 'true',
+                  style: { display: 'block', height: '100%', width: `${pct}%`, borderRadius: 3, background: DOCK_C.accent },
+                })),
+              h('div', {
+                style: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 5, marginBottom: 8 },
+              },
+                [['baseSha', parallelShort(snap.baseSha) || '—'], ['headSha', parallelShort(snap.headSha) || '—'],
+                  ['diffHash', parallelShort(snap.diffHash) || '—'], ['一致性', review.snapshotMatch === false ? '快照已漂移' : '所有有效分片基于同一冻结快照']].map(([k, v]) => h('div', {
+                    key: `snap-${k}`,
+                    style: { border: `1px solid ${DOCK_C.line}`, borderRadius: 7, background: DOCK_C.bg, padding: '5px 7px', fontSize: 9.5, lineHeight: 1.45, color: DOCK_C.muted, ...wrapText },
+                  }, h('b', { style: { display: 'block', fontWeight: 700, color: DOCK_C.muted } }, k), h('span', { style: { fontFamily: monoFont, color: DOCK_C.text } }, v)))),
+              review.fallbackReason ? h('div', { style: { fontSize: 10.5, color: DOCK_C.muted, marginBottom: 6, ...wrapText } }, `回退说明：${parallelFieldText(review.fallbackReason)}`) : null,
+              errBox(review.error, '审查错误'),
+              shards.map((shard, idx) => {
+                const st = String(shard && shard.status || 'unknown');
+                const shardTone = st === 'completed' ? 'green' : st === 'failed' ? 'red' : st === 'running' ? 'blue' : st === 'cancelled' ? 'gray' : parallelTone(st);
+                const borderColor = shardTone === 'green' ? badgeBorder('green') : shardTone === 'red' ? badgeBorder('red') : shardTone === 'blue' ? badgeBorder('blue') : DOCK_C.line;
+                const coverage = [shard && shard.file, shard && shard.startLine !== undefined ? `L${shard.startLine}-${shard.endLine ?? shard.startLine}` : '',
+                  shard && shard.kind ? String(shard.kind) : ''].filter(Boolean).join(' · ');
+                const shardFindings = Array.isArray(shard && shard.findings) ? shard.findings : [];
+                const shardCool = parallelCooldownText(shard && shard.cooldownUntil);
+                return h('div', {
+                  key: `shard-${idx}`,
+                  'data-codex-review-parallel-shard': String(shard && shard.shardId || idx),
+                  'data-codex-review-parallel-row': `shard-${idx}`,
+                  'data-parallel-shard-status': st,
+                  style: {
+                    border: `1px solid ${borderColor}`, borderRadius: 9, background: DOCK_C.bg,
+                    marginBottom: 7, minWidth: 0, overflow: 'hidden', ...wrapText,
+                  },
+                },
+                  h('div', {
+                    style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, padding: '8px 9px', background: DOCK_C.panel },
+                  },
+                    h('span', { style: { fontSize: 11.5, fontWeight: 700, color: DOCK_C.text, minWidth: 0, ...wrapText } },
+                      parallelFieldText(shard && (shard.title || shard.name || shard.shardId), 60) || `分片 ${idx + 1}`),
+                    coverage ? h('span', { style: { fontFamily: monoFont, fontSize: 9.5, color: DOCK_C.muted, minWidth: 0, ...wrapText } }, parallelFieldText(coverage, 90)) : null,
+                    h('span', { style: { marginLeft: 'auto', flex: 'none' } }, dockStatusPill(shardTone, parallelLabel(st, '未知')))),
+                  h('div', {
+                    style: { display: 'flex', flexWrap: 'wrap', gap: '3px 10px', fontSize: 10, color: DOCK_C.muted, padding: '0 9px 8px', background: DOCK_C.panel, lineHeight: 1.5, ...wrapText },
+                  },
+                    h('span', null, `worker ${shard && shard.workerIndex !== undefined && shard.workerIndex !== null && shard.workerIndex >= 0 ? shard.workerIndex : '—'}`),
+                    h('span', null, `尝试 ${shard && shard.attempts !== undefined ? shard.attempts : 0} 次`),
+                    h('span', null, st === 'completed' ? `问题数：返回 ${shardFindings.length} 条` : st === 'failed' ? '问题数：未返回（缺失）' : '问题数：待分片完成后汇总'),
+                    shardCool ? h('span', { style: { color: DOCK_C.amberText } }, shardCool) : null),
+                  (st === 'failed' || (st === 'completed' && shardFindings.length > 0) || st === 'running')
+                    ? h('div', { style: { padding: '8px 9px 9px', borderTop: `1px solid ${DOCK_C.lineSoft}`, background: DOCK_C.bg, ...wrapText } },
+                      errBox(shard && shard.error, '分片错误'),
+                      st === 'failed' ? h('div', { style: { fontSize: 10.5, color: DOCK_C.muted, marginTop: 5, ...wrapText } }, '可点击「重试失败分片」仅重跑失败分片，或「回退单 Agent 完整审查」；在此之前整体保持未完成，不判通过。') : null,
+                      st === 'running' ? h('div', { style: { fontSize: 10.5, color: DOCK_C.muted, ...wrapText } }, '分片运行中… 尚未返回发现；在全部完成且快照一致前不形成审查结论。') : null,
+                      st === 'completed' && shardFindings.length > 0
+                        ? h('ul', { style: { listStyle: 'none', margin: '4px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 4 } },
+                          shardFindings.slice(0, 5).map((f, fi) => h('li', {
+                            key: `sf-${idx}-${fi}`,
+                            style: { fontSize: 10, lineHeight: 1.5, padding: '5px 6px', border: `1px solid ${DOCK_C.lineSoft}`, borderRadius: 6, background: DOCK_C.panel, ...wrapText },
+                          },
+                            h('span', { style: { color: DOCK_C.amberText, fontWeight: 700, marginRight: 5 } }, String(f && (f.severity || f.severityMax) || 'info')),
+                            h('span', { style: { fontFamily: monoFont, fontSize: 9.5, color: DOCK_C.muted, marginRight: 5 } }, parallelFieldText(`${f && f.file || ''}${f && f.line ? ':' + f.line : ''}`, 60)),
+                            h('span', { style: { color: DOCK_C.text } }, parallelFieldText(f && (f.title || f.summary || f.message) || '发现问题', 120)))))
+                        : null)
+                    : errBox(shard && shard.error, '分片错误'));
+              })),
+            h('div', {
+              'data-codex-review-parallel-aggregate': 'true',
+              'data-parallel-verdict': String(agg.verdict || 'incomplete'),
+              style: {
+                border: `1px solid ${badgeBorder(complete ? (agg.verdict === 'clean' ? 'green' : 'amber') : 'amber')}`,
+                background: DOCK_BADGE[complete && agg.verdict === 'clean' ? 'green' : 'amber'].bg,
+                borderRadius: 9, padding: '9px 10px', marginTop: 8, minWidth: 0, ...wrapText,
+              },
+            },
+              h('div', { style: { fontSize: 11.5, fontWeight: 700, color: DOCK_C.text, lineHeight: 1.45, ...wrapText } },
+                complete ? `聚合结论：verdict ${agg.verdict || 'incomplete'}（去重前 ${before} → 去重后 ${findings.length} 条）`
+                  : `未形成可用聚合结论：去重前 ${before} → 去重后 ${findings.length} 条（仅供定位，不判 clean、不代表通过）`),
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 6px', marginTop: 5 } },
+                parTag(`aggregate.complete=${complete ? 'true' : 'false'}`, complete ? 'green' : 'red'),
+                parTag(`最高严重级：${topSev === '—' ? '—' : dockSeverityLabel(topSev)}`, 'amber'),
+                highCount > 0 ? parTag(`${highCount} 项高优`, 'amber') : null,
+                parTag(`去重前 ${before} 条 → 去重后 ${findings.length} 条`, 'gray'),
+                parTag(`verdict ${agg.verdict || 'incomplete'}`, complete ? 'blue' : 'red')),
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 5 } },
+                (allSources.length ? allSources : ['—']).slice(0, 12).map((src, si) => parTag(`来源 ${src}`, 'blue', { key: `src-${si}`, mono: true }))),
+              sortedFindings.length > 0 ? h('ul', { style: { listStyle: 'none', margin: '6px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 4 } },
+                sortedFindings.slice(0, 8).map((f, fi) => h('li', {
+                  key: `af-${fi}`,
+                  style: { fontSize: 10.5, lineHeight: 1.5, padding: '5px 6px', border: `1px solid ${DOCK_C.lineSoft}`, borderRadius: 6, background: DOCK_C.panel, ...wrapText },
+                },
+                  h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '3px 6px', alignItems: 'center' } },
+                    h('span', { style: { fontFamily: monoFont, fontSize: 9.5, color: DOCK_C.blueText, fontWeight: 700 } }, String(f && (f.id || f.dedupeKey) || `F-${fi + 1}`).slice(0, 18)),
+                    h('span', { style: { fontSize: 9.5, fontWeight: 700, color: DOCK_C.amberText } }, `最高严重级：${dockSeverityLabel(String(f && (f.severityMax || f.severity) || 'info'))}`),
+                    h('span', { style: { fontFamily: monoFont, fontSize: 9.5, color: DOCK_C.muted } }, parallelFieldText(`${f && f.file || ''}${f && f.line ? ':' + f.line : ''}`, 70)),
+                    (Array.isArray(f && f.sources) ? f.sources : []).slice(0, 4).map((src, si) => parTag(`来源 ${src}`, 'blue', { key: `afs-${si}`, mono: true }))),
+                  h('div', { style: { color: DOCK_C.text, marginTop: 2, ...wrapText } }, parallelFieldText(f && (f.title || f.summary || f.message) || '', 150))))) : null,
+              h('div', { style: { fontSize: 10, color: DOCK_C.muted, marginTop: 6, lineHeight: 1.5, ...wrapText } },
+                '聚合保留每条发现的最高严重级与全部来源分片；只有分片全部完成且快照一致才形成聚合结论，clean 也不代表已合并。')),
+            actionsRow(
+              btn('review.aggregate', '重试失败分片', { reviewId: review.reviewId, subAction: 'retryFailed' },
+                String(review.status) === 'cancelled' || review.fallbackUsed === true || !shards.some((s) => s && s.status === 'failed')),
+              btn('review.aggregate', '回退单 Agent 完整审查', { reviewId: review.reviewId, subAction: 'fallback' },
+                String(review.status) === 'cancelled' || review.fallbackUsed === true),
+              btn('review.aggregate', '触发聚合', { reviewId: review.reviewId, subAction: 'aggregate' },
+                String(review.status) === 'cancelled' || !shards.length || shards.some((s) => s && s.status !== 'completed')),
+              btn('cancel', '取消分片审查', { reviewId: review.reviewId },
+                ['completed', 'partial', 'failed', 'cancelled'].includes(String(review.status))))));
+        }
+
+        if (fix) {
+          const units = Array.isArray(fix.units) ? fix.units : [];
+          const integ = fix.integration || {};
+          const conf = Array.isArray(integ.conflictFiles) ? integ.conflictFiles : [];
+          const failedUnits = units.filter((u) => u && u.status === 'failed');
+          const doneUnits = units.filter((u) => u && ['completed', 'applied', 'done'].includes(String(u.status))).length;
+          const runningUnits = units.filter((u) => u && String(u.status) === 'running').length;
+          const reviewed = String(integ.status) === 'reviewed' && String(fix.status) === 'completed';
+          const blocked = ['conflict', 'test_failed', 'push_failed', 'failed'].includes(String(integ.status))
+            || ['partial', 'failed', 'push_failed', 'cancelled'].includes(String(fix.status));
+          const integStatus = String(integ.status || 'pending');
+          const steps = [
+            { key: 'applying', label: '串行应用', stateKey: 'applying', done: ['applied', 'committed', 'pushed', 'reviewing', 'reviewed'].includes(integStatus), active: integStatus === 'applying', detail: `顺序 ${(Array.isArray(integ.applyOrder) ? integ.applyOrder : []).join(' → ') || '—'} · 已应用 ${(Array.isArray(integ.appliedUnits) ? integ.appliedUnits : []).length}/${units.length} 个单元到集成工作区` },
+            { key: 'testing', label: '完整测试', stateKey: 'testing', done: ['committed', 'pushed', 'reviewing', 'reviewed'].includes(integStatus), active: integStatus === 'testing', detail: integStatus === 'test_failed' ? '完整测试未通过：未提交、未推送' : '全量测试命令验证集成改动' },
+            { key: 'committing', label: '单一集成提交', stateKey: 'committing', done: ['committed', 'pushed', 'reviewing', 'reviewed'].includes(integStatus), active: integStatus === 'committing', detail: integ.commitSha ? `提交 ${parallelShort(integ.commitSha)}（一个提交包含全部改动）` : '一个提交包含全部单元改动，不是分别推送各单元提交' },
+            { key: 'pushing', label: '普通 push 一次', stateKey: 'pushing', done: Boolean(integ.pushed) || integStatus === 'reviewed', active: integStatus === 'pushing', detail: `推送窗口 ${integ.pushWindow || 1} · 普通 push 次数 ${integ.pushAttempts || 0}（无 force、不自动合并）` },
+            { key: 'reviewing', label: '独立只读复审', stateKey: 'reviewing', done: reviewed, active: integStatus === 'reviewing', detail: reviewed ? `已完成（第 ${integ.reviewRound || 1} 轮），仅未再报告项可标已解决` : '未复审，不得标 resolved；复审通过前问题保持待复审' },
+          ];
+          body.push(h('div', {
+            key: 'par-fix',
+            'data-codex-review-parallel-block': 'fix',
+            'data-parallel-fix-status': String(fix.status || 'unknown'),
+            'data-parallel-integration-status': String(integ.status || 'pending'),
+            'data-parallel-pushed': integ.pushed === true ? 'true' : 'false',
+            'data-parallel-reviewed': reviewed ? 'true' : 'false',
+            style: { marginBottom: 4, minWidth: 0, ...wrapText },
+          },
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 6 } },
+              h('span', { style: { fontWeight: 700, fontSize: 11.5, color: DOCK_C.text } }, '隔离并行修复 · 集中集成'),
+              dockStatusPill(parallelTone(fix.status), parallelLabel(fix.status, '未知')),
+              fix.fallbackUsed ? dockStatusPill('amber', '改为串行修复') : null),
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 8 } },
+              parTag(fix.fallbackUsed ? '单一串行工作区 · 按序重放' : '隔离工作区 · 独占文件组', 'blue', { ro: true }),
+              parTag(`run ${parallelFieldText(fix.fixRunId, 32) || '—'}`, 'gray', { mono: true }),
+              parTag(`workers ${fix.maxWorkers || 4}（上限 8）`, 'gray'),
+              parTag(`计 1 轮 · 预算 ${fix.maxRoundsBudget || 10} 轮（已用 ${fix.roundsUsed || 1}）`, 'gray'),
+              parTag(integ.pushed ? '已推送 · 待复审/确认' : '尚未推送', 'amber')),
+            guardBox(blocked ? 'red' : reviewed ? 'green' : 'amber', blocked ? '✕' : reviewed ? '✓' : '!',
+              blocked ? '集成受阻 / 未通过：' : reviewed ? '独立复审通过（不自动合并）：' : '修复与集成受控说明：',
+              blocked ? '当前存在失败、冲突或取消状态；未通过前不写成通过、不标已解决。隔离现场保留，不自动解冲突，需人工处理或重试。'
+                : reviewed ? '独立只读复审完成；出现「待用户确认合并」，合并需由用户在 Forge 页面手动确认，插件不执行合并。'
+                  : `本轮计 1 轮 · 预算 ${fix.maxRoundsBudget || 10} 轮（已用 ${fix.roundsUsed || 1}）。单元完成不等于问题关闭；未集成、未推送、未复审前不显示问题关闭。`),
+            panel('fix-units-panel', '修复单元（独占文件组）', `${doneUnits}/${units.length} 单元完成 · ${runningUnits} 运行中 · ${failedUnits.length} 失败`, null,
+              units.map((unit, idx) => {
+                const st = String(unit && unit.status || 'unknown');
+                const uTone = st === 'failed' || st === 'partial' ? 'red'
+                  : st === 'running' ? 'blue'
+                    : (st === 'completed' || st === 'done') ? 'green'
+                      : st === 'cooldown' ? 'amber' : 'gray';
+                const files = Array.isArray(unit && unit.files) ? unit.files : [];
+                return h('div', {
+                  key: `unit-${idx}`,
+                  'data-codex-review-parallel-unit': String(unit && unit.unitId || idx),
+                  'data-codex-review-parallel-row': `unit-${idx}`,
+                  'data-parallel-unit-status': st,
+                  style: {
+                    border: `1px solid ${uTone === 'red' ? badgeBorder('red') : uTone === 'green' ? badgeBorder('green') : uTone === 'blue' ? badgeBorder('blue') : DOCK_C.line}`,
+                    borderLeft: `3px solid ${leftBarColor(uTone)}`,
+                    borderRadius: 10, background: DOCK_C.bg, padding: '9px 10px', marginBottom: 7, minWidth: 0, ...wrapText,
+                  },
+                },
+                  h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '5px 6px', flexWrap: 'wrap' } },
+                    h('span', { style: { fontFamily: monoFont, fontSize: 11.5, fontWeight: 700, color: DOCK_C.text, ...wrapText } },
+                      parallelFieldText(unit && unit.unitId, 60) || `单元 ${idx + 1}`,
+                      h('small', { style: { fontFamily: 'inherit', fontWeight: 600, color: DOCK_C.muted, marginLeft: 4, fontSize: 10.5 } },
+                        `独占 ${parallelFieldText(files[0] || '—', 36)}${files.length > 1 ? ` 等 ${files.length} 文件` : ''}`)),
+                    dockStatusPill(uTone, parallelLabel(st, '未知'))),
+                  h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, marginTop: 6, minWidth: 0 } },
+                    h('div', { style: { fontSize: 9.5, fontFamily: monoFont, lineHeight: 1.5, color: DOCK_C.muted, ...wrapText } },
+                      h('b', { style: { color: DOCK_C.muted, fontWeight: 600, fontFamily: 'inherit' } }, '独占文件 '),
+                      parallelFieldText(files.join('、') || '—', 140)),
+                    unit && (unit.worktreePath || unit.branch)
+                      ? h('div', { style: { fontSize: 9.5, fontFamily: monoFont, lineHeight: 1.5, color: DOCK_C.muted, ...wrapText } },
+                        h('b', { style: { fontWeight: 600, fontFamily: 'inherit' } }, unit.worktreePath ? 'worktree ' : 'branch '),
+                        parallelFieldText(unit.branch || parallelShort(unit.worktreePath), 110)) : null),
+                  h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 } },
+                    unit && unit.applyOrder !== undefined ? parTag(`顺序 ${unit.applyOrder}`, 'gray') : null,
+                    parTag(unit && unit.attempts !== undefined ? `尝试 ${unit.attempts} 次` : `重试 ${unit.retryCount || 0}`, 'gray'),
+                    Array.isArray(unit && unit.findingIds) && unit.findingIds.length
+                      ? parTag(`问题 ${unit.findingIds.map((f) => '#' + f).join('、')}`, 'blue') : null,
+                    parallelCooldownText(unit && unit.cooldownUntil) ? parTag(parallelCooldownText(unit.cooldownUntil), 'amber') : null),
+                  errBox(unit && unit.error, '单元错误'));
+              }),
+              h('div', { style: { fontSize: 10.5, color: DOCK_C.muted, marginTop: 6, lineHeight: 1.5, ...wrapText } },
+                failedUnits.length > 0 ? '存在失败单元：可仅重试失败单元或改为串行修复；不自动合并，未复审前不标已解决。' : '仅 open/still_open 阻塞项进入单元；单元完成不等于问题关闭。')),
+            panel('fix-pipe-panel', '集中集成流水线', `${integStatus === 'pending' ? '待集成' : parallelLabel(integStatus)} · 单一集成提交 ${parallelShort(integ.commitSha) || '无'}`, null,
+              h('div', {
+                'data-codex-review-parallel-integration': 'true',
+                'data-par-pipe': 'true',
+                style: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, minWidth: 0 },
+              },
+                steps.map((s, idx) => {
+                  const failedStep = (s.key === 'testing' && integStatus === 'test_failed') || (s.key === 'pushing' && integStatus === 'push_failed') || (s.key === 'applying' && integStatus === 'conflict');
+                  const iconBg = s.done ? DOCK_BADGE.green.bg : failedStep ? DOCK_BADGE.red.bg : s.active ? DOCK_BADGE.blue.bg : DOCK_C.panel;
+                  const iconFg = s.done ? DOCK_C.greenText : failedStep ? DOCK_C.redText : s.active ? DOCK_C.blueText : DOCK_C.muted;
+                  return h('div', {
+                    key: `pipe-${s.key}`,
+                    'data-codex-review-parallel-step': s.stateKey,
+                    'data-parallel-step-state': s.done ? 'done' : failedStep ? 'failed' : s.active ? 'active' : 'wait',
+                    style: {
+                      display: 'flex', gap: 7, alignItems: 'flex-start', minWidth: 0,
+                      border: `1px solid ${s.done ? badgeBorder('green') : failedStep ? badgeBorder('red') : s.active ? badgeBorder('blue') : DOCK_C.line}`,
+                      borderRadius: 8, background: failedStep ? DOCK_BADGE.red.bg : s.active ? DOCK_BADGE.blue.bg : DOCK_C.bg, padding: '7px 8px', ...wrapText,
+                    },
+                  },
+                    h('span', {
+                      style: {
+                        flex: 'none', width: 16, height: 16, borderRadius: '50%', display: 'inline-flex',
+                        alignItems: 'center', justifyContent: 'center', fontSize: 9.5, fontWeight: 700,
+                        background: iconBg, color: iconFg, lineHeight: 1, marginTop: 1,
+                      },
+                    }, s.done ? '✓' : failedStep ? '✕' : String(idx + 1)),
+                    h('div', { style: { flex: 1, minWidth: 0, ...wrapText } },
+                      h('div', { style: { fontSize: 11, fontWeight: 700, color: DOCK_C.text, lineHeight: 1.45, ...wrapText } }, s.label),
+                      h('div', { style: { fontSize: 10, lineHeight: 1.5, color: DOCK_C.muted, marginTop: 2, ...wrapText } }, s.detail)));
+                })),
+              metaInfo(`推送状态：${integ.pushed === true ? '已推送' : '未推送'} · 独立复审：${reviewed ? `已完成（第 ${integ.reviewRound || 1} 轮）` : '未复审，不得标 resolved'}${Array.isArray(integ.resolvedFindingIds) && integ.resolvedFindingIds.length ? ' · 已确认 ' + integ.resolvedFindingIds.map((f) => '#' + f).join('、') : ''}`)),
+            !blocked && reviewed ? h('div', {
+              'data-codex-review-parallel-merge-gate': 'awaiting-user',
+              style: { border: `1px solid ${badgeBorder('green')}`, background: DOCK_BADGE.green.bg, borderRadius: 9, padding: '9px 10px', marginBottom: 10, ...wrapText },
+            },
+              h('div', { style: { fontSize: 11.5, fontWeight: 700, color: DOCK_C.greenText, marginBottom: 3 } }, '✓ 待用户确认合并（不会自动合并）'),
+              h('div', { style: { fontSize: 10.5, lineHeight: 1.55, color: DOCK_C.muted, ...wrapText } }, '独立只读复审已完成；合并需由用户手动在 Forge 页面确认，本插件不执行合并，也没有自动合并开关。')) : null,
+            !integ.pushed && !blocked ? h('div', {
+              'data-codex-review-parallel-unpushed': 'true',
+              style: { border: `1px solid ${badgeBorder('amber')}`, background: DOCK_BADGE.amber.bg, borderRadius: 9, padding: '8px 10px', marginBottom: 10, fontSize: 10.5, color: DOCK_C.muted, ...wrapText },
+            }, h('b', { style: { color: DOCK_C.amberText } }, '未推送 / 未完成集成：'), '当前尚未完成普通 push 与独立只读复审；未推送、未复审不代表通过或已解决。') : null,
+            blocked ? h('div', {
+              'data-codex-review-parallel-conflict': 'true',
+              style: { border: `1px solid ${badgeBorder('red')}`, background: DOCK_BADGE.red.bg, borderRadius: 9, padding: '9px 10px', marginBottom: 10, ...wrapText },
+            },
+              h('div', { style: { fontSize: 12, fontWeight: 700, color: DOCK_C.redText, marginBottom: 3, ...wrapText } }, '集成失败 / 冲突 · 未推送 · 问题保持未解决'),
+              h('div', { style: { fontSize: 11, lineHeight: 1.55, color: DOCK_C.muted, ...wrapText } },
+                `未提交、未推送、未标已解决，隔离现场已保留；不自动解冲突，需人工处理或重试。${conf.length ? ' 冲突文件：' + parallelFieldText(conf.join('、'), 140) : ''}`),
+              errBox(integ.error || fix.error, '原因')) : null,
+            actionsRow(
+              (units.length > 0 && units.every((u) => ['completed', 'done', 'applied'].includes(String(u && u.status)))
+                && !['cancelled', 'completed'].includes(String(fix.status))
+                && integStatus === 'pending')
+                ? btn('fix.integrate', '开始集中集成', { fixRunId: fix.fixRunId }, false) : null,
+              integStatus === 'push_failed'
+                ? btn('fix.integrate', '重试推送', { fixRunId: fix.fixRunId, retryPush: true }, false) : null,
+              btn('fix.retryFailedUnits', '仅重试失败单元', { fixRunId: fix.fixRunId },
+                failedUnits.length === 0 || ['cancelled', 'completed'].includes(String(fix.status))),
+              (failedUnits.length > 0 || blocked)
+                ? btn('fix.integrate', '改为串行修复', { fixRunId: fix.fixRunId, mode: 'serial' },
+                  ['cancelled', 'completed'].includes(String(fix.status))) : null,
+              btn('cancel', '取消并行修复', { fixRunId: fix.fixRunId },
+                ['completed', 'partial', 'failed', 'cancelled'].includes(String(fix.status))))));
+        }
+
+        if (body.length === 0) {
+          const prRefs = [];
+          const seen = new Set();
+          for (const raw of [prUrl, ...prRefsInput]) {
+            const u = String(raw || '').trim();
+            if (!u || seen.has(u)) continue;
+            seen.add(u);
+            prRefs.push(u);
+          }
+          body.push(h('div', {
+            key: 'par-idle',
+            'data-codex-review-parallel-block': 'idle',
+            style: { marginBottom: 4, minWidth: 0, ...wrapText },
+          },
+            panel('par-idle-control', '并行编队 · 空闲', '待启动', 'gray',
+              h('div', { style: { fontSize: 11, color: DOCK_C.muted, marginBottom: 8, lineHeight: 1.6, ...wrapText } },
+                '当前没有正在运行的并行任务；可发起多 PR 并行审查或当前 PR 的分片只读审查。'),
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 } },
+                h('label', { style: { fontSize: 10.5, color: DOCK_C.text, fontWeight: 600 } }, `并发 worker 数：${parWorkers}（上限 8）`),
+                h('select', {
+                  value: String(parWorkers),
+                  'data-codex-review-parallel-workers': 'select',
+                  disabled: Boolean(busy),
+                  onChange: (e) => setParWorkers(Math.max(1, Math.min(8, Number(e && e.target && e.target.value) || 4))),
+                  style: { padding: '3px 6px', borderRadius: 6, border: `1px solid ${DOCK_C.line}`, background: DOCK_C.panel, color: DOCK_C.text, fontSize: 11 },
+                }, Array.from({ length: 8 }, (_, i) => h('option', { key: `w-${i + 1}`, value: String(i + 1) }, String(i + 1))))),
+              parTag(`workers ${parWorkers}（上限 8）`, 'gray'),
+              parTag(isLocal ? '本地会话模式' : 'PR 只读审查', 'blue'),
+              guardBox('blue', '!', '执行能力说明：',
+                '分片审查调用 DSH 模型对每个文件分片真实只读审查；多 PR 批次直接并行调用现有单 PR 审查引擎。隔离修复的自动 worktree/推送执行器当前未接线，不会执行真实修改或合并。'),
+              actionsRow(
+                btn('review.start', '开始并行分片审查（L2）', { prRef: prUrl, maxWorkers: parWorkers },
+                  Boolean(busy) || isLocal || !prUrl,
+                  isLocal ? '本地会话请使用多 PR 批次或直接审查' : (!prUrl ? '当前页面未识别到 PR 链接' : '对当前 PR 启动 L2 只读分片审查')),
+                btn('batch.plan', '发起多 PR 并行批次（L1）', { prRefs, maxWorkers: parWorkers, idempotencyKey: 'ui-batch-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) },
+                  Boolean(busy) || prRefs.length === 0,
+                  prRefs.length > 0 ? `对 ${prRefs.length} 个 PR 发起多 PR 并行审查` : '未检测到可用 PR 链接')))),
+          );
+        }
+
+        const isIdle = body.length === 1 && !batch && !review && !fix;
+        const headlineStatus = isIdle ? 'idle' : String(
+          (batch && batch.status) || (review && review.status)
+          || (fix ? (integStatusOf(fix) !== 'pending' ? integStatusOf(fix) : fix.status) : '') || '',
+        );
+        const activeTone = isIdle ? 'gray' : parallelTone(headlineStatus);
+        const bannerPalette = DOCK_BADGE[activeTone] || DOCK_BADGE.gray;
+        const noticeIsError = notice.includes('未执行') || notice.includes('失败');
+        return h('section', {
+          'data-codex-review-parallel-section': 'true',
+          'data-parallel-active': 'true',
+          'data-parallel-state': isIdle ? 'idle' : String((batch && batch.status) || (review && review.status) || (fix && fix.status) || headlineStatus || 'active'),
+          'data-parallel-headline-status': headlineStatus || 'active',
+          'data-parallel-tone': activeTone,
+          'aria-label': '并行编队',
+          style: {
+            padding: '0 0 14px', marginBottom: 14, borderBottom: `1px solid ${DOCK_C.lineSoft}`,
+            color: DOCK_C.text, fontSize: 11, lineHeight: 1.5,
+            minWidth: 0, boxSizing: 'border-box', overflowWrap: 'anywhere',
+          },
+        },
+          h('div', {
+            'data-codex-review-parallel-banner': 'status',
+            style: {
+              display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '5px 7px',
+              padding: '7px 9px', marginBottom: 10, border: `1px dashed ${badgeBorder(activeTone)}`,
+              background: bannerPalette.bg, borderRadius: 8, fontSize: 10.5, lineHeight: 1.5,
+              color: DOCK_C.muted, minWidth: 0, ...wrapText,
+            },
+          },
+            h('span', { style: { fontWeight: 700, color: bannerPalette.fg, whiteSpace: 'nowrap' } }, '并行编队 · 实时状态'),
+            h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: '1 1 200px', minWidth: 0 } },
+              dockStatusPill(activeTone, isIdle ? '待启动' : parallelLabel(headlineStatus, '进行中')),
+              h('span', null, '由 /parallel-api 同步；受控动作需显式触发。partial、未复审、冲突与取消均不代表通过、已解决或完成合并。'))),
+          notice ? h('div', {
+            'data-codex-review-parallel-notice': 'true',
+            style: {
+              padding: '6px 9px', marginBottom: 10, borderRadius: 7, fontSize: 10.5, lineHeight: 1.5,
+              border: `1px solid ${noticeIsError ? badgeBorder('red') : badgeBorder('blue')}`,
+              background: noticeIsError ? DOCK_BADGE.red.bg : DOCK_BADGE.blue.bg,
+              color: noticeIsError ? DOCK_C.redText : DOCK_C.blueText,
+              minWidth: 0, ...wrapText,
+            },
+          }, notice) : null,
+          h('div', { style: { display: 'flex', flexDirection: 'column', minWidth: 0 } }, body));
+      }
       function CodexReviewDockPanel(props) {
         const isLocal = (props && props.mode) === 'local';
         const embedded = Boolean(props && props.embedded);
@@ -3144,13 +4079,33 @@ window.__ModuleLoader__.load({
         const [discussionNotice, setDiscussionNotice] = useState('');
         const [discussionSelected, setDiscussionSelected] = useState({});
         const [discussionCategoryChoice, setDiscussionCategoryChoice] = useState(null);
-        const prevDiscussionStatusRef = useRef(null);
-        const discussionRef = useRef(null);
-        const discussionRunningStatus = 'running';
-        useEffect(() => { discussionRef.current = discussion; }, [discussion]);
+        const discussionStatusRef = useRef(null);
+        const syncDiscussionState = (nextDiscussion) => {
+          const nextStatus = nextDiscussion && typeof nextDiscussion === 'object' ? String(nextDiscussion.status || '') : '';
+          discussionStatusRef.current = nextStatus;
+          setDiscussion(nextDiscussion);
+        };
         const [pendingUpdateBranch, setPendingUpdateBranch] = useState(null);
         const [updateBranchMethod, setUpdateBranchMethod] = useState('merge');
         const [pendingResolveConflict, setPendingResolveConflict] = useState(null);
+        // Parallel formation polling: the section renders only while a real
+        // parallel run exists. No placeholder and no DOM change by default.
+        const [parallelData, setParallelData] = useState(null);
+        const [parallelBusy, setParallelBusy] = useState('');
+        const [parallelNotice, setParallelNotice] = useState('');
+        const parallelPrRefs = useMemo(() => {
+          const detected = typeof detectReviewListPrUrls === 'function' ? detectReviewListPrUrls() : [];
+          const list = Array.isArray(detected) ? detected : [];
+          return mergePrUrls(isLocal ? list : [prUrl, ...list]);
+        }, [prUrl, isLocal]);
+        const parallelHasRunNow = parallelHasRun(parallelData);
+        const parallelAliveRef = useRef(true);
+        const parallelBusyRef = useRef(false);
+        const parallelPollRef = useRef(false);
+        const parallelPollTokenRef = useRef(0);
+        const parallelPollVersionRef = useRef(0);
+        const parallelPollDelayRef = useRef(PARALLEL_POLL_MS);
+        const parallelPollStoppedRef = useRef(false);
         // Local-workspace state. PR mode leaves these unused so its behavior
         // stays byte-for-byte equivalent to the original dock.
         const [repoInput, setRepoInput] = useState(() => defaultRepoInput(isLocal ? readStoredRepo(propSessionId) : '', localSessionCwd));
@@ -3173,12 +4128,14 @@ window.__ModuleLoader__.load({
         const autoProbeRef = useRef(null);
         const logRef = useRef(null);
         const followRef = useRef(true);
+        const activePrUrlRef = useRef(prUrl);
+        activePrUrlRef.current = prUrl;
         // `state` returns the review snapshot with an attached `checkFix`
         // snapshot. Other review actions return only the review snapshot, so
         // keep the latest check-fix slice until the next state poll.
         const applySnapshot = (result) => {
           if (!result) return;
-          if (result.discussion !== undefined) setDiscussion(result.discussion);
+          if (result.discussion !== undefined) syncDiscussionState(result.discussion);
           setSnapshot((prev) => {
             const next = Object.assign({}, prev || {}, result);
             if (prev && prev.checkFix !== undefined && result.checkFix === undefined) next.checkFix = prev.checkFix;
@@ -3187,6 +4144,19 @@ window.__ModuleLoader__.load({
             }
             return next;
           });
+        };
+        // `state` and `auto` return an envelope with both the review snapshot
+        // and the persisted discussion snapshot. Apply both sides together so
+        // re-entering a PR restores the discussion UI without a manual read,
+        // while responses missing `discussion` keep the previous value.
+        const applyEnvelope = (data, expectedUrl) => {
+          if (!data || typeof data !== 'object') return null;
+          if (expectedUrl !== undefined && activePrUrlRef.current !== expectedUrl) return null;
+          const snapshotPart = data.snapshot || null;
+          if (snapshotPart) applySnapshot(snapshotPart);
+          const nextDiscussion = discussionFromEnvelope(data);
+          if (nextDiscussion !== undefined) syncDiscussionState(nextDiscussion);
+          return snapshotPart;
         };
         const applyCheckFixSnapshot = (task) => {
           if (!task) return;
@@ -3205,8 +4175,105 @@ window.__ModuleLoader__.load({
 
         useEffect(() => {
           aliveRef.current = true;
-          return () => { aliveRef.current = false; };
+          parallelAliveRef.current = true;
+          return () => {
+            aliveRef.current = false;
+            parallelAliveRef.current = false;
+          };
         }, []);
+
+        const pollParallelStatus = useCallback(async () => {
+          if (!parallelAliveRef.current || parallelPollRef.current) return;
+          parallelPollRef.current = true;
+          const token = ++parallelPollTokenRef.current;
+          const version = parallelPollVersionRef.current;
+          const expectedPr = isLocal ? '' : prUrl;
+          try {
+            const data = await parallelApi('status');
+            if (!parallelAliveRef.current) return;
+            if (version !== parallelPollVersionRef.current) return;
+            if (String(isLocal ? '' : (activePrUrlRef.current || '')) !== String(expectedPr || '')) return;
+            const norm = normalizeParallelStatusData(data);
+            const scoped = (!isLocal && expectedPr) ? scopeParallelDataToPr(norm, expectedPr) : norm;
+            setParallelData(parallelHasRun(scoped) ? scoped : {});
+            parallelPollDelayRef.current = PARALLEL_POLL_MS;
+            parallelPollStoppedRef.current = false;
+          } catch (err) {
+            // Disabled or unavailable parallel API stays silent and leaves the old UI intact.
+            // Back off on transient errors and stop polling when the feature is disabled.
+            const msg = parallelErrorText(err);
+            if (/PARALLEL_DISABLED|默认关闭|并行能力默认关闭|只读审查分片默认关闭|HTTP 403|HTTP 404/.test(msg)) {
+              // Treat disabled/unavailable responses as a long backoff instead of a
+              // permanent stop so transient 403/404s (e.g. during DSH reload) recover.
+              parallelPollDelayRef.current = Math.min(Math.max(parallelPollDelayRef.current * 2, 60000), 300000);
+            } else {
+              parallelPollDelayRef.current = Math.min(parallelPollDelayRef.current * 2, 60000);
+            }
+          } finally {
+            if (parallelPollTokenRef.current === token) parallelPollRef.current = false;
+          }
+        }, [prUrl, isLocal]);
+
+        useEffect(() => {
+          setParallelData(null);
+          parallelPollDelayRef.current = PARALLEL_POLL_MS;
+          parallelPollStoppedRef.current = false;
+          let timer = null;
+          let cancelled = false;
+          const schedule = () => {
+            if (cancelled || parallelPollStoppedRef.current) return;
+            timer = window.setTimeout(async () => {
+              if (cancelled || parallelPollStoppedRef.current) return;
+              await pollParallelStatus();
+              if (cancelled || parallelPollStoppedRef.current) return;
+              schedule();
+            }, parallelPollDelayRef.current);
+          };
+          void (async () => {
+            await pollParallelStatus();
+            if (!cancelled) schedule();
+          })();
+          return () => {
+            cancelled = true;
+            if (timer !== null) window.clearTimeout(timer);
+          };
+        }, [prUrl, isLocal, pollParallelStatus]);
+
+        const onParallelAction = useCallback(async (action, params) => {
+          if (parallelBusyRef.current) return;
+          parallelBusyRef.current = true;
+          setParallelBusy(action);
+          setParallelNotice('');
+          try {
+            const data = await parallelApi(action, params || {});
+            if (!parallelAliveRef.current) return;
+            const next = normalizeParallelStatusData(data);
+            if (next.batch || next.review || next.fix) {
+              setParallelData((prev) => ({
+                ...parallelSectionMeta(prev),
+                ...(next.batch ? { parallelBatch: next.batch, batch: next.batch } : {}),
+                ...(next.review ? { parallelReview: next.review, review: next.review } : {}),
+                ...(next.fix ? { parallelFix: next.fix, fix: next.fix } : {}),
+                batches: next.batches.length ? next.batches : (prev && prev.batches) || [],
+                reviews: next.reviews.length ? next.reviews : (prev && prev.reviews) || [],
+                fixes: next.fixes.length ? next.fixes : (prev && prev.fixes) || [],
+                scheduler: next.scheduler || (prev && prev.scheduler) || null,
+              }));
+            }
+            setParallelNotice(`已提交 ${action}；等待控制面状态更新。`);
+          } catch (err) {
+            const msg = parallelErrorText(err);
+            const disabledHint = /PARALLEL_DISABLED|默认关闭|并行能力默认关闭|只读审查分片默认关闭|HTTP 403/.test(msg)
+              ? '（并行功能开关未启用或需重启 DSH 加载最新后端模块）' : '';
+            if (parallelAliveRef.current) setParallelNotice(`并行操作 ${action} 未执行：${msg}${disabledHint}`);
+          } finally {
+            parallelPollVersionRef.current += 1;
+            parallelPollRef.current = false;
+            await pollParallelStatus().catch(() => {});
+            parallelBusyRef.current = false;
+            if (parallelAliveRef.current) setParallelBusy('');
+          }
+        }, [pollParallelStatus]);
 
         const setRepoPath = useCallback((path) => {
           const selection = { path, fromStorage: false };
@@ -3242,11 +4309,11 @@ window.__ModuleLoader__.load({
             if (!isCurrentRequest()) return;
             if (result) {
               applySnapshot(result);
-              setDiscussion(null);
+              syncDiscussionState(null);
               setNotice('');
             } else {
               setSnapshot(null);
-              setDiscussion(null);
+              syncDiscussionState(null);
             }
           } catch (err) {
             if (!isCurrentRequest()) return;
@@ -3381,7 +4448,8 @@ window.__ModuleLoader__.load({
           setLogMode('key');
           setShowJump(false);
           setPendingFix(null);
-          setDiscussion(null);
+          syncDiscussionState(null);
+          discussionStatusRef.current = null;
           setDiscussionBusy(false);
           setDiscussionNotice('');
           setDiscussionSelected({});
@@ -3409,7 +4477,7 @@ window.__ModuleLoader__.load({
               try { autoFix = window.localStorage.getItem('codex-review:prAutoFix') === '1'; } catch { /* opt-in only */ }
               return await prApi('auto', prUrl, selection, {
                 autoFix, engine: config.engine, model: config.model,
-              });
+              }, true);
             } catch (err) {
               if (!stale && aliveRef.current) setError(dockErrorText(err));
               return null;
@@ -3422,34 +4490,23 @@ window.__ModuleLoader__.load({
             if (pollingRef.current) return;
             pollingRef.current = true;
             try {
-              const result = await prApi('state', prUrl);
-              if (!stale && aliveRef.current) {
-                applySnapshot(result);
-                setLoaded(true);
-              }
+              const data = await prApi('state', prUrl, undefined, undefined, true);
+              const current = !stale && aliveRef.current && activePrUrlRef.current === prUrl;
+              const result = current ? applyEnvelope(data, prUrl) : null;
+              if (current) setLoaded(true);
               // A new commit can arrive while this PR page stays open. The old
               // terminal snapshot is bound to the old head, so periodically ask
               // `auto` to compare the remote head and start a fresh review.
               if (autoMode && result && ['clean', 'issues_found', 'max_rounds', 'cancelled', 'blocked', 'interrupted'].includes(result.status)) {
                 const refreshed = await probeForNewHead(false);
-                if (refreshed && !stale && aliveRef.current) {
-                  applySnapshot(refreshed);
+                if (refreshed && !stale && aliveRef.current && activePrUrlRef.current === prUrl) {
+                  applyEnvelope(refreshed, prUrl);
                   setLoaded(true);
                 }
               }
-              // Discussion fixes run independently of the review job, so the
-              // state poll above may stop while a fix is still in progress.
-            if (discussionRef.current && discussionRef.current.status === discussionRunningStatus) {
-                try {
-                  const data = await prApiData('discussions', { url: prUrl });
-                  if (data && data.discussion && !stale && aliveRef.current) {
-                    setDiscussion(data.discussion);
-                    if (data.discussion.status !== 'running') {
-                      setDiscussionNotice(data.discussion.message || '');
-                    }
-                  }
-                } catch { /* keep the last known discussion state; next poll retries */ }
-              }
+              // Discussion state is restored from the top-level `discussion`
+              // field of the state/auto envelope above; never fetch it through
+              // the GitHub-reading `discussions` action on the polling path.
             } catch (err) {
               if (!stale && aliveRef.current) setError(dockErrorText(err));
             } finally {
@@ -3467,11 +4524,11 @@ window.__ModuleLoader__.load({
               if (stale || !aliveRef.current) return;
               let autoFix = false;
               try { autoFix = window.localStorage.getItem('codex-review:prAutoFix') === '1'; } catch { /* opt-in only */ }
-              const result = await prApi('auto', prUrl, selection, {
+              const data = await prApi('auto', prUrl, selection, {
                 autoFix, engine: config.engine, model: config.model,
-              });
-              if (stale || !aliveRef.current) return;
-              applySnapshot(result);
+              }, true);
+              if (stale || !aliveRef.current || activePrUrlRef.current !== prUrl) return;
+              applyEnvelope(data, prUrl);
               setLoaded(true);
               lastAutoProbeAt = Date.now();
             } catch (err) {
@@ -3483,7 +4540,13 @@ window.__ModuleLoader__.load({
               if (!stale && aliveRef.current) setBusy(false);
             }
           })();
-          const onWindowFocus = () => { probeForNewHead(false); };
+          const onWindowFocus = async () => {
+            const data = await probeForNewHead(false);
+            if (data && !stale && aliveRef.current && activePrUrlRef.current === prUrl) {
+              applyEnvelope(data, prUrl);
+              setLoaded(true);
+            }
+          };
           window.addEventListener('focus', onWindowFocus);
           const timer = setInterval(poll, 1500);
           return () => {
@@ -3511,23 +4574,6 @@ window.__ModuleLoader__.load({
         useEffect(() => {
           if (isLocal && confirmMerge && snapshot && snapshot.status !== 'awaiting_merge') setConfirmMerge(false);
         }, [isLocal, confirmMerge, snapshot && snapshot.status]);
-
-        const discussionCategoryGuardRef = useRef({ prevStatus: undefined, skipStatus: null });
-        useEffect(() => {
-          const nextStatus = discussion && discussion.status;
-          const guard = discussionCategoryGuardRef.current;
-          const prevStatus = guard.prevStatus;
-          guard.prevStatus = nextStatus;
-          if (guard.skipStatus) {
-            const skip = guard.skipStatus.status === nextStatus;
-            guard.skipStatus = null;
-            if (skip) return;
-          }
-          if (prevStatus === nextStatus) return;
-          if (prevStatus === discussionRunningStatus || nextStatus === discussionRunningStatus) {
-            setDiscussionCategoryChoice(null);
-          }
-        }, [discussion && discussion.status]);
 
         const startReview = async () => {
           if (busy) return;
@@ -3585,13 +4631,14 @@ window.__ModuleLoader__.load({
             return;
           }
           if (!prUrl) return;
+          const requestUrl = prUrl;
           setRefreshing(true);
           setError('');
           try {
             let result = autoProbeRef.current ? await autoProbeRef.current(true) : null;
-            if (!result) result = await prApi('state', prUrl);
-            if (!aliveRef.current) return;
-            applySnapshot(result);
+            if (!result) result = await prApi('state', requestUrl, undefined, undefined, true);
+            if (!aliveRef.current || activePrUrlRef.current !== requestUrl) return;
+            applyEnvelope(result, requestUrl);
           } catch (err) {
             if (aliveRef.current) setError(dockErrorText(err));
           } finally {
@@ -3687,16 +4734,16 @@ window.__ModuleLoader__.load({
 
         const loadDiscussions = async () => {
           if (!prUrl || discussionBusy) return;
+          setDiscussionCategoryChoice('before');
+          const requestUrl = prUrl;
           setDiscussionBusy(true);
           setError('');
           setDiscussionNotice('');
           try {
-            const data = await prApiData('discussions', { url: prUrl });
-            if (!aliveRef.current) return;
+            const data = await prApiData('discussions', { url: requestUrl });
+            if (!aliveRef.current || activePrUrlRef.current !== requestUrl) return;
             const nextDiscussion = (data && data.discussion) || null;
-            discussionCategoryGuardRef.current.skipStatus = { status: nextDiscussion && nextDiscussion.status };
-            setDiscussion(nextDiscussion);
-            setDiscussionCategoryChoice('before');
+            syncDiscussionState(nextDiscussion);
             setDiscussionSelected({});
             setDiscussionNotice((data && data.discussion && data.discussion.message) || '');
           } catch (err) {
@@ -3718,13 +4765,14 @@ window.__ModuleLoader__.load({
         const controlFixDiscussions = async (threadIds) => {
           if (!prUrl || discussionBusy || busy || actionBusy) return;
           if (!Array.isArray(threadIds) || !threadIds.length) return;
+          const requestUrl = prUrl;
           setDiscussionBusy(true);
           setError('');
           setDiscussionNotice('');
           try {
-            const data = await prApiData('fix-discussions', { url: prUrl, threadIds });
-            if (!aliveRef.current) return;
-            setDiscussion((data && data.discussion) || null);
+            const data = await prApiData('fix-discussions', { url: requestUrl, threadIds });
+            if (!aliveRef.current || activePrUrlRef.current !== requestUrl) return;
+            syncDiscussionState((data && data.discussion) || null);
             setDiscussionCategoryChoice(null);
             setDiscussionSelected({});
             setDiscussionNotice((data && data.discussion && data.discussion.message) || '讨论修复已开始。');
@@ -3854,13 +4902,13 @@ window.__ModuleLoader__.load({
         const derivedFixRounds = isLocal && snapshot && !Array.isArray(snapshot.fixRounds) && Array.isArray(snapshot.commits)
           ? snapshot.commits.map((commit, index) => {
               const rawRound = commit && commit.round !== undefined && commit.round !== null ? Number(commit.round) : NaN;
-              return {
+              return Object.assign({
                 round: Number.isFinite(rawRound) ? rawRound : index,
                 status: snapshot.pushed === true ? 'pushed' : 'done',
                 pushed: snapshot.pushed === true,
                 commitSha: commit && commit.sha ? commit.sha : '',
                 message: commit && commit.message ? commit.message : '',
-              };
+              });
             })
           : [];
         const fixRounds = snapshot && Array.isArray(snapshot.fixRounds) ? snapshot.fixRounds : derivedFixRounds;
@@ -4485,16 +5533,15 @@ window.__ModuleLoader__.load({
           });
         };
         const discussionState = discussion && typeof discussion === 'object' ? discussion : null;
-        const discussionThreads = discussionState && Array.isArray(discussionState.threads)
-          ? discussionState.threads.filter((thread) => thread && thread.id && !thread.isResolved) : [];
+        const normalizedDiscussionThreads = normalizeDiscussionThreads(discussionState);
+        const discussionLoaded = normalizedDiscussionThreads !== null;
+        const discussionHasResults = Boolean(discussionState && Array.isArray(discussionState.results));
+        const discussionThreads = normalizedDiscussionThreads || [];
         const discussionRunning = Boolean(discussionState && discussionState.status === 'running');
         const discussionLocked = discussionRunning || discussionBusy || actionDisabled || running || refreshing;
         const discussionSelectedIds = discussionThreads.filter((thread) => discussionSelected[thread.id]).map((thread) => thread.id);
         const discussionCanFix = Boolean(snapshot) && status === 'clean' && snapshot.readOnly !== true && snapshot.autoFix === true && !discussionRunning;
-        const discussionCategory = discussionCategoryChoice || (
-          discussionRunning ? 'during'
-            : (discussionState && ['done', 'partial', 'failed'].includes(discussionState.status)) ? 'after' : 'before'
-        );
+        const discussionCategory = discussionCategoryFor(discussionState && discussionState.status, discussionCategoryChoice);
         const discussionProgress = discussionState && discussionState.progress && typeof discussionState.progress === 'object'
           ? discussionState.progress : null;
         const discussionThreadProgress = discussionState && discussionState.threadProgress && typeof discussionState.threadProgress === 'object'
@@ -4502,6 +5549,7 @@ window.__ModuleLoader__.load({
         const discussionStepLabels = Array.isArray(discussionProgress?.steps) && discussionProgress.steps.length
           ? discussionProgress.steps : ['准备副本', '修复模型', '独立复审与回复', '完成'];
         const discussionCurrentStep = Number(discussionProgress?.step) || 1;
+        const discussionTerminal = Boolean(discussionState && ['done', 'partial', 'failed'].includes(discussionState.status));
 
         // 冲突感知与更新分支：旧快照可能没有 mergeability/branchUpdates，按 unknown/[] 处理。
         const dockPrInfo = (snapshot && snapshot.pr) || {};
@@ -4532,7 +5580,7 @@ window.__ModuleLoader__.load({
           setPendingResolveConflict({ headSha: dockPrInfo.headSha });
         };
 
-        // 「检查修复」卡片：与 docs/PR审查面板双Tab原型.html 中 ci-card 对齐。
+        // 「检查修复」卡片：与 docs/原型.html?proto=ci（常规原型 · CI 修复） 中 ci-card 对齐。
         // 它只在原生检查失败或本 PR 存在修复任务时出现；所有高度都用内容/弹性
         // 布局自适应，不写死像素高度。
         const CF_BADGE = {
@@ -4806,7 +5854,9 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
             h('div', { style: { fontSize: 12, fontWeight: 650, color: DOCK_C.text, flex: '1 1 auto' } },
               'PR 讨论修复',
-              discussionThreads.length ? `（${discussionThreads.length} 条未解决）` : '',
+              discussionLoaded && discussionThreads.length
+                ? `（${discussionThreads.length} 条未解决）`
+                : (!discussionLoaded && discussionState ? '（未读取）' : ''),
             ),
             h('button', {
               type: 'button', 'data-codex-review-action': 'discussions-refresh',
@@ -4849,8 +5899,10 @@ window.__ModuleLoader__.load({
             style: { marginTop: 8, display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' },
           }, discussionStepLabels.map((label, index) => {
             const stepNo = index + 1;
-            const done = stepNo < discussionCurrentStep;
-            const active = stepNo === discussionCurrentStep;
+            const isLastStep = stepNo === discussionStepLabels.length;
+            const done = stepNo < discussionCurrentStep
+              || (discussionTerminal && isLastStep && stepNo <= discussionCurrentStep);
+            const active = stepNo === discussionCurrentStep && !done;
             return h('span', {
               key: label,
               'data-codex-review-discussion-step': done ? 'done' : (active ? 'active' : 'pending'),
@@ -4900,8 +5952,11 @@ window.__ModuleLoader__.load({
                   ),
                 );
               }),
-            ) : (discussionState ? h('div', { 'data-codex-review-discussions-empty': 'true', style: { marginTop: 8, fontSize: 11, color: DOCK_C.muted } },
-              '当前没有可修复的未解决讨论。') : null)
+            ) : (discussionState ? (discussionLoaded
+              ? h('div', { 'data-codex-review-discussions-empty': 'true', style: { marginTop: 8, fontSize: 11, color: DOCK_C.muted } },
+                '当前没有可修复的未解决讨论。')
+              : h('div', { 'data-codex-review-discussions-unread': 'true', style: { marginTop: 8, fontSize: 11, color: DOCK_C.muted } },
+                '尚未读取 PR 讨论，请点击「读取未解决讨论」。')) : null)
           ) : null,
           discussionCategory === 'during' ? h('div', { style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
             discussionThreads.length ? discussionThreads.map((thread) => {
@@ -4928,6 +5983,10 @@ window.__ModuleLoader__.load({
             const threadMap = new Map(discussionThreads.map((thread) => [String(thread.id), thread]));
             for (const [id, result] of resultsByThread) {
               if (!threadMap.has(id)) threadMap.set(id, { id, path: result?.path || '', line: result?.line ?? null, author: '' });
+            }
+            if (!discussionLoaded && !discussionHasResults && threadMap.size === 0) {
+              return h('div', { 'data-codex-review-discussions-unread': 'true', style: { marginTop: 8, fontSize: 11, color: DOCK_C.muted } },
+                '尚未读取 PR 讨论，请点击「读取未解决讨论」。');
             }
             const allRows = Array.from(threadMap.values())
               .map((thread) => {
@@ -5028,11 +6087,11 @@ window.__ModuleLoader__.load({
             overflow: 'hidden', padding: '16px 16px 14px', boxSizing: 'border-box', fontSize: 12, lineHeight: 1.5,
           },
         },
-          h('div', {
-            'data-codex-review-scroll': 'true',
-            style: { flex: '1 1 auto', minHeight: 0, minWidth: 0, overflowY: 'auto' },
-          },
-            isLocal ? h(React.Fragment, null,
+            h('div', {
+              'data-codex-review-scroll': 'true',
+              style: { flex: '1 1 auto', minHeight: 0, minWidth: 0, overflowY: 'auto' },
+            },
+              isLocal ? h(React.Fragment, null,
               h('div', {
                 style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, minWidth: 0 },
               },
@@ -5121,6 +6180,25 @@ window.__ModuleLoader__.load({
                 h('span', { style: { display: 'block', marginTop: 2, color: DOCK_C.muted } }, resumeInfo.meta),
               ),
             ) : null,
+            h('div', {
+              key: 'codex-review-parallel-tail',
+              'data-codex-review-parallel-tail': 'true',
+              style: {
+                marginTop: 16, paddingTop: 12,
+                borderTop: `2px dashed ${dockTint(DOCK_C.amber, 45, DOCK_C.line) || DOCK_C.line}`,
+              },
+            },
+              h(CodexReviewParallelSection, {
+                data: parallelData,
+                busy: parallelBusy,
+                notice: parallelNotice,
+                onAction: onParallelAction,
+                prUrl: isLocal ? '' : prUrl,
+                isLocal,
+                snapshot,
+                config: reviewConfig,
+                prRefs: parallelPrRefs,
+              })),
           ),
           (() => {
             // 检查修复卡片与开始/暂停/继续/终止操作只归入「轮次与日志」分区；
@@ -5781,6 +6859,7 @@ window.__ModuleLoader__.load({
         },
         Panel: CodexReviewPrPanel,
         DockPanel: CodexReviewDockPanel,
+        __parallelUi: { parallelApi, parallelHasRun, parallelSectionMeta, normalizeParallelStatusData, CodexReviewParallelSection },
       };
     }
 
@@ -5889,13 +6968,250 @@ window.__ModuleLoader__.load({
       };
     }
 
+    // DSH >=0.2.2-rc.3 requires retaining a session with facets:{conversation:true}
+    // for its conversation assembly to run; built-in Forge review-mount.ts retains
+    // without facets, leaving the PR conversation tab body empty. Hold our own
+    // facet retain references for the session ids currently mounted under
+    // [data-forge-review-conversation], releasing them after a grace period once
+    // they leave the DOM. Pure side-effect helper (no React state, no inject change).
+    function installForgeConversationFacetSupport(ctx) {
+      let sessions;
+      try {
+        sessions = ctx && typeof ctx.get === 'function' ? ctx.get('sessions') : undefined;
+      } catch (ignored) {
+        sessions = undefined;
+      }
+      const canRetain = Boolean(sessions && typeof sessions.retain === 'function');
+      const getService = (name) => {
+        try {
+          return ctx && typeof ctx.get === 'function' ? ctx.get(name) : undefined;
+        } catch (ignored) {
+          return undefined;
+        }
+      };
+
+      const GRACE_MS = 5000;
+      const SYNC_THROTTLE_MS = 200;
+      const POLL_MS = 2000;
+      const FAILED_RETRY_MS = 30000;
+      const entries = new Map(); // sessionId -> { reference, releaseTimer }
+      const failedAt = new Map(); // sessionId -> last retain failure timestamp
+      const warnedIds = new Set();
+      const unarchiveInFlight = new Set();
+      const unarchiveDoneIds = new Set();
+      const unarchiveWarnedIds = new Set();
+      const unarchiveFailedAt = new Map(); // sessionId -> last unarchive failure timestamp
+      let disposed = false;
+      let observer = null;
+      let syncTimer = null;
+      let pollTimer = null;
+
+      const warnOnce = (id, error) => {
+        if (warnedIds.has(id)) return;
+        warnedIds.add(id);
+        try {
+          console.warn('codex-review: forge conversation facet retain failed for ' + id, error);
+        } catch (ignored) { /* ignore */ }
+      };
+
+      const releaseEntry = (id, entry) => {
+        if (!entry || entries.get(id) !== entry) return;
+        entries.delete(id);
+        if (entry.releaseTimer !== null) {
+          try { clearTimeout(entry.releaseTimer); } catch (ignored) { /* ignore */ }
+          entry.releaseTimer = null;
+        }
+        if (entry.reference && typeof entry.reference.release === 'function') {
+          try {
+            entry.reference.release();
+          } catch (error) {
+            try { console.warn('codex-review: forge conversation facet release failed', error); } catch (ignored) { /* ignore */ }
+          }
+        }
+      };
+
+      const readActiveIds = () => {
+        const ids = new Set();
+        if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return ids;
+        let nodes;
+        try {
+          nodes = document.querySelectorAll('[data-forge-review-conversation]');
+        } catch (ignored) {
+          return ids;
+        }
+        for (const node of nodes || []) {
+          try {
+            const value = node && typeof node.getAttribute === 'function'
+              ? node.getAttribute('data-forge-review-conversation')
+              : '';
+            const id = typeof value === 'string' ? value.trim() : '';
+            if (id) ids.add(id);
+          } catch (ignored) { /* ignore */ }
+        }
+        return ids;
+      };
+
+      // A Forge chat session accidentally archived via the session.archive hotkey
+      // (Ctrl+Alt+A) gets rejected by ArchivedSessionGate on send (turn/end
+      // kind:"blocked" with no error). If the mounted conversation session is in
+      // the client workspace snapshot's archivedSessionIds, unarchive it once.
+      const restoreArchivedIfNeeded = (activeIds) => {
+        const ws = getService('workspaces');
+        const uiWs = getService('uiWorkspace');
+        const unarchiveFn = ws && typeof ws.unarchiveSession === 'function'
+          ? (id) => ws.unarchiveSession(id)
+          : (uiWs && typeof uiWs.unarchiveSession === 'function' ? (id) => uiWs.unarchiveSession(id) : null);
+        if (!unarchiveFn || !ws || !ws.list || typeof ws.list.getSnapshot !== 'function') return;
+        let snapshot;
+        try { snapshot = ws.list.getSnapshot(); } catch (ignored) { return; }
+        const archived = snapshot && Array.isArray(snapshot.archivedSessionIds)
+          ? snapshot.archivedSessionIds
+          : (snapshot && snapshot.archivedSessionIds && typeof snapshot.archivedSessionIds.has === 'function'
+            ? Array.from(snapshot.archivedSessionIds) : null);
+        if (!archived) return;
+        for (const id of activeIds) {
+          if (!archived.includes(id)) continue;
+          if (unarchiveDoneIds.has(id) || unarchiveInFlight.has(id)) continue;
+          const lastFail = unarchiveFailedAt.get(id);
+          if (lastFail !== undefined && Date.now() - lastFail < FAILED_RETRY_MS) continue;
+          unarchiveInFlight.add(id);
+          const onFailure = (error) => {
+            unarchiveInFlight.delete(id);
+            unarchiveFailedAt.set(id, Date.now());
+            if (!unarchiveWarnedIds.has(id)) {
+              unarchiveWarnedIds.add(id);
+              try {
+                console.warn('codex-review: failed to unarchive forge conversation session ' + id, error);
+              } catch (ignored) { /* ignore */ }
+            }
+          };
+          try {
+            Promise.resolve(unarchiveFn(id)).then((result) => {
+              unarchiveInFlight.delete(id);
+              // Model-layer unarchive returns { ok, error } while service-layer
+              // returns undefined (throwing on error); treat ok:false as failure.
+              if (result && result.ok === false) {
+                onFailure(result.error || new Error('unarchive rejected (ok:false)'));
+                return;
+              }
+              unarchiveFailedAt.delete(id);
+              if (!disposed) unarchiveDoneIds.add(id);
+            }, onFailure);
+          } catch (error) {
+            onFailure(error);
+          }
+        }
+      };
+
+      const releaseIfStillInactive = (id, entry) => {
+        if (disposed || entries.get(id) !== entry) return;
+        entry.releaseTimer = null;
+        if (readActiveIds().has(id)) return;
+        releaseEntry(id, entry);
+      };
+
+      const sync = () => {
+        if (disposed) return;
+        const activeIds = readActiveIds();
+        restoreArchivedIfNeeded(activeIds);
+        if (!canRetain) return;
+        for (const id of activeIds) {
+          const existing = entries.get(id);
+          if (existing) {
+            if (existing.releaseTimer !== null) {
+              try { clearTimeout(existing.releaseTimer); } catch (ignored) { /* ignore */ }
+              existing.releaseTimer = null;
+            }
+            continue;
+          }
+          const lastFailure = failedAt.get(id);
+          if (lastFailure !== undefined && Date.now() - lastFailure < FAILED_RETRY_MS) continue;
+          try {
+            const reference = sessions.retain(id, { source: 'codexReview', facets: { conversation: true } });
+            if (!reference || typeof reference.release !== 'function') {
+              throw new Error('sessions.retain returned an invalid reference');
+            }
+            entries.set(id, { reference, releaseTimer: null });
+            failedAt.delete(id);
+          } catch (error) {
+            failedAt.set(id, Date.now());
+            warnOnce(id, error);
+          }
+        }
+        for (const [id, entry] of entries) {
+          if (!activeIds.has(id) && entry.releaseTimer === null) {
+            entry.releaseTimer = setTimeout(() => releaseIfStillInactive(id, entry), GRACE_MS);
+          }
+        }
+      };
+
+      const scheduleSync = () => {
+        if (disposed || syncTimer !== null) return;
+        syncTimer = setTimeout(() => {
+          syncTimer = null;
+          sync();
+        }, SYNC_THROTTLE_MS);
+      };
+
+      sync();
+      try {
+        if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.body) {
+          observer = new MutationObserver(scheduleSync);
+          observer.observe(document.body, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ['data-forge-review-conversation'],
+          });
+        }
+      } catch (ignored) {
+        if (observer) {
+          try { observer.disconnect(); } catch (e) { /* ignore */ }
+          observer = null;
+        }
+      }
+      pollTimer = setInterval(sync, POLL_MS);
+
+      return () => {
+        if (disposed) return;
+        disposed = true;
+        if (observer) {
+          try { observer.disconnect(); } catch (ignored) { /* ignore */ }
+          observer = null;
+        }
+        if (syncTimer !== null) {
+          try { clearTimeout(syncTimer); } catch (ignored) { /* ignore */ }
+          syncTimer = null;
+        }
+        if (pollTimer !== null) {
+          try { clearInterval(pollTimer); } catch (ignored) { /* ignore */ }
+          pollTimer = null;
+        }
+        for (const [id, entry] of Array.from(entries)) {
+          releaseEntry(id, entry);
+        }
+      };
+    }
+
+    let cachedParallelUi = null;
     if (typeof globalThis !== 'undefined') {
       globalThis.__CODEX_REVIEW_PR_DETECT__ = {
         elementText, inferForgeBase, normalizePrUrl,
         mergePrUrls, summarizePrForList,
         detectCurrentPrUrl, codeReviewNavIsActive, computeReviewActive,
         detectReviewListPrUrls, prUiStore, PR_UI_SELECT_EVENT,
+        installForgeConversationFacetSupport,
+        __getParallelUi: () => {
+          if (!cachedParallelUi) cachedParallelUi = createPrOverlay({}).__parallelUi;
+          return cachedParallelUi;
+        },
       };
+      if (!globalThis.__parallelUi) {
+        Object.defineProperty(globalThis, '__parallelUi', {
+          configurable: true,
+          get() { return globalThis.__CODEX_REVIEW_PR_DETECT__.__getParallelUi(); },
+        });
+      }
     }
 
     // Right sidebar tab: the embedded review panel lives here instead of the
@@ -6189,6 +7505,14 @@ window.__ModuleLoader__.load({
         // registry's host fiber; doing that while another plugin's effect is the
         // active scope silently stalls registration (see sidebar index.ts:110-117).
         registerPrReviewTab(ctx, PrPanel);
+        try {
+          const disposeFacetSupport = installForgeConversationFacetSupport(ctx);
+          if (typeof ctx.effect === 'function') {
+            ctx.effect(() => { return disposeFacetSupport; }, 'codex-review: forge conversation facet support');
+          }
+        } catch (error) {
+          try { console.warn('codex-review: forge conversation facet support failed to start', error); } catch (ignored) { /* ignore */ }
+        }
       },
     };
   },

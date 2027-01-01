@@ -3,6 +3,19 @@ import fs from 'node:fs';
 
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
+// 从统一原型入口 docs/原型.html 提取 proto-rounds 模板内文（剥离模板首尾各 1 个换行；
+// 历史独立源文件已清理；提取内容与当前统一模板一致）。
+function readRoundsPrototype() {
+  const unified = fs.readFileSync(new URL('../docs/原型.html', import.meta.url), 'utf8');
+  const openTag = '<template id="proto-rounds">';
+  const start = unified.indexOf(openTag);
+  const end = unified.indexOf('</template>', start + openTag.length);
+  assert.ok(start >= 0 && end > start, 'proto-rounds template not found in docs/原型.html');
+  const inner = unified.slice(start + openTag.length, end);
+  assert.ok(inner.startsWith('\n') && inner.endsWith('\n'), 'proto-rounds template must be wrapped by newlines');
+  return inner.slice(1, -1);
+}
+
 let failures = 0;
 function test(name, fn) {
   try {
@@ -47,7 +60,7 @@ test('dock panel follows the prototype structure and uses real snapshot data', (
   assert.match(panel, /snapshot\.blockingFindings/);
   assert.match(panel, /snapshot\.reviewRounds/);
   assert.match(panel, /snapshot\.logs/);
-  assert.match(panel, /prApi\('state', prUrl\)/);
+  assert.match(panel, /prApi\('state', prUrl/);
   assert.match(panel, /prApi\('auto', prUrl/);
   assert.match(panel, /prApi\('start', prUrl/);
   assert.doesNotMatch(panel, /prototype-faithful|mock|示例数据/);
@@ -361,7 +374,7 @@ test('dock explains why the failed fix card stopped and points to one-click fix 
 });
 
 test('prototype demonstrates one-click fix blocking in the same task with preserved rounds', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   assert.match(prototype, /label:'修复问题',cls:'primary wide',action:'fix-blocking'/);
   assert.match(prototype, /if \(t\.dataset\.action === 'fix-blocking'\) \{\s*state\.cur = 'continued';/);
   assert.match(prototype, /DATA\.continued = \{/);
@@ -378,7 +391,7 @@ test('prototype demonstrates one-click fix blocking in the same task with preser
 });
 
 test('prototype offers same-task one-click fix blocking after a manual advisory re-review', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   assert.match(prototype, /DATA\.advisory_blocking = \{/);
   assert.match(prototype, /DATA\.advisory_continued = \{/);
   const blockingStart = prototype.indexOf('DATA.advisory_blocking = {');
@@ -409,7 +422,7 @@ test('prototype offers same-task one-click fix blocking after a manual advisory 
 });
 
 test('prototype demonstrates manual advisory fix with confirmation, targeted fix card and re-review outcomes', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   // 入口：是否可手动修复由问题当前状态与任务状态决定，而不是由「是否最新一轮」决定。
   assert.match(prototype, /const fixLabel = d && d\.allowAdvisoryFix && it\.st === 'advisory'/);
   assert.match(prototype, /\? \(d\.advisoryFixAttempted \? '再次修复' : '修复此建议'\)/);
@@ -472,7 +485,7 @@ test('prototype demonstrates manual advisory fix with confirmation, targeted fix
 });
 
 test('prototype demonstrates manual advisory push failure retry push and single targeted review (v3.6.11)', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   const start = prototype.indexOf('DATA.manual_push_failed = {');
   const reviewing = prototype.indexOf('DATA.manual_retry_reviewing = {');
   const passed = prototype.indexOf('DATA.manual_retry_passed = {');
@@ -623,7 +636,7 @@ test('dock panel offers one-click fix for all fixable advisories in the latest r
 });
 
 test('prototype demonstrates one-click fix for all advisories with a single fix and re-review', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   const start = prototype.indexOf('DATA.advisory_batch = {');
   const fixing = prototype.indexOf('DATA.advisory_batch_fixing = {');
   const stateStart = prototype.indexOf('/* ================= 状态 ================= */');
@@ -669,7 +682,7 @@ test('dock panel separates PR discussion fix into before/during/after states wit
   const panelEnd = source.indexOf('return {', panelStart);
   const panel = source.slice(panelStart, panelEnd);
   assert.match(panel, /'data-codex-review-discussion-phase': discussionCategory/);
-  assert.match(panel, /const discussionCategory = discussionCategoryChoice \|\| \(/);
+  assert.match(panel, /const discussionCategory = discussionCategoryFor\(discussionState && discussionState\.status, discussionCategoryChoice\);/);
   assert.match(panel, /\[\['before', '修复前'\], \['during', '修复中'\], \['after', '修复后'\]\]/);
   assert.match(panel, /'data-codex-review-discussion-steps': 'true'/);
   assert.match(panel, /discussionStepLabels\.map\(\(label, index\)/);
@@ -685,23 +698,33 @@ test('dock panel separates PR discussion fix into before/during/after states wit
   assert.ok(beforePos > 0 && duringPos > beforePos && afterPos > duringPos, 'discussion phases should render in order');
 });
 
-test('dock panel reloads discussions into selectable before state and resets phase on status transition', () => {
+test('dock panel derives discussion phase from status and keeps manual category choices', () => {
   const panelStart = source.indexOf('function CodexReviewDockPanel(');
   const panelEnd = source.indexOf('return {', panelStart);
   const panel = source.slice(panelStart, panelEnd);
-  assert.match(panel, /const prevDiscussionStatusRef = useRef\(null\);/);
-  assert.match(panel, /if \(prev && curr && prev !== curr\) setDiscussionCategoryChoice\(null\);/);
+  assert.match(panel, /const discussionCategory = discussionCategoryFor\(discussionState && discussionState\.status, discussionCategoryChoice\);/);
+  assert.doesNotMatch(panel, /prevDiscussionStatusRef|discussionCategoryGuardRef/);
   assert.match(panel, /const discussionCurrentStep = Number\(discussionProgress\?\.step\) \|\| 1;/);
   assert.match(panel, /const threadMap = new Map\(discussionThreads\.map\(/);
   const loadPos = source.indexOf('const loadDiscussions =');
-  const resetPos = source.indexOf("setDiscussionCategoryChoice('before')", loadPos);
   const controlPos = source.indexOf('const controlFixDiscussions =');
-  assert.ok(loadPos > 0 && resetPos > loadPos && resetPos < controlPos, 'reload should reset category to before');
-  assert.match(source.slice(controlPos, controlPos + 600), /setDiscussionCategoryChoice\(null\)/, 'starting fix should resume automatic phase tracking');
+  assert.ok(loadPos > 0 && controlPos > loadPos, 'discussion handlers not found in order');
+  const loadHandler = source.slice(loadPos, controlPos);
+  const readChoicePos = loadHandler.indexOf("setDiscussionCategoryChoice('before')");
+  const readApiPos = loadHandler.indexOf("prApiData('discussions'");
+  assert.ok(readChoicePos > 0 && readApiPos > readChoicePos, 'reading unresolved discussions must switch to before tab before the API call');
+  assert.match(source.slice(controlPos, controlPos + 900), /setDiscussionCategoryChoice\(null\)/, 'starting fix should resume automatic phase tracking');
+  assert.match(panel, /const discussionTerminal = Boolean\(discussionState && \['done', 'partial', 'failed'\]\.includes\(discussionState\.status\)\);/);
+  assert.match(panel, /const done = stepNo < discussionCurrentStep\s*\|\|\s*\(discussionTerminal && isLastStep && stepNo <= discussionCurrentStep\);/);
+  assert.match(panel, /const active = stepNo === discussionCurrentStep && !done;/);
+  assert.match(source, /function discussionCategoryFor\(status, choice\) \{/);
+  assert.match(source, /if \(value === 'running'\) return 'during';/);
+  assert.match(source, /if \(value === 'done' \|\| value === 'partial' \|\| value === 'failed'\) return 'after';/);
+  assert.match(source, /if \(choice\) return choice;/);
 });
 
 test('prototypes show the local conversation review reusing DockPanel local mode without PR-only capabilities', () => {
-  const prototype = fs.readFileSync(new URL('../docs/审查轮次与日志原型.html', import.meta.url), 'utf8');
+  const prototype = readRoundsPrototype();
   assert.match(prototype, /DATA\.local_dialog = Object\.assign\(\{\}, DATA\.passed, \{/);
   assert.match(prototype, /local:true,/);
   assert.match(prototype, /localWorkspace:'shop-api'/);
@@ -748,4 +771,84 @@ test('conversation panel supports embedded rendering with session-scoped cwd', (
   assert.match(panel, /const embedded = Boolean\(props && props\.embedded\);/);
   assert.match(source, /if \(embedded\) return h\(React\.Fragment, null, children\);/);
   assert.match(source, /let sessionId = String\(\(props && props\.sessionId\) \|\| ''\);/);
+});
+
+test('parallel section renders last inside the single review scroll container without nested window', () => {
+  // 1. tablist keeps only review/logs tabs; no third parallel tab.
+  assert.doesNotMatch(source, /tabButton\('parallel'/);
+  assert.match(source, /tabButton\('review', '代码审查'\)/);
+  assert.match(source, /tabButton\('logs', '轮次与日志', logCount\)/);
+
+  // 2. Single review scroll container renders parallel tail strictly after ledger/discussions/resumeInfo.
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  assert.ok(panelStart > 0 && panelEnd > panelStart, 'CodexReviewDockPanel not found');
+  const panel = source.slice(panelStart, panelEnd);
+  const reviewStart = panel.indexOf('const reviewPane = h(');
+  const logsStart = panel.indexOf("const logsPane = h('div', {");
+  assert.ok(reviewStart > 0 && logsStart > reviewStart, 'reviewPane boundaries not found');
+  const reviewPane = panel.slice(reviewStart, logsStart);
+  const scrollStart = reviewPane.indexOf("'data-codex-review-scroll': 'true'");
+  const scrollEnd = reviewPane.indexOf('(() => {', scrollStart);
+  assert.ok(scrollStart > 0 && scrollEnd > scrollStart, 'data-codex-review-scroll block not found');
+  const scrollBlock = reviewPane.slice(scrollStart, scrollEnd);
+  const openEnd = scrollBlock.indexOf('},\n            },');
+  assert.ok(openEnd > 0, 'scroll container opening props not found');
+  assert.doesNotMatch(scrollBlock.slice(0, openEnd), /key:|parallelData/);
+
+  const ledgerPos = scrollBlock.indexOf('ledgerBlock,');
+  const discussionsPos = scrollBlock.indexOf('isLocal ? null : discussionsBlock,');
+  const resumePos = scrollBlock.indexOf('resumeInfo ? h(\'div\', {');
+  const tailPos = scrollBlock.indexOf("'data-codex-review-parallel-tail': 'true'");
+  const sectionPos = scrollBlock.indexOf('h(CodexReviewParallelSection, {');
+  assert.ok(ledgerPos > 0, 'ledgerBlock must be inside review scroll container');
+  assert.ok(discussionsPos > ledgerPos, 'discussionsBlock must follow ledgerBlock');
+  assert.ok(resumePos > discussionsPos, 'resumeInfo must follow discussionsBlock');
+  assert.ok(tailPos > resumePos, 'parallel tail wrapper must render after resumeInfo');
+  assert.ok(sectionPos > tailPos, 'CodexReviewParallelSection must render inside the last tail wrapper');
+  assert.match(scrollBlock.slice(tailPos - 60, tailPos), /key: 'codex-review-parallel-tail',/);
+  assert.match(scrollBlock.slice(tailPos, sectionPos), /2px dashed/);
+  // Parallel section is always mounted (shows idle start card when there is no run).
+  assert.doesNotMatch(scrollBlock, /parallelHasRunNow\s*\?/);
+  assert.doesNotMatch(scrollBlock.slice(0, tailPos), /CodexReviewParallelSection/);
+
+  // Scroll position is never reset by parallelData updates.
+  assert.doesNotMatch(source, /parallelData[^\n]*scrollTop|scrollTop[^\n]*parallelData/);
+
+  // 3. CodexReviewParallelSection outer section stays in normal flow (no nested scroll window).
+  const compStart = source.indexOf('function CodexReviewParallelSection(props) {');
+  const compEnd = source.indexOf('function CodexReviewDockPanel(', compStart);
+  assert.ok(compStart > 0 && compEnd > compStart, 'CodexReviewParallelSection not found');
+  const comp = source.slice(compStart, compEnd);
+  const sectionIdx = comp.indexOf("return h('section', {");
+  const styleStart = comp.indexOf('style: {', sectionIdx);
+  const styleEnd = comp.indexOf('},\n        },', styleStart);
+  assert.ok(sectionIdx > 0 && styleStart > sectionIdx && styleEnd > styleStart, 'outer section style not found');
+  const outerStyle = comp.slice(styleStart, styleEnd);
+  assert.doesNotMatch(outerStyle, /maxHeight/);
+  assert.doesNotMatch(outerStyle, /overflowY/);
+  assert.doesNotMatch(outerStyle, /flex:\s*'none'/);
+
+  // 4. Prototype visual structure and all 5 controlled action names preserved.
+  assert.match(comp, /'data-codex-review-parallel-banner': 'status'/);
+  assert.match(comp, /'data-codex-review-parallel-stats': 'four'/);
+  assert.match(comp, /borderLeft: `3px solid \$\{leftBarColor\(tone\)\}`/);
+  assert.match(comp, /'data-codex-review-parallel-cooldown': '429'/);
+  assert.match(comp, /单 PR 失败只隔离在该 PR/);
+  assert.match(comp, /'data-codex-review-parallel-integration': 'true'/);
+  assert.match(comp, /'data-codex-review-parallel-step': s\.stateKey/);
+  for (const action of ['batch.plan', 'cancel', 'review.aggregate', 'fix.integrate', 'fix.retryFailedUnits']) {
+    assert.ok(comp.includes(`btn('${action}'`), 'missing parallel action: ' + action);
+  }
+
+  // 5. parallelHasRun returns false for null / empty data and true only for real run data.
+  const hasRunStart = source.indexOf('function parallelHasRun(data) {');
+  const hasRunEnd = source.indexOf('\n      }\n', hasRunStart);
+  assert.ok(hasRunStart > 0 && hasRunEnd > hasRunStart, 'parallelHasRun not found');
+  const parallelHasRunFn = new Function(`${source.slice(hasRunStart, hasRunEnd + 9)}\nreturn parallelHasRun;`)();
+  assert.equal(parallelHasRunFn(null), false);
+  assert.equal(parallelHasRunFn(undefined), false);
+  assert.equal(parallelHasRunFn({}), false);
+  assert.equal(parallelHasRunFn({ batches: [], reviews: [], fixes: [] }), false);
+  assert.equal(parallelHasRunFn({ parallelBatch: { batchId: 'b-1' } }), true);
 });

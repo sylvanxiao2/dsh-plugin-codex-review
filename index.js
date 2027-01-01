@@ -2,7 +2,14 @@ import { ReviewService, formatStatus, formatPrStatus } from './review-service.js
 import { CheckFixService } from './check-fix-service.js';
 import { DiscussionFixService } from './discussion-fix.js';
 import { registerPrApiRoute, registerReviewApiRoute } from './pr-api.js';
+import { DEFAULT_PARALLEL_CONFIG } from './parallel-core.js';
+import { ParallelService } from './parallel-service.js';
+import { createParallelExecutors } from './parallel-executors.js';
+import { PARALLEL_ACTION_MAP, registerParallelApiRoute } from './parallel-api.js';
+import { redactSensitiveText } from './redact.js';
 import { createForgeCompat } from './forge-compat.js';
+import os from 'node:os';
+import path from 'node:path';
 import z from '@deepseek-ai/schemastery';
 
 export const name = 'codex-review';
@@ -14,6 +21,7 @@ export const inject = ['tools', 'commands', 'llm', 'forge', 'forge:status', 'for
 export const Config = z.object({
   enabled: z.boolean().default(true),
   exposeChatControls: z.boolean().default(false),
+  exposeParallelControls: z.boolean().default(false),
   engine: z.string().default('auto'),
   targetBranch: z.string().default('main'),
   autoFix: z.boolean().default(false),
@@ -33,6 +41,18 @@ export const Config = z.object({
   allowReviewBypass: z.boolean().default(false),
   allowFixBypass: z.boolean().default(false),
   maxLogLines: z.number().step(1).min(1).default(80),
+  parallel: z.object({
+    enabled: z.boolean().default(false),
+    multiPr: z.boolean().default(false),
+    reviewShards: z.boolean().default(false),
+    fixUnits: z.boolean().default(false),
+    maxWorkers: z.number().step(1).min(1).max(8).default(4),
+    maxShardsPerWorker: z.number().step(1).min(1).max(8).default(4),
+    maxAutoRetries: z.number().step(1).min(1).max(1).default(1),
+    cooldownBaseMs: z.number().step(1).min(1).default(30000),
+    hunkSplitMinBytes: z.number().step(1).min(1).default(12000),
+    parallelKeepFailedWorktreeDays: z.number().step(1).min(1).default(7),
+  }).default({ ...DEFAULT_PARALLEL_CONFIG }),
 });
 
 const REPO_PROP = {
@@ -94,6 +114,29 @@ export function apply(ctx, config = {}) {
   service.attachForge(forge);
   service.checkFix = new CheckFixService(service, { forge, config, logger });
   service.discussionFix = new DiscussionFixService(service);
+  const stateRoot = config.stateRoot
+    || process.env.CODEX_REVIEW_STATE_DIR
+    || path.join(os.homedir(), '.dsh', 'codex-review');
+  const parallelExecutors = createParallelExecutors({ service, forge, llm: ctx.llm, config, logger });
+  const parallelService = new ParallelService({
+    config,
+    logger,
+    llm: ctx.llm,
+    forge,
+    stateRoot,
+    service,
+    checkFix: service.checkFix,
+    clock: { now: () => Date.now() },
+    redactor: redactSensitiveText,
+    reviewContextProvider: parallelExecutors.reviewContextProvider,
+    shardEngine: parallelExecutors.shardEngine,
+    singleAgentEngine: parallelExecutors.singleAgentEngine,
+    spawner: parallelExecutors.spawner,
+  });
+  // 非阻塞恢复：中断重启后重排 running 项、回收过期锁，不伪造结论、不自动重推。
+  Promise.resolve(parallelService.recover()).catch((error) => {
+    logger.warn?.(`[codex-review] 并行状态恢复失败：${error?.message || error}`);
+  });
   const configIo = {
     getConfigEditor() {
       try {
@@ -115,11 +158,7 @@ export function apply(ctx, config = {}) {
   // authenticated, same-origin Host route instead of posting slash commands.
   registerPrApiRoute(ctx, service, configIo);
   registerReviewApiRoute(ctx, service, configIo);
-
-  // Chat-visible tools/commands are opt-in. By default the review panel talks
-  // to the authenticated Host API above, so Git errors and status polls never
-  // appear in the normal conversation transcript.
-  if (config.exposeChatControls !== true) return;
+  registerParallelApiRoute(ctx, parallelService, configIo);
 
   // ---- Model-callable tools -------------------------------------------------
   registerDisposer(ctx.tools.register({
@@ -390,6 +429,80 @@ export function apply(ctx, config = {}) {
       }
     },
   }));
+
+  if (config.exposeParallelControls === true) {
+    registerDisposer(ctx.tools.register({
+      name: 'codex_parallel',
+      description: '代码审查并行控制面：按显式动作执行多 PR 外层并行、只读审查分片与聚合、PR 隔离并行修复与集中集成、状态查询与取消。默认关闭，需显式开启 parallel.* 与 exposeParallelControls；不执行自动合并、不使用 force push、不写 stale 并行状态。',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['action'],
+        properties: {
+          action: {
+            type: 'string',
+            enum: Object.keys(PARALLEL_ACTION_MAP),
+            description: '并行控制动作：batch.plan / review.plan / review.runShard / review.aggregate / fix.plan / fix.runUnit / fix.integrate / fix.retryFailedUnits / status / cancel。',
+          },
+          payload: {
+            type: 'object',
+            description: '动作参数对象，例如 { batchId, prRefs } 或 { reviewId, shardId, findings }；最终以 { action, ...payload } 调用 ParallelService。',
+          },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { text: { type: 'string' } },
+          required: ['text'],
+          additionalProperties: false,
+        },
+        render(_args, value) {
+          return [{ type: 'text', text: String(value?.text ?? '') }];
+        },
+      },
+      async execute(args) {
+        const action = String(args?.action || '').trim();
+        const methodName = PARALLEL_ACTION_MAP[action];
+        if (!methodName || typeof parallelService[methodName] !== 'function') {
+          return { text: JSON.stringify({ ok: false, error: { code: 'PARALLEL_INVALID_INPUT', message: `不支持的并行动作：${action || '(空)'}` } }) };
+        }
+        // 显式工具动作在对应子开关关闭时统一返回 PARALLEL_DISABLED（不触及持久化）。
+        const subSwitch = {
+          'batch.plan': 'isEnabled',
+          'review.plan': 'isReviewEnabled',
+          'review.runShard': 'isReviewEnabled',
+          'review.aggregate': 'isReviewEnabled',
+          'fix.plan': 'isFixEnabled',
+          'fix.runUnit': 'isFixEnabled',
+          'fix.integrate': 'isFixEnabled',
+          'fix.retryFailedUnits': 'isFixEnabled',
+        }[action];
+        if (subSwitch && typeof parallelService[subSwitch] === 'function' && !parallelService[subSwitch]()) {
+          return { text: JSON.stringify({ ok: false, error: { code: 'PARALLEL_DISABLED', message: '并行能力未启用，需显式开启 parallel.enabled 与对应子开关' } }) };
+        }
+        const payload = args?.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
+          ? args.payload : {};
+        const input = action === 'review.aggregate'
+          ? { ...payload, action: payload.action || 'aggregate' }
+          : { ...payload, action };
+        try {
+          const result = await parallelService[methodName](input);
+          return { text: redactSensitiveText(JSON.stringify(result)) };
+        } catch (error) {
+          return { text: redactSensitiveText(JSON.stringify({
+            ok: false,
+            error: { code: 'PARALLEL_INTEGRATION_FAILED', message: String(error?.message || error || '并行操作失败') },
+          })) };
+        }
+      },
+    }));
+  }
+
+  // Chat-visible tools/commands are opt-in. By default the review panel talks
+  // to the authenticated Host API above, so Git errors and status polls never
+  // appear in the normal conversation transcript.
+  if (config.exposeChatControls !== true) return;
 
   // ---- Human slash command --------------------------------------------------
   registerDisposer(ctx.commands.register({

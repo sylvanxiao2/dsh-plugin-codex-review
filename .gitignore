@@ -5,6 +5,7 @@ node_modules/
 *.bak
 *.bak-*
 .tmp/
+.tmp-*
 .tmp-test-output.txt
 test-output.txt
 *.tgz

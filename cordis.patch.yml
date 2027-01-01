@@ -23,4 +23,10 @@
           reasoningEffort: ''
         allowReviewBypass: false
         allowFixBypass: false
+        parallel:
+          enabled: true
+          multiPr: true
+          reviewShards: true
+          fixUnits: false
+          maxWorkers: 4
         maxLogLines: 80

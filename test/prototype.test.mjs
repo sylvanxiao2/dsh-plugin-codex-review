@@ -512,7 +512,7 @@ try {
     await evaluate(`window.CodeReviewPrototype.loadScenario('fixing-display')`);
     await evaluate(`window.CodeReviewPrototype.setSpeed(16)`);
     if (!(await state()).open) await click('#review-trigger');
-    // fixing-display 场景加载后已进入 running/fixing 阶段（prototype.html loadScenario），
+    // fixing-display 场景加载后已进入 running/fixing 阶段（docs/原型.html?proto=rounds 的 loadScenario），
     // 此时「开始审查」按钮不渲染，无需也不能再点它。
     const snapshot = await waitFor((s) => s.snapshot?.phase === 'fixing', 'fixing phase');
     assert(snapshot.snapshot.status === 'running', 'Fixing scenario should be running');
