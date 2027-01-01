@@ -39,6 +39,16 @@ import {
 const TERMINAL_BATCH_STATUSES = new Set(['completed', 'partial', 'failed', 'cancelled']);
 const TERMINAL_REVIEW_STATUSES = new Set(['completed', 'partial', 'failed', 'cancelled']);
 const TERMINAL_FIX_STATUSES = new Set(['completed', 'partial', 'failed', 'cancelled']);
+function parallelRecordKind(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.kind === 'lock') return null;
+  if (obj.batchId && !obj.reviewId && !obj.fixRunId) return 'batch';
+  if (obj.reviewId && !obj.batchId && !obj.fixRunId) return 'review';
+  if (obj.fixRunId && !obj.batchId && !obj.reviewId) return 'fix';
+  if (Array.isArray(obj.units) && !Array.isArray(obj.items) && !Array.isArray(obj.shards)) return 'fix';
+  if (Array.isArray(obj.shards) && !Array.isArray(obj.items)) return 'review';
+  if (Array.isArray(obj.items)) return 'batch';
+  return null;
+}
 const FIX_UNIT_STATUSES = new Set(['queued', 'running', 'completed', 'failed', 'cancelled']);
 const FIX_INTEGRATION_STATUSES = new Set([
   'pending', 'applying', 'applied', 'conflict', 'test_failed', 'committed',
@@ -169,6 +179,7 @@ export class ParallelStore {
     if (!safeString(stateRoot)) throw new Error('ParallelStore requires stateRoot');
     this.stateRoot = String(stateRoot);
     this.dir = path.join(this.stateRoot, 'parallel');
+    this._cache = new Map(); // id -> { mtimeMs, size, record }
   }
 
   filePath(id) {
@@ -194,15 +205,26 @@ export class ParallelStore {
       await fs.unlink(tmp).catch(() => {});
       throw error;
     }
+    this._cache.delete(id);
     return obj;
   }
 
   async load(id) {
+    let stat;
     try {
-      const raw = await fs.readFile(this.filePath(id), 'utf8');
+      const file = this.filePath(id);
+      stat = await fs.stat(file);
+      const cached = this._cache.get(id);
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        return { ...cached.record };
+      }
+      const raw = await fs.readFile(file, 'utf8');
       const data = JSON.parse(raw);
-      return isPlainObject(data) ? data : null;
+      if (!isPlainObject(data)) return null;
+      this._cache.set(id, { mtimeMs: stat.mtimeMs, size: stat.size, record: data });
+      return { ...data };
     } catch {
+      this._cache.delete(id);
       return null;
     }
   }
@@ -214,11 +236,15 @@ export class ParallelStore {
     } catch {
       return [];
     }
+    const ids = entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+      .map((entry) => entry.name.slice(0, -5));
+    const loaded = await Promise.all(ids.map((id) => this.load(id).catch(() => null)));
     const out = [];
-    for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
-      const data = await this.load(entry.name.slice(0, -5)).catch(() => null);
+    for (const data of loaded) {
       if (!data || data.kind === 'lock' || data.released === true || typeof data.status !== 'string') continue;
+      const kind = parallelRecordKind(data);
+      if (!kind) continue;
       if (!TERMINAL_BATCH_STATUSES.has(data.status)) out.push(data);
     }
     return out.sort((a, b) => {
@@ -227,9 +253,41 @@ export class ParallelStore {
     });
   }
 
+  /** 面板快照补充：从磁盘读取最近终态记录（每类最多 limitPerKind 条，按完成/更新时间倒序）。 */
+  async listRecent(limitPerKind = 3) {
+    let entries;
+    try {
+      entries = await fs.readdir(this.dir, { withFileTypes: true });
+    } catch {
+      return { batches: [], reviews: [], fixes: [] };
+    }
+    const buckets = { batch: [], review: [], fix: [] };
+    const ids = entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+      .map((entry) => entry.name.slice(0, -5));
+    const loaded = await Promise.all(ids.map((id) => this.load(id).catch(() => null)));
+    for (const data of loaded) {
+      if (!data || data.released === true || typeof data.status !== 'string') continue;
+      const kind = parallelRecordKind(data);
+      if (!kind) continue;
+      buckets[kind].push(data);
+    }
+    const ts = (r) => Number(r.finishedAtMs || r.updatedAtMs || r.createdAtMs || Date.parse(r.finishedAt || r.updatedAt || r.createdAt || '') || 0);
+    const sortDesc = (a, b) => ts(b) - ts(a)
+      || byteCompare(String(b.batchId || b.reviewId || b.fixRunId || ''), String(a.batchId || a.reviewId || a.fixRunId || ''));
+    const cap = Math.max(0, Number(limitPerKind) || 0);
+    const pickTerminal = (list) => list.filter((r) => TERMINAL_BATCH_STATUSES.has(r.status)).sort(sortDesc).slice(0, cap);
+    return {
+      batches: pickTerminal(buckets.batch),
+      reviews: pickTerminal(buckets.review),
+      fixes: pickTerminal(buckets.fix),
+    };
+  }
+
   /** 锁记录存储：与批次状态同目录，以 kind:'lock' 区分，不进入 listNonTerminal。 */
   async remove(id) {
     await fs.unlink(this.filePath(id)).catch(() => {});
+    this._cache.delete(id);
   }
 
   async listLocks() {
@@ -632,6 +690,7 @@ export class ParallelService {
     this.singleAgentEngine = options.singleAgentEngine || null;
     this.unitEngine = options.unitEngine || null;
     this.integrationEngine = options.integrationEngine || null;
+    this.reviewContextProvider = options.reviewContextProvider || null;
     this.service = options.service || null;
     this.blockingSeverities = Array.isArray(options.blockingSeverities)
       ? options.blockingSeverities : [...DEFAULT_BLOCKING_SEVERITIES];
@@ -1361,19 +1420,52 @@ export class ParallelService {
     if (prKey) {
       const all = await this.store.listNonTerminal().catch(() => []);
       const matched = (Array.isArray(all) ? all : [])
-        .filter((batch) => (batch.items || []).some((item) => normalizePrRef(item.prRef) === prKey));
+        .filter((batch) => parallelRecordKind(batch) === 'batch'
+          && (batch.items || []).some((item) => normalizePrRef(item.prRef) === prKey));
       return ok({ batches: matched, summary: matched.map((b) => this.summary(b)) });
     }
     const all = typeof this.store?.listNonTerminal === 'function'
       ? await this.store.listNonTerminal().catch(() => [])
       : [...this.batches.values()];
+    const diskList = Array.isArray(all) ? all : [];
+    // Merge disk-persisted non-terminal reviews/fixes/batches back into memory so a
+    // Host restart does not hide active records held only on disk.
+    for (const item of diskList) {
+      const kind = parallelRecordKind(item);
+      if (kind === 'batch' && !this.batches.has(item.batchId)) this.batches.set(item.batchId, item);
+      else if (kind === 'review' && !this.reviews.has(item.reviewId)) this.reviews.set(item.reviewId, item);
+      else if (kind === 'fix' && !this.fixes.has(item.fixRunId)) this.fixes.set(item.fixRunId, item);
+    }
     await this.pumpDueCooldowns();
     await this.pumpDueFixCooldowns();
+    const recent = typeof this.store?.listRecent === 'function'
+      ? await this.store.listRecent(3).catch(() => ({ batches: [], reviews: [], fixes: [] }))
+      : { batches: [], reviews: [], fixes: [] };
+    const tsOf = (r) => Number(r?.finishedAtMs || r?.updatedAtMs || r?.createdAtMs || Date.parse(r?.finishedAt || r?.updatedAt || r?.createdAt || '') || 0);
+    const mergeKind = (kind, memMap, terminalSet, extraRecent) => {
+      const byId = new Map();
+      const idOf = (r) => String(r.batchId || r.reviewId || r.fixRunId || '');
+      for (const r of memMap.values()) if (r && parallelRecordKind(r) === kind && idOf(r)) byId.set(idOf(r), r);
+      for (const r of diskList) if (r && parallelRecordKind(r) === kind && idOf(r)) {
+        if (!byId.has(idOf(r))) byId.set(idOf(r), r);
+      }
+      for (const r of (Array.isArray(extraRecent) ? extraRecent : [])) {
+        if (r && parallelRecordKind(r) === kind && idOf(r) && !byId.has(idOf(r))) byId.set(idOf(r), r);
+      }
+      const nonTerminal = [];
+      const terminal = [];
+      for (const r of byId.values()) {
+        if (terminalSet.has(r.status)) terminal.push(r);
+        else nonTerminal.push(r);
+      }
+      nonTerminal.sort((a, b) => tsOf(b) - tsOf(a));
+      terminal.sort((a, b) => tsOf(b) - tsOf(a));
+      return [...nonTerminal, ...terminal.slice(0, 3)];
+    };
     return ok({
-      batches: Array.isArray(all) ? all : [],
-      reviews: [...this.reviews.values()].filter((r) => !TERMINAL_REVIEW_STATUSES.has(r.status)),
-      fixes: [...this.fixes.values()].filter((f) => !TERMINAL_FIX_STATUSES.has(f.status)),
-      parallelFix: [...this.fixes.values()].filter((f) => !TERMINAL_FIX_STATUSES.has(f.status)),
+      batches: mergeKind('batch', this.batches, TERMINAL_BATCH_STATUSES, recent?.batches),
+      reviews: mergeKind('review', this.reviews, TERMINAL_REVIEW_STATUSES, recent?.reviews),
+      fixes: mergeKind('fix', this.fixes, TERMINAL_FIX_STATUSES, recent?.fixes),
       scheduler: typeof this.scheduler?.snapshot === 'function' ? this.scheduler.snapshot() : null,
     });
   }
@@ -1732,7 +1824,7 @@ Object.assign(ParallelService.prototype, {
       const res = await this.scheduler.enqueue({
         key,
         createdAt: review.createdAtMs ?? this.now(),
-        run: () => this.runReviewShard(review.reviewId, shard.shardId, review.epoch ?? 0),
+        run: () => this.runReviewShard(review.reviewId, shard.shardId, review.epoch ?? 0, { fromDispatch: true }),
       });
       if (res?.status === 'running') break; // 同步 executor 已占槽，等待其 Promise 结算后补位
       if (!res?.ok) {
@@ -1756,7 +1848,7 @@ Object.assign(ParallelService.prototype, {
   },
 
   /** 单一分片执行：注入 shardEngine 或读取已上报 findings；429 保持五值+cooldownUntil。 */
-  async runReviewShard(reviewId, shardId, epoch) {
+  async runReviewShard(reviewId, shardId, epoch, { fromDispatch = false } = {}) {
     const review = this.reviews.get(reviewId);
     if (!review || review.epoch !== epoch || review.cancelRequested === true) return ok({ skipped: true });
     const shard = (review.shards || []).find((s) => s.shardId === shardId);
@@ -1787,10 +1879,12 @@ Object.assign(ParallelService.prototype, {
           reviewId, shard, snapshot: review.snapshot, attempts: shard.attempts,
           workerIndex: shard.workerIndex,
         });
-      } else if (Array.isArray(shard.findings) && !shard.error) {
+      } else if (!fromDispatch && shard.reported === true && Array.isArray(shard.findings) && !shard.error) {
         result = { findings: shard.findings };
       } else {
-        throw new Error('parallel shard executor unavailable: inject shardEngine or report findings');
+        const err = new Error('并行分片审查执行器未接线（shardEngine 不可用），已拒绝用空结果冒充审查完成。');
+        err.code = 'PARALLEL_EXECUTOR_UNAVAILABLE';
+        throw err;
       }
       if (result && result.ok === false && result.error) {
         const err = new Error(result.error.message || result.error.code || 'shard failed');
@@ -2006,7 +2100,7 @@ Object.assign(ParallelService.prototype, {
   },
 
   /** 规划 L2 分片审查：门槛不达标 → mode:'single' 不启 worker；达标 → 冻结快照 + planShards。 */
-  async reviewPlan({ jobId, prRef, idempotencyKey, diff, snapshot } = {}) {
+  async reviewPlan({ jobId, prRef, idempotencyKey, diff, snapshot, maxWorkers } = {}) {
     if (!this.isReviewEnabled()) return this.reviewDisabledError();
     if (!isPlainObject(diff) && diff !== undefined) {
       return fail('PARALLEL_INVALID_INPUT', 'diff must be an object', { httpStatus: 400 });
@@ -2081,7 +2175,7 @@ Object.assign(ParallelService.prototype, {
       return ok({ parallelReview: baseReview, review: baseReview, gate });
     }
 
-    const plan = planShards(plainDiff, this.config);
+    const plan = planShards(plainDiff, Number(maxWorkers) >= 1 ? { ...this.config, maxWorkers: Number(maxWorkers) } : this.config);
     const shards = plan.shards.map((shard, index) => ({
       ...shard,
       status: 'queued',
@@ -2114,7 +2208,142 @@ Object.assign(ParallelService.prototype, {
     });
   },
 
-  /** reviewRunShard：上报或执行单个分片；五值状态不含 cooldown，429 用 queued + cooldownUntil。 */
+  /** 一键启动 L2 分片审查（面板入口）：拉取冻结上下文、规划并立即返回 reviewId，后台并发执行并自动聚合。 */
+  async reviewStart({ prRef, jobId, maxWorkers, diff, snapshot } = {}) {
+    if (!this.isReviewEnabled()) return this.reviewDisabledError();
+    const ref = safeString(prRef);
+    if (!ref) return fail('PARALLEL_INVALID_INPUT', 'reviewStart 需要 prRef（PR 链接）', { httpStatus: 400 });
+    if (typeof this.shardEngine !== 'function' && typeof this.singleAgentEngine !== 'function') {
+      return fail('PARALLEL_EXECUTOR_UNAVAILABLE', '并行分片审查执行器未接线（shardEngine 不可用），已拒绝启动以免产生空结果假通过。', { httpStatus: 503 });
+    }
+    let effectiveDiff = isPlainObject(diff) ? diff : null;
+    let effectiveSnapshot = isPlainObject(snapshot) ? snapshot : null;
+    if ((!effectiveDiff || !effectiveSnapshot) && typeof this.reviewContextProvider === 'function') {
+      try {
+        const ctxData = await this.reviewContextProvider({ prRef: ref });
+        if (ctxData && typeof ctxData === 'object') {
+          effectiveDiff = effectiveDiff || (isPlainObject(ctxData.diff) ? ctxData.diff : null);
+          effectiveSnapshot = effectiveSnapshot || (isPlainObject(ctxData.snapshot) ? ctxData.snapshot : null);
+        }
+      } catch (error) {
+        return fail('PARALLEL_INVALID_INPUT', `读取 PR 审查上下文失败：${this.redact(error?.message || String(error))}`, { httpStatus: 400 });
+      }
+    }
+    if (!effectiveSnapshot || !safeString(effectiveSnapshot.baseSha) || !safeString(effectiveSnapshot.headSha)) {
+      return fail('PARALLEL_INVALID_INPUT', '缺少 PR 快照 baseSha/headSha，无法启动并行分片审查。', { httpStatus: 400 });
+    }
+    effectiveDiff = effectiveDiff || { files: [] };
+
+    const planned = await this.reviewPlan({
+      jobId: safeString(jobId) || undefined,
+      prRef: ref,
+      diff: effectiveDiff,
+      snapshot: effectiveSnapshot,
+      ...(Number(maxWorkers) >= 1 ? { maxWorkers: Number(maxWorkers) } : {}),
+    });
+    if (planned.ok === false) return planned;
+    const reviewId = planned.reviewId || planned.parallelReview?.reviewId || planned.review?.reviewId;
+    const review = await this.findReview(reviewId) || planned.parallelReview || planned.review;
+    if (!review) return fail('PARALLEL_NOT_FOUND', 'reviewPlan 未返回可追踪的 review 记录', { httpStatus: 500 });
+
+    if (review.mode === 'single') {
+      if (planned.replayed && review.aggregate?.complete) {
+        return ok({ parallelReview: review, review, gate: planned.gate, replayed: true });
+      }
+      if (typeof this.singleAgentEngine !== 'function') {
+        review.status = 'failed';
+        review.fatal = true;
+        review.finishedAt = this.iso();
+        review.error = { code: 'PARALLEL_EXECUTOR_UNAVAILABLE', message: '改动未达分片门槛且 singleAgentEngine 未接线，无法执行真实审查，已拒绝输出空 clean 结论。' };
+        review.aggregate = this.emptyAggregate(review);
+        await this.persistReview(review);
+        return fail('PARALLEL_EXECUTOR_UNAVAILABLE', review.error.message, { httpStatus: 503, parallelReview: review, review });
+      }
+      review.status = 'running';
+      review.error = null;
+      await this.persistReview(review);
+      void (async () => {
+        try {
+          const singleResult = await this.singleAgentEngine({ reviewId: review.reviewId, jobId: review.jobId, prRef: review.prRef });
+          const findings = Array.isArray(singleResult?.findings) ? singleResult.findings : [];
+          const verdict = singleResult?.verdict === 'issues_found' || singleResult?.verdict === 'issues'
+            ? 'issues_found' : findings.some((f) => this.blockingSeverities.includes(String(f?.severity || f?.severityMax || '').toLowerCase())) ? 'issues_found' : 'clean';
+          review.aggregate = {
+            complete: true,
+            findings,
+            verdict,
+            generatedAt: this.iso(),
+            singleAgent: true,
+            findingCount: findings.length,
+          };
+          review.singleAgent = true;
+          review.status = 'completed';
+          review.finishedAt = this.iso();
+          review.error = null;
+          await this.persistReview(review);
+        } catch (error) {
+          review.status = 'failed';
+          review.fatal = true;
+          review.finishedAt = this.iso();
+          review.error = { code: safeString(error?.code) || 'PARALLEL_SHARD_INCOMPLETE', message: this.redact(error?.message || String(error)) };
+          review.aggregate = this.emptyAggregate(review);
+          await this.persistReview(review).catch(() => {});
+        }
+      })().catch(async (err) => {
+        review.status = 'failed';
+        review.error = { code: 'PARALLEL_SHARD_INCOMPLETE', message: this.redact(err?.message || String(err)) };
+        await this.persistReview(review).catch(() => {});
+      });
+      return ok({ parallelReview: review, review, gate: planned.gate, started: true });
+    }
+
+    if (!planned.replayed || review.shards.some((s) => s.status === 'queued')) {
+      // 后台非阻塞执行：dispatchReviewShards 只入队即返回；循环等待 queued/running 清零后自动聚合一次。
+      void (async () => {
+        const deadline = Date.now() + 30 * 60 * 1000;
+        while (Date.now() < deadline) {
+          const current = this.reviews.get(reviewId);
+          if (!current || current.cancelRequested === true || current.status === 'cancelled') return;
+          const nowMs = this.now();
+          const hasRunnableQueued = (current.shards || []).some((s) => s.status === 'queued' && !(Number(s.cooldownUntil) > nowMs));
+          const hasRunning = (current.shards || []).some((s) => s.status === 'running')
+            || (this.scheduler?.active && current.shards.some((s) => this.scheduler.active.has(this.shardKey(reviewId, s.shardId))));
+          if (!hasRunnableQueued && !hasRunning) {
+            const hasCooling = (current.shards || []).some((s) => s.status === 'queued' && Number(s.cooldownUntil) > nowMs);
+            if (!hasCooling) {
+              if (current.shards.some((s) => s.status === 'completed') && current.fallbackUsed !== true) {
+                await this.reviewAggregate({ reviewId, action: 'aggregate' }).catch(() => null);
+              }
+              return;
+            }
+          }
+          await this.dispatchReviewShards(current).catch(() => {});
+          await new Promise((resolve) => setTimeout(resolve, 350));
+        }
+        // 30 分钟超时收口：剩余未结束分片标为超时失败，避免 review 永远卡在 running。
+        const expired = this.reviews.get(reviewId);
+        if (expired && !expired.cancelRequested && !TERMINAL_REVIEW_STATUSES.has(expired.status)) {
+          let changed = false;
+          for (const shard of expired.shards || []) {
+            if (!['completed', 'failed', 'cancelled'].includes(String(shard.status))) {
+              shard.status = 'failed';
+              shard.finishedAt = this.iso();
+              shard.error = { code: 'PARALLEL_SHARD_TIMEOUT', message: '并行分片审查超时（超过 30 分钟）' };
+              changed = true;
+            }
+          }
+          if (changed) {
+            this.recalcReview(expired);
+            expired.error = { code: 'PARALLEL_SHARD_TIMEOUT', message: '并行分片审查超时（超过 30 分钟）' };
+            await this.persistReview(expired).catch(() => {});
+          }
+        }
+      })().catch(() => {});
+    }
+    const latest = (await this.findReview(reviewId)) || review;
+    return ok({ parallelReview: latest, review: latest, gate: planned.gate, started: true });
+  },
+
   async reviewRunShard({ reviewId, shardId, workerIndex, findings, error, snapshot, retry } = {}) {
     if (!this.isReviewActionEnabled()) return this.reviewDisabledError();
     const review = await this.findReview(reviewId);
@@ -2224,6 +2453,7 @@ Object.assign(ParallelService.prototype, {
       return ok(res);
     }
     shard.status = 'completed';
+    shard.reported = true;
     shard.attempts += 1;
     shard.findings = Array.isArray(findings) ? findings : findings.findings;
     shard.error = null;
@@ -2726,6 +2956,9 @@ Object.assign(ParallelService.prototype, {
   /** 集中集成门禁：串行应用 → 一次完整测试 → 单一提交 → headSha 校验 → 普通 push 一次 → 一轮独立复审。 */
   async fixIntegrate({ fixRunId, mode, testResult, commitSha, remoteHeadSha, reviewFindings, error, retryPush, conflictFiles, appliedUnits } = {}) {
     if (!this.isFixEnabled()) return this.fixDisabledError();
+    if (!this.integrationEngine && !this.git) {
+      return fail('PARALLEL_EXECUTOR_UNAVAILABLE', '隔离集成执行器（worktree / 测试 / git push）未接线，已拒绝执行集成与推送，防止未真实修改却误标推送或已解决。', { httpStatus: 503 });
+    }
     const fix = await this.findFix(fixRunId);
     if (!fix) return fail('PARALLEL_NOT_FOUND', `parallel fix ${safeString(fixRunId)} not found`, { httpStatus: 404 });
     if (fix.cancelRequested === true || fix.status === 'cancelled') {

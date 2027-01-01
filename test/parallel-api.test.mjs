@@ -16,6 +16,7 @@ function makeService(overrides = {}) {
     calls,
     async batchPlan(input) { calls.push(['batchPlan', input]); return { ok: true, action: 'batchPlan', input }; },
     async reviewPlan(input) { calls.push(['reviewPlan', input]); return { ok: true, action: 'reviewPlan', input }; },
+    async reviewStart(input) { calls.push(['reviewStart', input]); return { ok: true, action: 'reviewStart', input }; },
     async reviewRunShard(input) { calls.push(['reviewRunShard', input]); return { ok: true, action: 'reviewRunShard', input }; },
     async reviewAggregate(input) { calls.push(['reviewAggregate', input]); return { ok: true, action: 'reviewAggregate', input }; },
     async fixPlan(input) { calls.push(['fixPlan', input]); return { ok: true, action: 'fixPlan', input }; },
@@ -62,11 +63,12 @@ async function call(base, {
   };
 }
 
-test('parallel-api: 10 个冻结动作精确映射且全部可执行', async () => {
-  assert.equal(Object.keys(PARALLEL_ACTION_MAP).length, 10);
+test('parallel-api: 11 个冻结动作精确映射且全部可执行', async () => {
+  assert.equal(Object.keys(PARALLEL_ACTION_MAP).length, 11);
   assert.deepEqual(PARALLEL_ACTION_MAP, {
     'batch.plan': 'batchPlan',
     'review.plan': 'reviewPlan',
+    'review.start': 'reviewStart',
     'review.runShard': 'reviewRunShard',
     'review.aggregate': 'reviewAggregate',
     'fix.plan': 'fixPlan',
@@ -90,8 +92,18 @@ test('parallel-api: 10 个冻结动作精确映射且全部可执行', async () 
     }
     const agg = await call(base, { body: { action: 'review.aggregate', reviewId: 'r-1' } });
     assert.equal(agg.status, 200);
-    const aggregateCall = service.calls.find(([name]) => name === 'reviewAggregate');
+    const aggregateCall = service.calls.filter(([name]) => name === 'reviewAggregate').at(-1);
     assert.equal(aggregateCall[1].action, undefined, 'review.aggregate 的路由 action 字段已移除');
+
+    for (const subAction of ['retryFailed', 'fallback', 'aggregate']) {
+      const sub = await call(base, {
+        body: { action: 'review.aggregate', reviewId: 'r-1', subAction },
+      });
+      assert.equal(sub.status, 200);
+      const callEntry = service.calls.filter(([name]) => name === 'reviewAggregate').at(-1);
+      assert.equal(callEntry[1].action, subAction, `subAction=${subAction} 透传为 service action`);
+      assert.equal(callEntry[1].subAction, undefined, 'subAction 字段本身不传给 service');
+    }
   });
 });
 
@@ -131,6 +143,7 @@ test('parallel-api: 错误码映射 HTTP 状态与保留终态摘要', async () 
     PARALLEL_INVALID_INPUT: 400,
     PARALLEL_NOT_FOUND: 404,
     PARALLEL_CANCELLED: 409,
+    PARALLEL_EXECUTOR_UNAVAILABLE: 503,
     push_failed: 409,
   };
   assert.deepEqual({ ...PARALLEL_ERROR_STATUS }, expected);

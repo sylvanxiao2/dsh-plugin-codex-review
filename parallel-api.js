@@ -23,6 +23,7 @@ const JSON_HEADERS = {
 export const PARALLEL_ACTION_MAP = Object.freeze({
   'batch.plan': 'batchPlan',
   'review.plan': 'reviewPlan',
+  'review.start': 'reviewStart',
   'review.runShard': 'reviewRunShard',
   'review.aggregate': 'reviewAggregate',
   'fix.plan': 'fixPlan',
@@ -48,6 +49,7 @@ export const PARALLEL_ERROR_STATUS = Object.freeze({
   PARALLEL_INVALID_INPUT: 400,
   PARALLEL_NOT_FOUND: 404,
   PARALLEL_CANCELLED: 409,
+  PARALLEL_EXECUTOR_UNAVAILABLE: 503,
   push_failed: 409,
 });
 
@@ -202,8 +204,11 @@ export function createParallelApiHandler(service, io = {}) {
       }
 
       const parsedInput = action === 'status' && isStatusGet ? readQuery(input) : { ...input };
-      if (action === 'review.aggregate' && parsedInput.action !== undefined) {
-        delete parsedInput.action;
+      if (action === 'review.aggregate') {
+        const subAction = typeof parsedInput.subAction === 'string' ? parsedInput.subAction.trim() : '';
+        delete parsedInput.subAction;
+        if (subAction) parsedInput.action = subAction;
+        else delete parsedInput.action;
       }
       const result = await service[methodName](parsedInput, io);
       if (result && typeof result === 'object' && result.ok === false) {

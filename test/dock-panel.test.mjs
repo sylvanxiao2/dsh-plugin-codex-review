@@ -772,3 +772,83 @@ test('conversation panel supports embedded rendering with session-scoped cwd', (
   assert.match(source, /if \(embedded\) return h\(React\.Fragment, null, children\);/);
   assert.match(source, /let sessionId = String\(\(props && props\.sessionId\) \|\| ''\);/);
 });
+
+test('parallel section renders last inside the single review scroll container without nested window', () => {
+  // 1. tablist keeps only review/logs tabs; no third parallel tab.
+  assert.doesNotMatch(source, /tabButton\('parallel'/);
+  assert.match(source, /tabButton\('review', '代码审查'\)/);
+  assert.match(source, /tabButton\('logs', '轮次与日志', logCount\)/);
+
+  // 2. Single review scroll container renders parallel tail strictly after ledger/discussions/resumeInfo.
+  const panelStart = source.indexOf('function CodexReviewDockPanel(');
+  const panelEnd = source.indexOf('return {', panelStart);
+  assert.ok(panelStart > 0 && panelEnd > panelStart, 'CodexReviewDockPanel not found');
+  const panel = source.slice(panelStart, panelEnd);
+  const reviewStart = panel.indexOf('const reviewPane = h(');
+  const logsStart = panel.indexOf("const logsPane = h('div', {");
+  assert.ok(reviewStart > 0 && logsStart > reviewStart, 'reviewPane boundaries not found');
+  const reviewPane = panel.slice(reviewStart, logsStart);
+  const scrollStart = reviewPane.indexOf("'data-codex-review-scroll': 'true'");
+  const scrollEnd = reviewPane.indexOf('(() => {', scrollStart);
+  assert.ok(scrollStart > 0 && scrollEnd > scrollStart, 'data-codex-review-scroll block not found');
+  const scrollBlock = reviewPane.slice(scrollStart, scrollEnd);
+  const openEnd = scrollBlock.indexOf('},\n            },');
+  assert.ok(openEnd > 0, 'scroll container opening props not found');
+  assert.doesNotMatch(scrollBlock.slice(0, openEnd), /key:|parallelData/);
+
+  const ledgerPos = scrollBlock.indexOf('ledgerBlock,');
+  const discussionsPos = scrollBlock.indexOf('isLocal ? null : discussionsBlock,');
+  const resumePos = scrollBlock.indexOf('resumeInfo ? h(\'div\', {');
+  const tailPos = scrollBlock.indexOf("'data-codex-review-parallel-tail': 'true'");
+  const sectionPos = scrollBlock.indexOf('h(CodexReviewParallelSection, {');
+  assert.ok(ledgerPos > 0, 'ledgerBlock must be inside review scroll container');
+  assert.ok(discussionsPos > ledgerPos, 'discussionsBlock must follow ledgerBlock');
+  assert.ok(resumePos > discussionsPos, 'resumeInfo must follow discussionsBlock');
+  assert.ok(tailPos > resumePos, 'parallel tail wrapper must render after resumeInfo');
+  assert.ok(sectionPos > tailPos, 'CodexReviewParallelSection must render inside the last tail wrapper');
+  assert.match(scrollBlock.slice(tailPos - 60, tailPos), /key: 'codex-review-parallel-tail',/);
+  assert.match(scrollBlock.slice(tailPos, sectionPos), /2px dashed/);
+  // Parallel section is always mounted (shows idle start card when there is no run).
+  assert.doesNotMatch(scrollBlock, /parallelHasRunNow\s*\?/);
+  assert.doesNotMatch(scrollBlock.slice(0, tailPos), /CodexReviewParallelSection/);
+
+  // Scroll position is never reset by parallelData updates.
+  assert.doesNotMatch(source, /parallelData[^\n]*scrollTop|scrollTop[^\n]*parallelData/);
+
+  // 3. CodexReviewParallelSection outer section stays in normal flow (no nested scroll window).
+  const compStart = source.indexOf('function CodexReviewParallelSection(props) {');
+  const compEnd = source.indexOf('function CodexReviewDockPanel(', compStart);
+  assert.ok(compStart > 0 && compEnd > compStart, 'CodexReviewParallelSection not found');
+  const comp = source.slice(compStart, compEnd);
+  const sectionIdx = comp.indexOf("return h('section', {");
+  const styleStart = comp.indexOf('style: {', sectionIdx);
+  const styleEnd = comp.indexOf('},\n        },', styleStart);
+  assert.ok(sectionIdx > 0 && styleStart > sectionIdx && styleEnd > styleStart, 'outer section style not found');
+  const outerStyle = comp.slice(styleStart, styleEnd);
+  assert.doesNotMatch(outerStyle, /maxHeight/);
+  assert.doesNotMatch(outerStyle, /overflowY/);
+  assert.doesNotMatch(outerStyle, /flex:\s*'none'/);
+
+  // 4. Prototype visual structure and all 5 controlled action names preserved.
+  assert.match(comp, /'data-codex-review-parallel-banner': 'status'/);
+  assert.match(comp, /'data-codex-review-parallel-stats': 'four'/);
+  assert.match(comp, /borderLeft: `3px solid \$\{leftBarColor\(tone\)\}`/);
+  assert.match(comp, /'data-codex-review-parallel-cooldown': '429'/);
+  assert.match(comp, /单 PR 失败只隔离在该 PR/);
+  assert.match(comp, /'data-codex-review-parallel-integration': 'true'/);
+  assert.match(comp, /'data-codex-review-parallel-step': s\.stateKey/);
+  for (const action of ['batch.plan', 'cancel', 'review.aggregate', 'fix.integrate', 'fix.retryFailedUnits']) {
+    assert.ok(comp.includes(`btn('${action}'`), 'missing parallel action: ' + action);
+  }
+
+  // 5. parallelHasRun returns false for null / empty data and true only for real run data.
+  const hasRunStart = source.indexOf('function parallelHasRun(data) {');
+  const hasRunEnd = source.indexOf('\n      }\n', hasRunStart);
+  assert.ok(hasRunStart > 0 && hasRunEnd > hasRunStart, 'parallelHasRun not found');
+  const parallelHasRunFn = new Function(`${source.slice(hasRunStart, hasRunEnd + 9)}\nreturn parallelHasRun;`)();
+  assert.equal(parallelHasRunFn(null), false);
+  assert.equal(parallelHasRunFn(undefined), false);
+  assert.equal(parallelHasRunFn({}), false);
+  assert.equal(parallelHasRunFn({ batches: [], reviews: [], fixes: [] }), false);
+  assert.equal(parallelHasRunFn({ parallelBatch: { batchId: 'b-1' } }), true);
+});

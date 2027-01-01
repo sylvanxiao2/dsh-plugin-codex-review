@@ -4,6 +4,7 @@ import { DiscussionFixService } from './discussion-fix.js';
 import { registerPrApiRoute, registerReviewApiRoute } from './pr-api.js';
 import { DEFAULT_PARALLEL_CONFIG } from './parallel-core.js';
 import { ParallelService } from './parallel-service.js';
+import { createParallelExecutors } from './parallel-executors.js';
 import { PARALLEL_ACTION_MAP, registerParallelApiRoute } from './parallel-api.js';
 import { redactSensitiveText } from './redact.js';
 import { createForgeCompat } from './forge-compat.js';
@@ -116,6 +117,7 @@ export function apply(ctx, config = {}) {
   const stateRoot = config.stateRoot
     || process.env.CODEX_REVIEW_STATE_DIR
     || path.join(os.homedir(), '.dsh', 'codex-review');
+  const parallelExecutors = createParallelExecutors({ service, forge, llm: ctx.llm, config, logger });
   const parallelService = new ParallelService({
     config,
     logger,
@@ -126,6 +128,10 @@ export function apply(ctx, config = {}) {
     checkFix: service.checkFix,
     clock: { now: () => Date.now() },
     redactor: redactSensitiveText,
+    reviewContextProvider: parallelExecutors.reviewContextProvider,
+    shardEngine: parallelExecutors.shardEngine,
+    singleAgentEngine: parallelExecutors.singleAgentEngine,
+    spawner: parallelExecutors.spawner,
   });
   // 非阻塞恢复：中断重启后重排 running 项、回收过期锁，不伪造结论、不自动重推。
   Promise.resolve(parallelService.recover()).catch((error) => {
