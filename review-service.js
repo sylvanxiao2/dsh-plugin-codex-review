@@ -1479,7 +1479,16 @@ export class ReviewService {
 
   async collectFixContext(job, blocking, maxFiles = 8) {
     const repoRoot = this.fixRoot(job);
-    const files = [...new Set(blocking.map((item) => String(item.file || '').replace(/\\/g, '/').trim()).filter(Boolean))].slice(0, maxFiles);
+    const entries = [];
+    for (const item of blocking) {
+      const rel = String(item.file || '').replace(/\\/g, '/').trim();
+      if (rel) entries.push(rel);
+      for (const extra of Array.isArray(item.relatedFiles) ? item.relatedFiles : []) {
+        const relExtra = String(extra || '').replace(/\\/g, '/').trim();
+        if (relExtra) entries.push(relExtra);
+      }
+    }
+    const files = [...new Set(entries)].slice(0, maxFiles);
     const parts = [];
     for (const rel of files) {
       try {
@@ -1719,6 +1728,7 @@ export class ReviewService {
         line: item.line,
         description: truncate(item.description, discussion ? 8000 : 1000),
         suggestion: truncate(item.suggestion, discussion ? 2000 : 500),
+        ...(Array.isArray(item.relatedFiles) && item.relatedFiles.length ? { relatedFiles: item.relatedFiles } : {}),
         ...(!discussion && content !== null && !findingSnippetVerified(content, item.description) ? { snippetVerified: false } : {}),
       });
     }
@@ -1729,7 +1739,7 @@ export class ReviewService {
       `Round: ${round}`,
       '',
       discussion
-        ? `The user explicitly selected ${blocking.length} unresolved GitHub pull-request review discussion(s) for a targeted fix. Fix ONLY the concrete concerns in these discussions below with minimal, focused edits; do not change unrelated behaviour.`
+        ? `The user explicitly selected ${blocking.length} unresolved GitHub pull-request review discussion(s) for a targeted fix. Fix ONLY the concrete concerns in these discussions below with minimal, focused edits; do not change unrelated behaviour. If the discussion explicitly asks to apply the same change to other files, also edit those files (their contents are included in the supplied file contents).`
         : manual
         ? (blocking.length > 1
           ? `The user explicitly selected ${blocking.length} non-blocking review suggestions for a batch targeted fix. Fix ONLY these selected suggestions below with minimal, focused edits. Do not change code for any other finding or suggestion.`

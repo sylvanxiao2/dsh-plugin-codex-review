@@ -140,6 +140,60 @@ export function buildDiscussionFindings(threads) {
   });
 }
 
+const SOURCE_FILE_EXT = 'ts|tsx|js|jsx|mjs|cjs|mts|cts|json|jsonc|html|htm|css|scss|less|sass|vue|svelte|py|rb|go|rs|java|kt|swift|c|h|hpp|cpp|cs|php|md|markdown|ya?ml|toml|ini|cfg|conf|sh|sql|xml|svg';
+const BACKTICKED_PATH_RE = new RegExp('`([^`\\n]+\\.(?:' + SOURCE_FILE_EXT + '))`', 'gi');
+const SLASHED_PATH_RE = new RegExp('(?:[\\w@.-]+/)+[\\w@.-]+\\.(?:' + SOURCE_FILE_EXT + ')(?![\\w-])', 'gi');
+
+/** Extract candidate repository file paths mentioned in a discussion text (backticked paths first, then bare source paths). */
+export function extractDiscussionFileCandidates(text) {
+  const value = String(text || '').replace(/\\/g, '/');
+  const candidates = new Set();
+  const push = (raw) => {
+    const rel = String(raw || '').trim().replace(/^\.?\//, '');
+    if (!rel || rel.length > 200 || rel.includes('..')) return;
+    if (rel.startsWith('/') || /^[a-z]:\//i.test(rel)) return;
+    if (!new RegExp('\\.(?:' + SOURCE_FILE_EXT + ')$', 'i').test(rel)) return;
+    candidates.add(rel);
+  };
+  for (const match of value.matchAll(BACKTICKED_PATH_RE)) push(match[1]);
+  for (const match of value.matchAll(SLASHED_PATH_RE)) push(match[0]);
+  return [...candidates];
+}
+
+/**
+ * Validate discussion-mentioned paths against the fix workspace and attach the
+ * surviving ones (max 5 per finding) as `relatedFiles` so collectFixContext can
+ * supply their contents to the fix model.
+ */
+export async function attachRelatedFiles(findings, repoRoot) {
+  if (!repoRoot || !Array.isArray(findings)) return findings;
+  let realRoot;
+  try {
+    realRoot = await fs.realpath(path.resolve(repoRoot));
+  } catch {
+    return findings;
+  }
+  for (const finding of findings) {
+    const own = String(finding.file || '').replace(/\\/g, '/');
+    const related = [];
+    for (const rel of extractDiscussionFileCandidates(finding.description)) {
+      if (related.length >= 5) break;
+      if (rel === own) continue;
+      try {
+        const real = await fs.realpath(path.resolve(realRoot, rel));
+        const stat = await fs.stat(real);
+        const inside = path.relative(realRoot, real);
+        if (!stat.isFile() || !inside || inside.startsWith('..') || path.isAbsolute(inside)) continue;
+        related.push(rel);
+      } catch {
+        // Candidate does not exist in the fix workspace; skip it.
+      }
+    }
+    if (related.length) finding.relatedFiles = related;
+  }
+  return findings;
+}
+
 /** Build a conservative, read-only verification prompt for the already pushed fix. */
 export function buildVerificationPrompt({ threads, sha, context }) {
   const items = (Array.isArray(threads) ? threads : []).map((thread) => ({
@@ -488,6 +542,11 @@ export class DiscussionFixService {
         return;
       }
       const findings = buildDiscussionFindings(threads);
+      try {
+        await attachRelatedFiles(findings, job.workspaceDir || job.repoPath);
+      } catch {
+        // Related-file enrichment is best-effort; the fix proceeds without it.
+      }
       await progress('fixing', `正在调用修复模型处理 ${findings.length} 条 GitHub 讨论…`, {
         step: 2,
         threadStatus: 'running',
