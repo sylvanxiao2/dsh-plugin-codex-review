@@ -3330,7 +3330,12 @@ window.__ModuleLoader__.load({
           return norm === normTarget || s === target;
         };
         if (Array.isArray(obj.items) && obj.items.length > 0) {
-          return obj.items.some((it) => matchRef(it && it.prRef) || matchRef(it && it.prUrl));
+          const itemRefs = [];
+          obj.items.forEach((it) => {
+            if (it && typeof it.prRef === 'string' && it.prRef.trim()) itemRefs.push(it.prRef);
+            if (it && typeof it.prUrl === 'string' && it.prUrl.trim()) itemRefs.push(it.prUrl);
+          });
+          if (itemRefs.length) return itemRefs.some(matchRef);
         }
         const refs = [obj.prRef, obj.prUrl].filter((r) => typeof r === 'string' && r.trim());
         if (!refs.length) return true;
@@ -4196,7 +4201,7 @@ window.__ModuleLoader__.load({
             // Disabled or unavailable parallel API stays silent and leaves the old UI intact.
             // Back off on transient errors and stop polling when the feature is disabled.
             const msg = parallelErrorText(err);
-            if (/PARALLEL_DISABLED|默认关闭|并行能力默认关闭|只读审查分片默认关闭|HTTP 403|HTTP 404|\b403\b|\b404\b/.test(msg)) {
+            if (/PARALLEL_DISABLED|默认关闭|并行能力默认关闭|只读审查分片默认关闭|HTTP 403|HTTP 404/.test(msg)) {
               if (parallelAliveRef.current && version === parallelPollVersionRef.current && String(activePrUrlRef.current || '') === String(expectedPr || '')) parallelPollStoppedRef.current = true; else return;
             } else {
               parallelPollDelayRef.current = Math.min(parallelPollDelayRef.current * 2, 60000);
