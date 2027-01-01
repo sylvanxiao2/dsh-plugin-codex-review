@@ -4066,11 +4066,6 @@ window.__ModuleLoader__.load({
         const discussionStatusRef = useRef(null);
         const syncDiscussionState = (nextDiscussion) => {
           const nextStatus = nextDiscussion && typeof nextDiscussion === 'object' ? String(nextDiscussion.status || '') : '';
-          const previousStatus = discussionStatusRef.current;
-          const terminal = nextStatus === 'done' || nextStatus === 'partial' || nextStatus === 'failed';
-          if (previousStatus === 'running' && terminal) {
-            setDiscussionCategoryChoice((choice) => (choice === 'during' ? null : choice));
-          }
           discussionStatusRef.current = nextStatus;
           setDiscussion(nextDiscussion);
         };
@@ -4090,6 +4085,8 @@ window.__ModuleLoader__.load({
         const parallelAliveRef = useRef(true);
         const parallelBusyRef = useRef(false);
         const parallelPollRef = useRef(false);
+        const parallelPollTokenRef = useRef(0);
+        const parallelPollVersionRef = useRef(0);
         // Local-workspace state. PR mode leaves these unused so its behavior
         // stays byte-for-byte equivalent to the original dock.
         const [repoInput, setRepoInput] = useState(() => defaultRepoInput(isLocal ? readStoredRepo(propSessionId) : '', localSessionCwd));
@@ -4169,10 +4166,13 @@ window.__ModuleLoader__.load({
         const pollParallelStatus = useCallback(async () => {
           if (!parallelAliveRef.current || parallelPollRef.current) return;
           parallelPollRef.current = true;
+          const token = ++parallelPollTokenRef.current;
+          const version = parallelPollVersionRef.current;
           const expectedPr = isLocal ? '' : prUrl;
           try {
             const data = await parallelApi('status');
             if (!parallelAliveRef.current) return;
+            if (version !== parallelPollVersionRef.current) return;
             if (String(activePrUrlRef.current || '') !== String(expectedPr || '')) return;
             const norm = normalizeParallelStatusData(data);
             const scoped = (!isLocal && expectedPr) ? scopeParallelDataToPr(norm, expectedPr) : norm;
@@ -4180,7 +4180,7 @@ window.__ModuleLoader__.load({
           } catch {
             // Disabled or unavailable parallel API stays silent and leaves the old UI intact.
           } finally {
-            parallelPollRef.current = false;
+            if (parallelPollTokenRef.current === token) parallelPollRef.current = false;
           }
         }, [prUrl, isLocal]);
 
@@ -4221,6 +4221,8 @@ window.__ModuleLoader__.load({
               ? '（并行功能开关未启用或需重启 DSH 加载最新后端模块）' : '';
             if (parallelAliveRef.current) setParallelNotice(`并行操作 ${action} 未执行：${msg}${disabledHint}`);
           } finally {
+            parallelPollVersionRef.current += 1;
+            parallelPollRef.current = false;
             await pollParallelStatus().catch(() => {});
             parallelBusyRef.current = false;
             if (parallelAliveRef.current) setParallelBusy('');
