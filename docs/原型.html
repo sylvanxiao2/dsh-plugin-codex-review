@@ -376,6 +376,7 @@ button.card-head{appearance:none;background:none;border:0;padding:0;width:100%;t
 .sb-sep{width:1px;height:18px;background:var(--line);margin:0 4px}
 .sb-label.par-sb-label{color:var(--accent);font-weight:700}
 .dock.par-mode .dock-foot .btn{white-space:normal;line-height:1.25;padding:0 6px;min-width:0}
+.dock.par-mode .dock-foot .par-pr-actions{display:contents}
 .dock.par-mode .toast{white-space:normal;max-width:calc(100% - 24px);line-height:1.45;text-align:center}
 .par-scene{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .par-proposal{display:flex;flex-wrap:wrap;align-items:center;gap:5px 7px;padding:7px 9px;margin-bottom:10px;border:1px dashed var(--amber-bd);background:var(--amber-bg);border-radius:8px;font-size:10.5px;line-height:1.5;color:var(--text-2)}
@@ -3894,6 +3895,7 @@ function renderBar(){
 }
 
 function render(){
+  const keepScrollTop = paneEl.scrollTop;
   const d = DATA[state.cur];
   const parMode = !!(d.par && d.par.type);
   if (parMode) parInitState(state.cur);
@@ -3906,11 +3908,29 @@ function render(){
   document.getElementById('logCount').textContent = total;
   if (state.tab === 'review') {
     if (parMode) {
-      paneEl.innerHTML = renderPar(d);
+      const reviewD = Object.assign({}, DATA.passed, d, { allowAdvisoryFix: false, badge: { tone:'blue', text:'并行编队演示' } });
+      const sepOpen = '<div style="margin-top:16px;padding-top:12px;border-top:2px dashed var(--amber-bd)">' +
+        '<div class="par-sec-sub" style="margin-bottom:6px">以下为并行编队区块（位于代码审查内容最后，同一滚动窗口上下查看）</div>';
+      paneEl.innerHTML = renderReview(reviewD) + sepOpen + renderPar(d) + '</div>';
       const ps = parInitState(state.cur);
-      const buttonsHtml = parButtons(d, ps);
-      footEl.classList.toggle('hidden', !buttonsHtml);
-      footEl.innerHTML = buttonsHtml;
+      const parHtml = parButtons(d, ps);
+      const parActions = {};
+      parHtml.replace(/data-action="([^"]+)"/g, function(m, a){ parActions[a] = 1; return m; });
+      const batchBtn = d.fixableAdvisories >= 2
+        ? '<button class="btn primary wide" type="button" data-action="fix-all">✎ 修复全部建议（' + d.fixableAdvisories + ' 条）</button>'
+        : '';
+      const canAutoUpdate = Array.isArray(d.branchUpdates) && d.branchUpdates.length > 0;
+      const branchBtn = canAutoUpdate && !d.readOnly && !d.running
+        ? '<button class="btn primary wide" type="button" data-action="update-branch">↻ 更新分支</button>'
+        : '';
+      const localActionAllowed = { 'local-restart':1, 'local-refresh':1 };
+      const buttonsHtml = (d.buttons || []).filter(function(b){
+        const act = b.action || 'demo';
+        if (act.indexOf('par-') === 0 || parActions[act]) return false;
+        return !d.local || !!localActionAllowed[b.action];
+      }).map(function(b){ return '<button class="btn ' + b.cls + '" type="button" data-action="' + (b.action || 'demo') + '"' + (b.disabled ? ' disabled aria-disabled="true"' : '') + '>' + esc(b.label) + '</button>'; }).join('');
+      footEl.classList.remove('hidden');
+      footEl.innerHTML = (d.local ? '' : batchBtn + branchBtn) + buttonsHtml + parHtml;
     } else {
       paneEl.innerHTML = renderReview(d);
       footEl.classList.remove('hidden');
@@ -3931,7 +3951,13 @@ function render(){
     footEl.classList.add('hidden');
     footEl.innerHTML = '';
   }
-  paneEl.scrollTop = 0;
+  if (parMode && state.tab === 'review' && state.lastSc === state.cur && state.lastTab === 'review') {
+    paneEl.scrollTop = keepScrollTop;
+  } else {
+    paneEl.scrollTop = 0;
+  }
+  state.lastSc = state.cur;
+  state.lastTab = state.tab;
   renderSide(d);
   renderBar();
 }

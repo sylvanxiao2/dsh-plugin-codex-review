@@ -1842,3 +1842,219 @@ npm --prefix codex-review test
 | `test/parallel-api.test.mjs` | 10849 | `66a1aa781b75ff5acfa3573826d57318a24f14f870800a14e5b8b97a3d0d6967` |
 | `package.json` | 3499 | `c4a692d05210a8dd68d898d6c0bd36ca0dae7a2b941f60c2771b1dae090e21e0` |
 
+
+## 79. task-14 最终验收：冻结基线 84cbfebb 的讨论自动恢复真实 DSH 只读冒烟与全量门禁（2026-12-31，task-14）
+
+> 本节为 task-14 的最终结论章（追加于 §76–§78 之后，不删除任何历史）。§76 记录的是 task-14 过程稿与多轮并发证据（621abd13 / dc11a053 / a934e0df / ab35c1d5），其中 §76.5–76.6 的「最终」字样由本节取代：**最终冻结讨论基线为 `84cbfebbed8b90f7ebd7e28e0d2c1859e759400a1d3fe9857e01c553e0754ca9`**（375662 B，mtime 2026-12-31 17:16:54）。
+
+### 79.1 最终基线与并发收敛说明
+
+- 最终 `client.js` SHA-256 `84cbfebbed8b90f7ebd7e28e0d2c1859e759400a1d3fe9857e01c553e0754ca9`；`index.js` `fa7dc83e9abd0aff41b19107181e62cb32f1e6f4f2d6f8f9233648317b8680c6`；`package.json` `c4a692d05210a8dd68d898d6c0bd36ca0dae7a2b941f60c2771b1dae090e21e0`（41 条 `scripts.test`、18 个 `files`、无重复项）；`parallel-core.js` `f3acf1a9994ff26b9040b5c84f2aee7d60119ff71cd5fa9031ba4a72bbfc21c3`、`parallel-service.js` `b73cab5c09b1b73172b03649d57ee0628b2ae3d656d1f51727b73520f6cea3b0`、`parallel-api.js` `4ddc8f669974c78f17670f32afb07a8b13fd0ce084fe9e5a85f666d015c1ff25`；`review-service.js` `5d1406cb…`、`pr-api.js` `20ab2910…`、`discussion-fix.js` `4a5c62a8…` 自 2026-12-28 未变。以上全部同步到私有隔离副本并 SHA-256 逐一核对 `SAME`（`task14-final-84cbfebb/client.js.snapshot` 与 `task14-home-84cbfebb/profiles/web/node_modules/dsh-plugin-codex-review/client.js` 一致，证据 JSON `client.equal=true`）。
+- 相对 54a0852f 的差异仅 -56 行 parallel 编队 UI 布局调整（去掉折叠按钮、把并行 section 移入滚动区），不涉及 discussion/PR Dock/本地窗口语义；`diff` 无 `discussion` 关键词命中。
+- 并发收敛过程中确认的历史：`621abd13`（task-12 首轮实现 + 冒烟 58/58）→ 外部异常 `a027abab`（task-15 回退）→ `dc11a053`（`discussionStatusRef`/`syncDiscussionState`、`loadDiscussions` 切 `before`、终态步骤条 done；两套冒烟 PASS + `npm test` 119 ok/0 not ok）→ `a934e0df`（Forge 对话 facet/unarchive 线 +200 行；冒烟 PASS）→ `ab35c1d5`（facet unarchive `result.ok===false` 失败分支；冒烟 PASS，期间 npm test 因中途改写失败 1 条 `pr-detect.test.mjs:211`，改后已通过）→ `54a0852f`（parallel 编队 UI；两套冒烟 PASS + `npm test` 退出 0）→ **`84cbfebb`**（parallel UI 布局微调；本节证据）。所有历史轮次目录均保留：`task14-baseline-621abd13/`、`task14-final-dc11a053/`、`task14-final-a934e0df/`、`task14-final-ab35c1d5/`、`task14-final-54a0852f/`、`task14-final-84cbfebb/`。
+- 并行线风险（不属于本次讨论修复范围，但如实记录）：另一条并行线在验收期间持续修改 `client.js` 的 parallel 编队 UI、`parallel-service.js`/`parallel-*.js`、`package.json` 与 `par-*.test.mjs`/`docs`；`ab35c1d5` 首跑曾因 `index.js` 已 import `parallel-core.js` 而隔离副本缺该文件导致插件未激活（`ERR_MODULE_NOT_FOUND`，已同步 parallel 三文件后通过；该失败证据保存在 `task14-final-a934e0df/run1-import-fail/`）。验收时 `package.json` 为 `c4a692d0…`（18 files、无重复）；lead 16:44 曾观察到 `package.json=9f1d2cb7` 时 `files` 出现 3 个重复项，随后已被并行线修正，本次实测无重复且 `package.test.mjs` 通过。
+
+### 79.2 最终 SHA 84cbfebb 的真实 DSH 只读冒烟（隔离环境 + 真实 Chrome/CDP + fetch stub 夹具）
+
+- **环境**：隔离 DSH（`DSH_HOME=codex-review/.tmp/retry-push-dsh/task14-home-84cbfebb`，由 `.tmp/retry-push-dsh/profiles/web` 复制的私有副本；`CODEX_REVIEW_STATE_DIR=<home>/state-local`），宿主 `D:\Program Files\DSH\DeepSeek Harness.exe` + `resources\app.asar\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js web --no-open --host 127.0.0.1 --port 59331`；真实 Chrome 159.0.8154.113（`--headless=new --no-sandbox --remote-debugging-port=59332 --user-data-dir=<home>/browser-84cbfebb`）。因共享 `.tmp/retry-push-dsh/` 的 59321/59322 与输出文件被其他成员并发占用，全程使用私有端口 59331/59332、私有 `DSH_HOME` 与私有脚本副本（仅改端口常量与 `runDir/workspaceRoot` 路径，逻辑与基线脚本逐行一致，无硬编码 SHA 期望），未 kill 他人进程，未触碰真实桌面 profile、真实模型或真实 GitHub。运行器 `codex-review/.tmp/retry-push-dsh/run-task14-84cbfebb.sh`，脚本 `task14-home-84cbfebb/scripts/smoke-discussion-auto-restore.mjs`、`smoke-discussion-phases.mjs`。
+- **夹具**：页面内 `window.fetch` stub 拦截全部 `/codex-review/pr-api` 请求，仅放行只读 `state`/`auto`/`discussions`，其余动作 403 并记录 `blocked`；按 `{ok:true, snapshot, discussion, config}` envelope 注入 `running(stage1/stage2)/partial/done/idle(threads:null)/listed(3 条)`、HTTP 500、超时 reject、缺 `discussion` 字段、延迟 4.5s 等场景；`codex-review:prAuto=1`、`prAutoFix` 未开启。
+- **`smoke-discussion-auto-restore.mjs`：CHECKS 58 total, 58 passed, 0 failed，退出 0**（`DISCUSSION_AUTO_RESTORE_SMOKE_PASSED`，at `2026-12-31T09:19:57.652Z`）：
+
+| 场景 | 关键事实（84cbfebb 实测） |
+| --- | --- |
+| T1 首次进入 PR A 不点读取 | `during`（修复中）；标题「PR 讨论修复（14 条未解决）」；4 步 `done,active,pending,pending`；文案「正在调用修复模型处理 14 条 GitHub 讨论…」；14 条 running/queued；按钮「自动同步中…」禁用；首次仅 1 次 `auto`、0 `discussions`/`fix-discussions` |
+| T2 轮询到 partial | 自动 `after`；14 条结果 9 resolved / 4 unresolved / 1 github-error；「已回复并解决（9）」「保持未解决（5）」；标题「PR 讨论修复（5 条未解决）」；步骤条隐藏；按钮恢复可点「读取未解决讨论」；0 `discussions` |
+| T3 手动读取 | 点击后恰 1 次 `discussions` 只读，显示 3 条 listed、`before`；无 `fix-discussions`/写请求，`blocked=0` |
+| T4 `Page.reload` running | 自动 `during`、14 条、4 步、文案、「自动同步中…」；仅 `auto/state`，0 `discussions`/`fix-discussions` |
+| T5 `Page.reload` done | 自动 `after`、14/14 resolved；标题「PR 讨论修复」无未解决计数；按钮可点 |
+| T6 A→B→A | B（idle，threads=null）「未读取」、0 线程、无 A 内容；A→B→A 自动恢复 A running 14 条；0 `discussions` |
+| T7 快速切换迟到响应 | A 延迟 4.5s 的 auto/state 返回后 B 仍「未读取」、0 线程；切回 A 正常恢复 |
+| T8 轮询序列 | `during`(stage1, ~1ms) → `during`(stage2, ~2638ms) → `after`(partial, ~5699ms)；终态后 4.2s 内 `auto 5→5`、`disc 0→0`，state 单飞 1.5s 节律（4→6） |
+| T9 state 500 | 可读错误「✗ fixture state HTTP 500」，保留旧 partial 14 条；下一次轮询恢复到 running |
+| T10 轮询超时 | 可读错误「✗ 无法连接 DSH 的 PR 审查服务，请确认 DSH 正在运行。」、不崩、保留 running；恢复 partial 后离开「自动同步中」 |
+| T11 缺 `discussion` 字段 | 旧响应保留旧 partial（`after`、14 条、标题 5 条未解决）；`state` 响应确实由 fixture 提供 |
+| T12 首次 auto 超时 | 可读错误、未卡「自动同步中」、按钮可点、无 running 残留；健康 state 轮询后自动恢复 running 14 条 |
+| T13 请求白名单 + 控制台 | 33 条拦截请求：`auto 14 / state 19 / discussions 1`（唯一 `discussions` 来自 T3 手动点击），`blocked 0`，目标仅 fixture PR A/B；`console.error=0`、`Runtime.exceptionThrown=0`、`forbidden(TDZ/slot crash/null-property)=0`、`Log.entryAdded=0`；最终 dock/panel 可见（`mode=pr`） |
+
+- **`smoke-discussion-phases.mjs`：退出 0**，`DSH_DISCUSSION_PHASES_SMOKE_PASSED {"panel":true,"threads":2,"selected":["T-outdated"],"resultRows":2,"consoleErrors":0}`——首次进入不点击即自动显示 listed 2 条（`PR 讨论修复（2 条未解决）`、`before`、`autoStateCalls>=1`、0 手动调用）；显式刷新仍触发 1 次 `discussions` 并显示「显式刷新」；阶段 `before→during→before`；`fix-discussions` payload 仅 `['T-outdated']`；done 后 `after` 2 条结果行（已回复并解决 1 / 保持未解决 1）；重新读取回到 `before` 可勾选；倒序/正序、日志 Tab、模型设置展开正常。
+- 宿主 `host.err.log` 0 字节，无插件启动告警。
+
+### 79.3 自动化门禁 `npm test`（84cbfebb，2026-12-31 17:20:18–17:26:19）
+
+- 命令：`cd codex-review && npm test`，**退出码 0**；日志 `codex-review/.tmp/retry-push-dsh/task14-final-84cbfebb/npm-test-task14.log`（运行前后 `client.js` 均为 `84cbfebb…`，`package.json` 为 `c4a692d0…`）。
+- 结果：`node:test` `ok 119` / `not ok 0`；自定义 `PASS 256` / `FAIL 0`；`✔ 48` / `✖ 0`。关键行：`ok - PR overlay renders only on the code-review page`（`pr-detect`）、`ok - dock panel never reads a top-level const before its declaration (no render-time TDZ crash)`、`ok - dock panel derives discussion phase from status and keeps manual category choices`、`PROTOTYPE_TESTS_PASSED 32`、`PR_DISCUSSION_FIX_TESTS_PASSED 22`、`PR_DISCUSSION_AUTO_RESTORE_TESTS_PASSED 9`（测试文件 `test/pr-discussion-auto-restore.test.mjs` SHA `31504c2ba947c79d4860…` 实际含 12 条 `await test(...)` 断言：task-12 原有 9 条 + dc11a053 新增的 `discussionStatusRef`/`syncDiscussionState`/终态步骤条 3 条；脚本尾部的汇总行 `PR_DISCUSSION_AUTO_RESTORE_TESTS_PASSED 9` 未随新增断言更新，属计数文案滞后，12 条 `ok - ` 行均通过，日志第 429–440 行）、`forge-conversation-facet` `ℹ tests 11 / pass 11 / fail 0`；41 条测试脚本全部执行通过，`package.test.mjs` 通过（`files` 18 项无重复）。
+- 运行期间无失败；历史轮次 `ab35c1d5` 的 `pr-detect.test.mjs:211` 失败（中途改写导致）证据保留在 `task14-final-ab35c1d5/npm-test-task14.log`，不作为最终结论。
+
+### 79.4 证据路径（均在 `codex-review/.tmp/retry-push-dsh/`）
+
+- 最终目录 `task14-final-84cbfebb/`（42 个文件）：`discussion-auto-restore-evidence.json`（58 项检查、client SHA、请求分段、控制台计数、facts）、`discussion-auto-restore-requests.json`、`discussion-auto-restore-console.json`、`discussion-phases-console.json`、`smoke-discussion-auto-restore-run.log`、`smoke-discussion-phases-run.log`、`npm-test-task14.log`、`host.log`/`host.err.log`、`client.js.snapshot`、`index.js`/`package.json`/测试文件快照；截图 `discussion-auto-01-first-running.png` … `discussion-auto-16-initial-timeout-recovered.png`（16 张）与 `discussions-list.png` … `discussions-settings.png`（9 张）。
+- 历史轮次：`task14-baseline-621abd13/`（32 文件）、`task14-final-dc11a053/`、`task14-final-a934e0df/`（含 `run1-import-fail/`）、`task14-final-ab35c1d5/`（含失败 npm 日志）、`task14-final-54a0852f/`。
+- 运行器与私有 home：`run-task14-84cbfebb.sh`、`run-task14-54a0852f.sh`、`run-task14-ab35c1d5.sh`、`run-task14-a934e0df.sh`、`run-task14-dc11a053.sh`、`run-task14-final.sh`；`task14-home-84cbfebb/scripts/*.mjs` 等。
+- 失败的中间运行（16:18 共享端口 `EADDRINUSE`、16:34 a934e0df 缺 parallel 模块）原始输出保留在 `task14-final-dc11a053/run-task14-final.out` 与 `task14-final-a934e0df/run1-import-fail/`，均不计入通过。
+
+### 79.5 限制、残余风险与结论
+
+- **限制**：真实 Chrome/CDP 驱动隔离 DSH 宿主 + 页面内 `fetch` stub 夹具（mock 的 `state`/`auto`/`discussions` 响应、固定 PR A/B、fixture 线程/结果文案），**未调用真实模型、未访问真实 GitHub、未改生产桌面 profile、未提交/推送**；未覆盖真实 GitHub 讨论读取、真实 `discussion-fix` 运行态、真实模型调用与生产桌面 GUI 实机点击。
+- **残余风险**：① 验收期间并行线持续修改 `client.js` 的 parallel 编队 UI 与 `parallel-*.js`/`package.json`/`docs`，本结论仅对 `84cbfebb`（client）/`fa7dc83e`（index）/`c4a692d0`（package）冻结时刻有效；若之后 `client.js` 再变需重新冒烟。② `package.json` 曾出现 `files` 重复项（lead 16:44 观察），已由并行线修正，本次实测 18 项无重复。③ 共享 `.tmp/retry-push-dsh/` 下 59321/59322 端口与其他成员脚本/输出文件仍可能被并发使用，本轮已改用私有端口与私有目录隔离。
+- **结论**：最终 `client.js` `84cbfebbed8b90f7ebd7e28e0d2c1859e759400a1d3fe9857e01c553e0754ca9` 在真实 DSH 隔离环境中两套只读冒烟全部 PASS（58/58 + phases），`npm test` 退出 0（ok 119 / not ok 0，PASS 256 / FAIL 0）；首次进入/重进/`Page.reload`/A→B→A/轮询推进均自动恢复 `state`/`auto` 顶层 `discussion` 的 running 14 条/阶段/步骤/文案与 done/partial 结果，`state 500`/超时/缺字段不崩不永久自动同步，手动读取仍有效，请求白名单仅只读 `state/auto/discussions`（零 `fix-discussions`/`start`/保存/自动修复写），控制台 `console.error` 与 `exceptionThrown` 为 0、无 TDZ/slot crash。用户反馈「每次进入都要手动读取」在隔离只读验收下已修复。
+
+## 80. 并行编队 UI（`client.js` task-44）真实 DSH 渲染冒烟尝试与环境阻断记录（2026-12-31，task-45）
+
+> **结论声明：真实 DSH 渲染冒烟未完成（环境阻断），单测/DOM-stub 不可代替放行。**
+> 本节按 `AGENTS.md` 强制门禁如实记录对最新并行编队 UI（`client.js` SHA-256 `c29010b37f21a5d8eacf853f199e5b6c72136dd09059979a27c6526603233924`）执行真实/隔离 DSH + Chrome 渲染冒烟的尝试结果。受当前子 Agent 沙箱进程创建与浏览器子进程权限限制，未能完成真实 Chrome 挂载、交互与截图，故不得据此放行；单测与 DOM-stub 结果仅为参考证据，不能替代 `AGENTS.md` 的真实 DSH 冒烟门禁。
+
+### 80.1 被测代码与隔离环境前提（未修改任何生产代码）
+
+- 被测文件：`codex-review/client.js`（`CodexReviewParallelSection` 位于 3235–3850 行），SHA-256 `c29010b37f21a5d8eacf853f199e5b6c72136dd09059979a27c6526603233924`；`index.js` SHA-256 `fa7dc83e9abd0aff41b19107181e62cb32f1e6f4f2d6f8f9233648317b8680c6`；`package.json` SHA-256 `c4a692d05210a8dd68d898d6c0bd36ca0dae7a2b941f60c2771b1dae090e21e0`。
+- 桌面 profile 插件路径 `C:\Users\a\.dsh\profiles\desktop\node_modules\dsh-plugin-codex-review` 经 `Get-Item` 确认为 Junction，Target 指向 `D:\BaiduSyncdisk\project\DSH插件\代码审查\codex-review`（桌面 DSH 若重载会读取工作区最新代码，本次未对桌面 GUI 做写入或重启操作）。
+- 本机已有桌面 DSH 在 `http://127.0.0.1:64500/` 监听，未带 token 探测返回 `HTTP 401`；未获取桌面 token，也未操作生产桌面窗口（避免误触真实模型或写操作）。
+- 隔离冒烟证据与脚本均写入工作区 `.tmp/parallel-smoke/`（`probe-env.mjs`、`env-probe-results.json`、`logs/*.log`），未修改任何 `codex-review/*.js` 或既有测试文件。
+
+### 80.2 限时尝试过程、执行命令与原始错误
+
+总尝试耗时控制在约 2 分钟内，未长时间空转或重试卡死。
+
+#### 尝试 A：Node `child_process.spawnSync` 直接启动子进程 → 全部 `spawnSync ... EPERM`
+
+脚本：`.tmp/parallel-smoke/probe-env.mjs`，完整结果 `.tmp/parallel-smoke/env-probe-results.json` 与 `.tmp/parallel-smoke/logs/<name>.log`。5 项探测全部返回 `status: null, signal: null, error.code = "EPERM"`：
+
+| 探测项 | 命令摘要 | 结果 |
+| --- | --- | --- |
+| `isolated-dsh-host-version` | `D:/Program Files/DSH/DeepSeek Harness.exe --version`（env `ELECTRON_RUN_AS_NODE=1`） | `Error: spawnSync D:/Program Files/DSH/DeepSeek Harness.exe EPERM`（栈位于 `node:internal/child_process:1191:20`） |
+| `chrome-headless-default` | `C:/Program Files/Google/Chrome/Application/chrome.exe --headless=new --no-sandbox --disable-gpu --user-data-dir=.tmp/parallel-smoke/chrome-probe-default --dump-dom about:blank` | `Error: spawnSync ... chrome.exe EPERM` |
+| `chrome-headless-disable-breakpad` | 同上，加 `--disable-breakpad --no-zygote --single-process` | `Error: spawnSync ... chrome.exe EPERM` |
+| `edge-headless-default` | `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe --headless=new --no-sandbox --user-data-dir=.tmp/parallel-smoke/edge-probe --dump-dom about:blank` | `Error: spawnSync ... msedge.exe EPERM` |
+| `win32-process-cim-query` | `powershell -NoProfile -Command "Get-CimInstance Win32_Process ..."`（另在 bash 中查进程命令行） | Node spawnSync 报 `EPERM`；bash 内 `Get-CimInstance` 报 `拒绝访问 (PermissionDenied: root\cimv2:Win32_Process, HRESULT 0x80041003)` |
+
+典型错误栈（完整栈见 `env-probe-results.json`）：
+```
+Error: spawnSync C:/Program Files/Google/Chrome/Application/chrome.exe EPERM
+    at Object.spawnSync (node:internal/child_process:1191:20)
+    at spawnSync (node:child_process:929:24)
+    at file:///.../.tmp/parallel-smoke/probe-env.mjs:46:13
+```
+
+#### 尝试 B：经外层 bash exec 启动隔离 DSH Web Host → Host 可启动并返回 token URL（25s 超时回收）
+
+命令：
+```bash
+ELECTRON_RUN_AS_NODE=1 DSH_HOME="$PWD/.tmp/parallel-smoke/dsh-home" \
+CODEX_REVIEW_STATE_DIR="$PWD/.tmp/parallel-smoke/state" \
+timeout 25 "D:/Program Files/DSH/DeepSeek Harness.exe" web --no-open --host 127.0.0.1 --port 59531
+```
+（注：首次尝试传入硬编码 `bin.js` 路径 `D:/Program Files/DSH/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js` 提示不存在，随即改为直接 `DeepSeek Harness.exe web ...` 启动成功。）
+
+- 结果：隔离 host 正常启动并输出 `dsh web: http://127.0.0.1:59531/?token=mVedcDCvreLabxq6oHO5Ovfjrrs5sxnIzA1g0Xa8GB0`，`curl http://127.0.0.1:59531/` 返回 HTML 页面；25s 后由 `timeout` 正常终止（`wait rc=124`）。日志保留在 `.tmp/parallel-smoke/logs/host.log`、`host.err.log`。
+- 说明：**仅 host 启动成功，不代表插件渲染门禁通过**；因没有可用浏览器渲染器完成挂载，该 host 未进入业务断言。
+
+#### 尝试 C：经外层 bash 直接启动 Chrome / Edge（含 4 组参数绕过尝试）→ 全部 crashpad `OpenProcess(0x5)` 与 Mojo `0x5` 崩溃退出
+
+命令摘要（完整日志 `.tmp/parallel-smoke/logs/chrome-probe.log`、`chrome-flag-test.log`、`edge-try.log`）：
+1. `chrome.exe --headless=new --no-sandbox --disable-gpu --user-data-dir=.../.tmp/parallel-smoke/chrome-probe --dump-dom about:blank` → 退出码 `-36863`
+2. `chrome.exe --headless=old --disable-breakpad --no-zygote ...` → 退出码 `-36863`
+3. `chrome.exe --headless=new --disable-breakpad --no-zygote --single-process ...` → 退出码 `-36863`
+4. `chrome.exe --headless --no-sandbox --disable-features=Crashpad ...` → 退出码 `-36863`
+5. `msedge.exe --headless=new --no-sandbox --disable-breakpad ...` → 退出码 `-2147483645`
+
+原始 stderr（各次一致）：
+```
+[1231/173756.604:ERROR:third_party\crashpad\crashpad\client\crashpad_client_win.cc:431] OpenProcess: 拒绝访问。 (0x5)
+[58236:55400:1231/173756.903:FATAL:mojo\public\cpp\platform\platform_channel.cc:112] Check failed: . : 拒绝访问。 (0x5)
+[1231/173756.903:ERROR:third_party\crashpad\crashpad\client\crashpad_client_win.cc:145] crash server failed to launch, self-terminating
+```
+Edge 报错位于 `crashpad_client_win.cc:457` 与 `mojo\public\cpp\platform\platform_channel.cc:187`，同为 `OpenProcess: 拒绝访问。 (0x5)` / `Check failed: . : 拒绝访问。 (0x5)`。
+
+### 80.3 已通过的自动化/静态证据（仅作参考，不替代真实 DSH 冒烟放行）
+
+- `node --check codex-review/client.js`：通过（exit 0）。
+- `cd codex-review && node test/dock-panel.test.mjs`：**37 ok / 0 not ok**（含 TDZ 静态门禁与 `pendingFix` 空值守卫回归）。
+- `par-batch` / `par-fix` / `par-read` / `parallel-api` / `parallel-core` 测试文件直接以 `node test/<file>.test.mjs` 运行退出码均为 0。
+- DOM-stub 运行时断言（`new Function` 加载 `client.js` 3235–3850 区间组件代码 + stub `h`/`DOCK_C`/`DOCK_BADGE`/`dockTint`）全部通过：空 data 返回 `null`；mock `parallelBatch` 5 个 PR（`running` / `cooldown` / `clean` / `failed` / `cancelled`）+ partial review + conflict fix 场景下存在 4 个彩色统计卡、批次规则横幅、3px 左边框 PR 卡、429 冷却虚线框、review 进度条、5 张流水线步骤卡、reviewed 场景「待用户确认合并」门禁；外层无 `maxHeight`/`overflowY`/`flex:'none'`，无「提案原型」字样与写死 hex 色。
+
+### 80.4 未完成项与后续放行要求
+
+- **未完成**：真实/隔离 Chrome 打开代码审查页进入 PR 详情 → 挂载含并行 run 的 DockPanel → 核对 4 统计卡、批次规则横幅、PR 卡、429 冷却框在同一 `[data-codex-review-scroll]` pane 内 → 切换 Tab / 展开模型设置 / 窄屏 359px 与浅深主题检查 → 采集 `Runtime.exceptionThrown` 与 `console.error` 为 0 的证据及 PNG 截图。因此本节**无新增截图**（非漏存，而是 Chrome 未能启动）。
+- **放行要求（交回 lead / 用户在非受限环境执行）**：
+  1. 在允许创建浏览器子进程的本机环境（非当前 EPERM/OpenProcess(0x5) 沙箱）运行隔离 DSH + Chrome（可复用 `codex-review/.tmp/retry-push-dsh/run-local-smoke.ps1` 模式，注意先同步隔离 profile 下 `profiles/web/node_modules/dsh-plugin-codex-review/` 副本的 `client.js` / `index.js` / `parallel-*.js` 并核对 SHA-256）。
+  2. 通过 `Page.addScriptToEvaluateOnNewDocument` 或 CDP `Fetch` 拦截 `/codex-review/parallel-api`（POST，`action:'status'` 返回 `{ ok: true, parallelBatch, parallelReview, parallelFix }`），注入只读并行夹具（不触发真实模型/推送）。
+  3. 确认面板挂载无 TDZ/slot crash、控制台零异常并留存截图追加到本节或第 81 节，方可按 `AGENTS.md` 放行本次 `client.js` UI 改动。
+
+## 81. v3.10.0 并行编队单滚动区最后位置验证
+
+> 日期：2026-12-31（QA：`test-order-qa`，task-50 独立复核）
+> **结论：自动化静态与直接测试通过；真实 DSH 浏览器渲染冒烟因环境 crashpad EPERM 未完成，不可替代放行；桌面 profile 插件 Junction 已指向工作区，用户重载 DSH 即可加载新 client.js。**
+> 按 `AGENTS.md` 强制门禁：单测、DOM 顺序探针、`node --check` 通过均**不能替代**真实 DSH + 真实浏览器挂载验收，故本次结论为「自动化验证通过、真实浏览器放行未完成」。
+
+### 81.1 被测版本与自动化实跑结果
+
+- 被测文件：`codex-review/client.js`（SHA-256 `b51f8ffb31308c02871f9414635263872c1b74103ecd9e7e4093f57bfae0d1b0`，mtime `2026-12-31T10:54:14.947Z`）。
+- 执行目录：`codex-review/`（避免 `node --test` 默认子进程隔离触发 `spawn EPERM`）。
+- 原始日志保存在工作区 `.tmp/parallel-order-verify/*.log`。
+
+| 命令（cwd=`codex-review`） | 退出码 | 实测通过 / 失败计数 | 说明 |
+| --- | --- | --- | --- |
+| `node --check client.js` | 0 | 语法检查通过 | 无 stderr |
+| `node test/dock-panel.test.mjs` | 0 | **38 ok / 0 not ok** | 第 38 条为 `ok - parallel section renders last inside the single review scroll container without nested window`（测试源码 `test/dock-panel.test.mjs` L776–852）；TDZ 静态门禁 `dock panel never reads a top-level const before its declaration` 与 `pendingFix` 空值守卫用例均 ok |
+| `node test/par-batch.test.mjs` | 0 | **pass 8 / fail 0**（tests 8） | 与基线 8 一致 |
+| `node test/par-read.test.mjs` | 0 | **pass 7 / fail 0**（tests 7） | 与基线 7 一致 |
+| `node test/par-fix.test.mjs` | 0 | **pass 10 / fail 0**（tests 10） | 与基线 10 一致 |
+| `node test/parallel-api.test.mjs` | 0 | **pass 6 / fail 0**（tests 6） | 与基线 6 一致 |
+| `NODE_OPTIONS=--test-isolation=none node --test test/parallel-core.test.mjs` | 0 | **pass 14 / fail 0**（tests 14） | 与基线 14 一致；输出中 tests 14 为 `--test` 汇总计数（含子测试层级汇总口径），`✔` 用例明细与基线 14 一致 |
+
+- 合计并行专项通过：dock-panel 新增位置断言 1 条通过（整文件 38/38 通过）；`par-batch` 8 + `par-read` 7 + `par-fix` 10 + `parallel-api` 6 + `parallel-core` 14 = **45 项并行专项测试全部通过，0 失败**。
+
+### 81.2 独立 DOM 顺序与样式探针结论
+
+- 探针脚本：`.tmp/parallel-order-verify/verify-order.mjs`；结果 JSON：`.tmp/parallel-order-verify/probe-result.json`；运行 `node .tmp/parallel-order-verify/verify-order.mjs` 退出码 0，**8/8 检查通过**。
+- 关键行号（`client.js`）：
+  - `CodexReviewParallelSection` 定义 L3235，外层 `section[data-codex-review-parallel-section="true"]` L3825–3835。
+  - `reviewPane` L5843，`[data-codex-review-scroll]` L5851（style `{ flex: '1 1 auto', minHeight: 0, minWidth: 0, overflowY: 'auto' }`，props 无 `key`/`parallelData` 重挂载）。
+  - 滚动容器子节点源码顺序：`ledgerBlock` L5926 → `isLocal ? null : discussionsBlock` L5927 → `resumeInfo ? h('div', … 'data-codex-review-resume-note')` L5928–5942 → `parallelHasRunNow ? h('div', { key: 'codex-review-parallel-tail', 'data-codex-review-parallel-tail': 'true' })` L5943–5956（内嵌 `h(CodexReviewParallelSection, …)` L5951）。
+  - 滚动容器闭合于 L5957 前（`parallel-tail` 三元结束于 L5956），底部标准操作区 IIFE 紧随其后 L5958–6110（本地按钮容器 L6011–6013，PR 按钮容器 L6107–6109，`style` 含 `flex: 'none'`、`marginTop: 14`、顶部分隔线），确认底部标准按钮位于 `[data-codex-review-scroll]` **之外且 DOM 顺序在其下方**。
+  - `logsPane` 定义于 L6206，`tabButton` 调用仅 `tabButton('review', '代码审查')`（L6569）与 `tabButton('logs', '轮次与日志', logCount)`（L6570），无第三 tab；并行区块仅在 `reviewPane` 内。
+- 探针实际求值 `[data-codex-review-scroll]` 子参数列表（非仅正则索引）覆盖 4 种场景：
+  1. PR + `resumeInfo` + 并行 run：`header/source fragment → step-bar → style → ledgerBlock → discussionsBlock → resumeInfo → parallel-tail`，`parallel-tail` 为最后一个非 `null` 子节点。
+  2. PR 无 `resumeInfo` + 并行 run：`parallel-tail` 紧跟 `discussionsBlock` 之后且为最后非 `null` 子节点。
+  3. 本地模式 `isLocal=true`（`discussionsBlock` 为 `null`）+ 并行 run：`ledgerBlock → resumeInfo → parallel-tail`，无 `discussionsBlock`，`parallel-tail` 仍为最后非 `null` 子节点。
+  4. 无并行 run（`parallelHasRunNow=false`）：子数组不含 `parallel-tail`（条件渲染返回 `null`），零占位节点。
+- 样式与滚动重置检查：
+  - `parallel-tail` 外层 wrapper style 仅 `marginTop/paddingTop/borderTop`（`2px dashed`），`CodexReviewParallelSection` 根 `section` style 仅 `padding/marginBottom/borderBottom/color/fontSize/lineHeight/minWidth/boxSizing/overflowWrap`；两者均**无 `maxHeight`、无 `overflowY`、无 `flex:'none'`**。祖先链中审查区仅 `[data-codex-review-scroll]`（`overflowY:'auto'`）一层纵向滚动容器。
+  - 全文 `scrollTop` 仅出现于 L5259、L5265、L5273 的**日志面板自动滚动 effect**（依赖 `[logCount, prUrl, activeTab]`），无任何 `scrollTop = 0` 或随 `parallelData` / `parallelHasRun` 变化重置 `scrollTop` 的源码。
+- 未修改任何生产代码与 `test/*.mjs`；未发现测试断言失败或疑似生产代码缺陷。
+
+### 81.3 桌面 profile 插件 Junction 指向结果
+
+- 路径：`C:\Users\a\.dsh\profiles\desktop\node_modules\dsh-plugin-codex-review`
+- `fs.realpathSync` 与 `fs.lstatSync` 实测：`isSymbolicLink: true`，`realpath = D:\BaiduSyncdisk\project\DSH插件\代码审查\codex-review`，`realpath(.../client.js) = D:\BaiduSyncdisk\project\DSH插件\代码审查\codex-review\client.js`，与工作区 `client.js` 同一文件（`matchesWorkspace: true`）。
+- `fsutil reparsepoint query` 输出（`.tmp/parallel-order-verify/logs/fsutil-junction.log`）：Reparse Tag `0xa0000003`（Mount Point），`Substitute Name: \??\D:\BaiduSyncdisk\project\DSH插件\代码审查\codex-review`，`Print Name: D:\BaiduSyncdisk\project\DSH插件\代码审查\codex-review`。
+- 未修改桌面全局 profile 任何文件或配置；因 Junction 直连工作区，用户重载 DSH（或重新打开/刷新插件面板触发重载）即可加载最新 `client.js`。
+
+### 81.4 真实 DSH 渲染冒烟限时尝试、命令与原始错误（≤90 秒门禁）
+
+本轮限时尝试总计约 **42 秒**（分段 8s + 17s + 16s 及一次 8s 端口探测，单段均在限时内；原始日志在 `.tmp/parallel-order-verify/logs/`）：
+
+1. **Node `child_process.spawnSync` 直接启动 Chrome**（12s timeout）：
+   - 命令等价：`spawnSync("C:/Program Files/Google/Chrome/Application/chrome.exe", ["--headless=new","--no-sandbox","--disable-gpu","--user-data-dir=.../.tmp/parallel-order-verify/chrome-spawn","--dump-dom","about:blank"], { timeout: 12000 })`
+   - 结果（`logs/spawnSync-chrome.json`）：`status: null`，`error.code: "EPERM"`，`error.message: "spawnSync C:/Program Files/Google/Chrome/Application/chrome.exe EPERM"`（`node:internal/child_process` `spawnSync` 层拒绝创建子进程）。
+
+2. **经外层 bash 启动隔离 DSH Web Host 并尝试 Chrome 渲染**：
+   - 首次命令：`ELECTRON_RUN_AS_NODE=1 DSH_HOME="$OUT/dsh-home" CODEX_REVIEW_STATE_DIR="$OUT/state" timeout 22 "D:/Program Files/DSH/DeepSeek Harness.exe" web --no-open --host 127.0.0.1 --port 59539` → 8s 内 `host.err.log` 报 `Error: Cannot find module 'D:\BaiduSyncdisk\project\DSH插件\代码审查\web'`。原因：当前 agent 沙箱环境继承了 `ELECTRON_RUN_AS_NODE=1` 或 MSYS bash 环境将其带入，Electron 以 Node 模式运行并把 `web` 当作 CommonJS 模块路径解析。
+   - 第二次尝试：`env -u ELECTRON_RUN_AS_NODE DSH_HOME="D:/.../.tmp/parallel-order-verify/dsh-home" CODEX_REVIEW_STATE_DIR="D:/.../state" timeout 25 "D:/Program Files/DSH/DeepSeek Harness.exe" web --no-open --host 127.0.0.1 --port 59539`（不传 `ELECTRON_RUN_AS_NODE=1`）→ 15s 内 `host3.log` 与 `host3.err.log` 均为空，`127.0.0.1:59539` 未监听（未输出 token URL）；在另一端口 `59540` 用 `curl` 探测 8 秒，HTTP 状态均为 `000`（连接未建立），隔离 host 未能在本沙箱完成监听启动。因此未能进入浏览器页面加载阶段。
+
+3. **经外层 bash 直接启动真实 Chrome（Windows 路径 `cygpath -m` 规避 MSYS 路径误解）**：
+   - 命令 1：`timeout 10 "C:/Program Files/Google/Chrome/Application/chrome.exe" --headless=new --no-sandbox --disable-gpu --user-data-dir="D:/BaiduSyncdisk/project/DSH插件/代码审查/.tmp/parallel-order-verify/chrome-win-about" --dump-dom about:blank`
+     - 退出码：`-36863`；完整关键 stderr（`logs/chrome-about3.err.log`）：
+       ```
+       [1231/190623.284:ERROR:third_party\crashpad\crashpad\client\crashpad_client_win.cc:431] OpenProcess: 拒绝访问。 (0x5)
+       [46296:55476:1231/190623.415:FATAL:mojo\public\cpp\platform\platform_channel.cc:112] Check failed: . : 拒绝访问。 (0x5)
+       [1231/190623.415:ERROR:third_party\crashpad\crashpad\client\crashpad_client_win.cc:145] crash server failed to launch, self-terminating
+       ```
+   - 补充尝试（加 `--disable-breakpad --no-zygote --single-process`）亦失败（退出码 21，`crashpad_client_win.cc:431 OpenProcess: 拒绝访问。 (0x5)`）。
+- **阻断原因定性**：当前 Windows 沙箱禁止 `child_process.spawnSync` 派生浏览器进程（`EPERM`），且即便绕过 Node 派生经 bash 拉起 Chrome，其 crashpad 服务端进程创建与 Mojo 平台通道句柄打开仍被 OS/沙箱策略拒绝（`OpenProcess: 拒绝访问 (0x5)`，crash server self-terminating，退出码 `-36863`）。与 §80 记录的环境阻断一致。
+- **未完成的真实浏览器项**（均无真实浏览器证据，未预写通过）：真实 DSH 中「代码审查」面板真实挂载与控制台零异常（`Runtime.exceptionThrown` / `console.error`）、并行区块在 359px 窄栏与浅/深主题下的视觉与无横向溢出、点击并行受控动作（`[data-codex-review-parallel-action]`）及状态轮询后真实 `scrollTop` 保持与滚动手感截图、六个 `data-sc` 原型场景浏览器切换。
+
+### 81.5 最终结论与放行边界
+
+1. **自动化静态与直接测试通过**：`node --check client.js` 退出 0；`dock-panel.test.mjs` **38/38 ok**（含新位置测试 L776–852、TDZ 与 `pendingFix` 门禁）；`par-batch` **8/8**、`par-read` **7/7**、`par-fix` **10/10**、`parallel-api` **6/6**、`parallel-core` **14/14** 全部通过、0 失败；独立 DOM 顺序探针 **8/8** 通过。
+2. **真实 DSH 浏览器渲染冒烟未完成，不可替代放行**：因环境 crashpad `OpenProcess(0x5)` 拒绝访问与 `spawnSync EPERM` 阻断，未获得真实浏览器挂载、控制台零异常、359px/浅深主题视觉与真实滚动手感证据；按 `codex-review/AGENTS.md`「失败即阻断」规则，自动化通过不得作为最终放行依据。后续需在非受限本机环境（参考 §80.4 隔离 profile 副本同步流程）补做真实 Chrome/CDP 冒烟并留存截图与控制台记录。
+3. **桌面 profile 插件 Junction 已指向工作区**：`C:\Users\a\.dsh\profiles\desktop\node_modules\dsh-plugin-codex-review` → `D:\BaiduSyncdisk\project\DSH插件\代码审查\codex-review`（已核对一致），**用户重载 DSH 即可加载新 `client.js`**。
