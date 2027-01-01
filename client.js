@@ -4194,7 +4194,7 @@ window.__ModuleLoader__.load({
             if (String(activePrUrlRef.current || '') !== String(expectedPr || '')) return;
             const norm = normalizeParallelStatusData(data);
             const scoped = (!isLocal && expectedPr) ? scopeParallelDataToPr(norm, expectedPr) : norm;
-            setParallelData(parallelHasRun(scoped) ? scoped : null);
+            setParallelData(parallelHasRun(scoped) ? scoped : {});
             parallelPollDelayRef.current = PARALLEL_POLL_MS;
             parallelPollStoppedRef.current = false;
           } catch (err) {
