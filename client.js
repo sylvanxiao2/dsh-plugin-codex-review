@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const ReactDOM = require('react-dom');
     const h = React.createElement;
-    const { useState, useEffect, useLayoutEffect, useCallback, useRef } = React;
+    const { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } = React;
 
     const STATUS_META = {
       running: { label: '运行中', color: '#f59e0b' },
@@ -4093,10 +4093,11 @@ window.__ModuleLoader__.load({
         const [parallelData, setParallelData] = useState(null);
         const [parallelBusy, setParallelBusy] = useState('');
         const [parallelNotice, setParallelNotice] = useState('');
-        const parallelPrRefs = (() => {
-          const list = typeof detectReviewListPrUrls === 'function' ? detectReviewListPrUrls() : [];
-          return mergePrUrls(isLocal ? list : [prUrl, ...(Array.isArray(list) ? list : [])]);
-        })();
+        const parallelPrRefs = useMemo(() => {
+          const detected = typeof detectReviewListPrUrls === 'function' ? detectReviewListPrUrls() : [];
+          const list = Array.isArray(detected) ? detected : [];
+          return mergePrUrls(isLocal ? list : [prUrl, ...list]);
+        }, [prUrl, isLocal]);
         const parallelHasRunNow = parallelHasRun(parallelData);
         const parallelAliveRef = useRef(true);
         const parallelBusyRef = useRef(false);
@@ -4202,7 +4203,9 @@ window.__ModuleLoader__.load({
             // Back off on transient errors and stop polling when the feature is disabled.
             const msg = parallelErrorText(err);
             if (/PARALLEL_DISABLED|默认关闭|并行能力默认关闭|只读审查分片默认关闭|HTTP 403|HTTP 404/.test(msg)) {
-              if (parallelAliveRef.current && version === parallelPollVersionRef.current && String(isLocal ? '' : (activePrUrlRef.current || '')) === String(expectedPr || '')) parallelPollStoppedRef.current = true; else return;
+              // Treat disabled/unavailable responses as a long backoff instead of a
+              // permanent stop so transient 403/404s (e.g. during DSH reload) recover.
+              parallelPollDelayRef.current = Math.min(Math.max(parallelPollDelayRef.current * 2, 60000), 300000);
             } else {
               parallelPollDelayRef.current = Math.min(parallelPollDelayRef.current * 2, 60000);
             }
