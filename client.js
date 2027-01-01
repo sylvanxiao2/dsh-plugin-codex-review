@@ -4087,6 +4087,8 @@ window.__ModuleLoader__.load({
         const parallelPollRef = useRef(false);
         const parallelPollTokenRef = useRef(0);
         const parallelPollVersionRef = useRef(0);
+        const parallelPollDelayRef = useRef(PARALLEL_POLL_MS);
+        const parallelPollStoppedRef = useRef(false);
         // Local-workspace state. PR mode leaves these unused so its behavior
         // stays byte-for-byte equivalent to the original dock.
         const [repoInput, setRepoInput] = useState(() => defaultRepoInput(isLocal ? readStoredRepo(propSessionId) : '', localSessionCwd));
@@ -4177,8 +4179,17 @@ window.__ModuleLoader__.load({
             const norm = normalizeParallelStatusData(data);
             const scoped = (!isLocal && expectedPr) ? scopeParallelDataToPr(norm, expectedPr) : norm;
             setParallelData(parallelHasRun(scoped) ? scoped : null);
-          } catch {
+            parallelPollDelayRef.current = PARALLEL_POLL_MS;
+            parallelPollStoppedRef.current = false;
+          } catch (err) {
             // Disabled or unavailable parallel API stays silent and leaves the old UI intact.
+            // Back off on transient errors and stop polling when the feature is disabled.
+            const msg = parallelErrorText(err);
+            if (/PARALLEL_DISABLED|默认关闭|并行能力默认关闭|只读审查分片默认关闭|HTTP 403|HTTP 404|\b403\b|\b404\b/.test(msg)) {
+              parallelPollStoppedRef.current = true;
+            } else {
+              parallelPollDelayRef.current = Math.min(parallelPollDelayRef.current * 2, 60000);
+            }
           } finally {
             if (parallelPollTokenRef.current === token) parallelPollRef.current = false;
           }
@@ -4186,10 +4197,26 @@ window.__ModuleLoader__.load({
 
         useEffect(() => {
           setParallelData(null);
-          void pollParallelStatus();
-          const timer = window.setInterval(() => { void pollParallelStatus(); }, PARALLEL_POLL_MS);
+          parallelPollDelayRef.current = PARALLEL_POLL_MS;
+          parallelPollStoppedRef.current = false;
+          let timer = null;
+          let cancelled = false;
+          const schedule = () => {
+            if (cancelled || parallelPollStoppedRef.current) return;
+            timer = window.setTimeout(async () => {
+              if (cancelled || parallelPollStoppedRef.current) return;
+              await pollParallelStatus();
+              if (cancelled || parallelPollStoppedRef.current) return;
+              schedule();
+            }, parallelPollDelayRef.current);
+          };
+          void (async () => {
+            await pollParallelStatus();
+            if (!cancelled) schedule();
+          })();
           return () => {
-            window.clearInterval(timer);
+            cancelled = true;
+            if (timer !== null) window.clearTimeout(timer);
           };
         }, [prUrl, isLocal, pollParallelStatus]);
 
