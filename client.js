@@ -3946,7 +3946,7 @@ window.__ModuleLoader__.load({
             actionsRow(
               (units.length > 0 && units.every((u) => ['completed', 'done', 'applied'].includes(String(u && u.status)))
                 && !['cancelled', 'completed'].includes(String(fix.status))
-                && !['applying', 'applied', 'testing', 'committing', 'pushing', 'reviewing'].includes(integStatus))
+                && integStatus === 'pending')
                 ? btn('fix.integrate', '开始集中集成', { fixRunId: fix.fixRunId }, false) : null,
               integStatus === 'push_failed'
                 ? btn('fix.integrate', '重试推送', { fixRunId: fix.fixRunId, retryPush: true }, false) : null,
@@ -4191,7 +4191,7 @@ window.__ModuleLoader__.load({
             const data = await parallelApi('status');
             if (!parallelAliveRef.current) return;
             if (version !== parallelPollVersionRef.current) return;
-            if (String(activePrUrlRef.current || '') !== String(expectedPr || '')) return;
+            if (String(isLocal ? '' : (activePrUrlRef.current || '')) !== String(expectedPr || '')) return;
             const norm = normalizeParallelStatusData(data);
             const scoped = (!isLocal && expectedPr) ? scopeParallelDataToPr(norm, expectedPr) : norm;
             setParallelData(parallelHasRun(scoped) ? scoped : {});
@@ -4202,7 +4202,7 @@ window.__ModuleLoader__.load({
             // Back off on transient errors and stop polling when the feature is disabled.
             const msg = parallelErrorText(err);
             if (/PARALLEL_DISABLED|默认关闭|并行能力默认关闭|只读审查分片默认关闭|HTTP 403|HTTP 404/.test(msg)) {
-              if (parallelAliveRef.current && version === parallelPollVersionRef.current && String(activePrUrlRef.current || '') === String(expectedPr || '')) parallelPollStoppedRef.current = true; else return;
+              if (parallelAliveRef.current && version === parallelPollVersionRef.current && String(isLocal ? '' : (activePrUrlRef.current || '')) === String(expectedPr || '')) parallelPollStoppedRef.current = true; else return;
             } else {
               parallelPollDelayRef.current = Math.min(parallelPollDelayRef.current * 2, 60000);
             }
